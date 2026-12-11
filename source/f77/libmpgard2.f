@@ -1,3 +1,8 @@
+!> @file libmpgard2.f
+!> @brief Guard-cell operations for distributed real arrays (Fortran 77).
+!> @details Copy guard cells (fields) and add guard cells (deposited charge and current) in x for
+!> distributed data, with OpenMP.  Each routine keeps its original comment block (algorithm, equations and the meaning of every argument) at the start of its body; it is shown on the routine's source page.
+
 !-----------------------------------------------------------------------
 ! Fortran Library for processing local guard cells
 ! 2D MPI/OpenMP PIC Codes:
@@ -13,6 +18,14 @@
 ! copyright 2016, regents of the university of california
 ! update: january 30, 2016
 !-----------------------------------------------------------------------
+!> @brief Replicate extended periodic scalar field in x direction linear
+!> interpolation, for distributed data
+!>
+!> @param q charge density with guard cells, q(nxe,nypmx)
+!> @param nyp number of primary (complete) gridpoints in particle partition
+!> @param nx system length in x direction
+!> @param nxe first dimension of field arrays, must be \>= nx+1
+!> @param nypmx maximum size of particle partition, including guard cells
       subroutine PPDGUARD2XL(q,nyp,nx,nxe,nypmx)
 ! replicate extended periodic scalar field in x direction
 ! linear interpolation, for distributed data
@@ -34,6 +47,15 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Replicate extended periodic vector field in x direction linear
+!> interpolation, for distributed data
+!>
+!> @param fxy electric field (force/charge), fxy(1:3,...) = x, y, z components
+!> @param nyp number of primary (complete) gridpoints in particle partition
+!> @param nx system length in x direction
+!> @param ndim leading dimension of array fxy
+!> @param nxe first dimension of field arrays, must be \>= nx+1
+!> @param nypmx maximum size of particle partition, including guard cells
       subroutine PPCGUARD2XL(fxy,nyp,nx,ndim,nxe,nypmx)
 ! replicate extended periodic vector field in x direction
 ! linear interpolation, for distributed data
@@ -58,6 +80,14 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Accumulate extended periodic scalar field in x direction linear
+!> interpolation, for distributed data
+!>
+!> @param q charge density with guard cells, q(nxe,nypmx)
+!> @param nyp number of primary (complete) gridpoints in particle partition
+!> @param nx system length in x direction
+!> @param nxe first dimension of field arrays, must be \>= nx+1
+!> @param nypmx maximum size of particle partition, including guard cells
       subroutine PPAGUARD2XL(q,nyp,nx,nxe,nypmx)
 ! accumulate extended periodic scalar field in x direction
 ! linear interpolation, for distributed data
@@ -80,6 +110,15 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Accumulate extended periodic vector field in x direction linear
+!> interpolation, for distributed data
+!>
+!> @param cu current density, cu(1:3,...) = x, y, z components
+!> @param nyp number of primary (complete) gridpoints in particle partition
+!> @param nx system length in x direction
+!> @param ndim leading dimension of array fxy
+!> @param nxe first dimension of field arrays, must be \>= nx+1
+!> @param nypmx maximum size of particle partition, including guard cells
       subroutine PPACGUARD2XL(cu,nyp,nx,ndim,nxe,nypmx)
 ! accumulate extended periodic vector field in x direction
 ! linear interpolation, for distributed data

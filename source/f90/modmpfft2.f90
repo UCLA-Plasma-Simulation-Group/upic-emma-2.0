@@ -1,5 +1,14 @@
+!> @file modmpfft2.f90
+!> @brief Fortran 90 wrappers (module modmpfft2) for the FFTs of libmpfft2.f.
+
 !-----------------------------------------------------------------------
 !
+      !> @brief Fortran90 wrappers to 2d MPI/OpenMP PIC library libmpfft2.f mpfft2_init
+      !> calculates tables needed by 2d FFTs calls WPFFT2RINIT mpfft2r wrapper function
+      !> for scalar 2d real/complex FFT calls WPPFFT2RM mpfft2rn wrapper function for
+      !> vector 2d real/complex FFT calls WPPFFT2RM2, WPPFFT2RM3, or WPPFFT2RMN
+      !>
+      !> @author Viktor k. decyk, ucla
       module modmpfft2
 !
 ! Fortran90 wrappers to 2d MPI/OpenMP PIC library libmpfft2.f
@@ -32,6 +41,12 @@
       contains
 !
 !-----------------------------------------------------------------------
+      !> @brief Calculates tables needed by 2d FFTs
+      !>
+      !> @param[in,out] mixup bit-reversed address table for the FFT
+      !> @param[in,out] sct sine/cosine table for the FFT
+      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
       subroutine mpfft2_init(mixup,sct,indx,indy)
 ! calculates tables needed by 2d FFTs
       implicit none
@@ -47,6 +62,22 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Wrapper function for scalar 2d real/complex FFT
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+      !>        Fourier space to real space
+      !> @param[in] mixup bit-reversed address table for the FFT
+      !> @param[in] sct sine/cosine table for the FFT
+      !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
+      !>        transpose time
+      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+      !>        - 1)/nvp + 1
       subroutine mpfft2r(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp,  &
      &kyp)
 ! wrapper function for scalar 2d real/complex FFT
@@ -85,6 +116,22 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Wrapper function for n component vector 2d real/complex FFT
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+      !>        Fourier space to real space
+      !> @param[in] mixup bit-reversed address table for the FFT
+      !> @param[in] sct sine/cosine table for the FFT
+      !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
+      !>        transpose time
+      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+      !>        - 1)/nvp + 1
       subroutine mpfft2rn(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp, &
      &kyp)
 ! wrapper function for n component vector 2d real/complex FFT

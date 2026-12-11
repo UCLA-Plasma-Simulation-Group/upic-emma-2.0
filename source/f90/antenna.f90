@@ -1,8 +1,65 @@
+!> @file antenna.f90
+!> @brief Laser antenna (module antenna): launches a plane-wave laser pulse from a current sheet.
+
+!> @brief Laser antenna: adds a current sheet that radiates a plane-wave laser
+!> pulse.
+!>
+!> @details LaunchLaser is called every time step by the main program while
+!> laserpulse is .true.; it adds the antenna current to the total current cutot
+!> before the field solve.  Only the plane-wave antenna (shape = 0) is
+!> implemented; the Gaussian antenna is commented out.
 module antenna
 !
 	implicit none
 	contains
 !
+	!> @brief Adds the laser antenna source for the current time step.
+	!>
+	!> @details Dispatches on shape: 0 calls LaunchPlaneAntenna_fst (plane wave); the
+	!> Gaussian antenna is not implemented, so shape = 1 launches nothing.  The main
+	!> program passes the total current density cutot as fxyze, so the antenna is a
+	!> current source.
+	!>
+	!> @param[in,out] fxyze array to which the antenna source is added (the main
+	!>        program passes the total current density cutot)
+	!> @param[in,out] bxyze magnetic field array (only guard cells are touched)
+	!> @param[in,out] wl laser energy diagnostic (reset to 0 at the end of the pulse)
+	!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	!> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+	!>        partition
+	!> @param[in] affp normalization constant of the field solvers
+	!> @param[in] delta delta(1), delta(2) = cell size in x and y
+	!> @param[in] ci reciprocal of the speed of light, 1/c
+	!> @param[in] dt time step
+	!> @param[in] phtime physical time
+	!> @param[in] L_PML thickness of the PML layers (length units)
+	!> @param[in] theta angle of incidence (not used by the plane-wave antenna)
+	!> @param[in] polardir polarization parameter, -1 \<= polardir \< 1 (0 = linear,
+	!>        E along z for propdir = 1)
+	!> @param[in] tlaunch time at which the antenna is switched on
+	!> @param[in] FWHMt total duration of the sin^2 temporal envelope of the antenna
+	!> @param[in] FWHMs spot size (FWHM) at focus for a Gaussian beam (not used by
+	!>        the plane-wave antenna)
+	!> @param[in] xfocal x position of the focus (Gaussian beam, not used)
+	!> @param[in] yfocal y position of the focus (Gaussian beam, not used)
+	!> @param[in] omega0 laser angular frequency
+	!> @param[in] a0 normalized peak vector potential of the laser
+	!> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+	!>        partition
+	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+	!>        cells)
+	!> @param[in] nypmx maximum size of the particle partition in y, including guard
+	!>        cells
+	!> @param[in] ntime current time step number (not used)
+	!> @param[in] propdir propagation direction of the laser: 1 = x, 2 = y
+	!> @param[in] shape laser transverse shape: 0 = plane wave, 1 = Gaussian (not
+	!>        implemented)
+	!> @param[in,out] laserpulse set to .false. once phtime \>= tlaunch + 2*FWHMt
 	subroutine LaunchLaser(fxyze,bxyze,wl,x,yp,affp,delta,ci,dt,phtime,L_PML,theta,polardir,tlaunch,FWHMt,&
 	                      FWHMs,xfocal,yfocal,omega0,a0,BCx,BCy,nx,nyp,nxe,nypmx,ntime,propdir,shape,laserpulse)
 		implicit none
@@ -40,6 +97,48 @@ module antenna
 		!endif
 	end subroutine LaunchLaser
 !
+	!> @brief Older plane-wave antenna that imposes the laser fields over one
+	!> wavelength (not used).
+	!>
+	!> @details Writes E and B of a plane wave with a cos^2 envelope in the region x1
+	!> \<= x \<= x2 (one laser wavelength next to the PML, or next to the box edge
+	!> when periodic) and zeroes them elsewhere; also accumulates the laser energy
+	!> wl.  Negative polardir stops the run.
+	!>
+	!> @param[in,out] fxyze electric field in real space with guard cells
+	!>        (overwritten)
+	!> @param[in,out] bxyze magnetic field in real space with guard cells
+	!>        (overwritten)
+	!> @param[in,out] wl laser energy in the antenna region
+	!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	!> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+	!>        partition
+	!> @param[in] affp normalization constant of the field solvers
+	!> @param[in] delta delta(1), delta(2) = cell size in x and y
+	!> @param[in] polardir polarization parameter, -1 \<= polardir \< 1 (0 = linear,
+	!>        E along z for propdir = 1)
+	!> @param[in] tlaunch time at which the antenna is switched on
+	!> @param[in] FWHMt total duration of the sin^2 temporal envelope of the antenna
+	!> @param[in] omega0 laser angular frequency
+	!> @param[in] a0 normalized peak vector potential of the laser
+	!> @param[in] ci reciprocal of the speed of light, 1/c
+	!> @param[in] dt time step
+	!> @param[in] phtime physical time
+	!> @param[in] L_PML thickness of the PML layers (length units)
+	!> @param[in] ntime current time step number (not used)
+	!> @param[in] propdir propagation direction of the laser: 1 = x, 2 = y
+	!> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+	!>        partition
+	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+	!>        cells)
+	!> @param[in] nypmx maximum size of the particle partition in y, including guard
+	!>        cells
+	!> @param[in,out] laserpulse set to .false. once phtime \>= tlaunch + 2*FWHMt
 	subroutine LaunchPlaneAntenna(fxyze,bxyze,wl,x,yp,affp,delta,polardir,tlaunch,&
 				                  FWHMt,omega0,a0,ci,dt,phtime,L_PML,&
 				                  ntime,propdir,BCx,BCy,nx,nyp,nxe,nypmx,laserpulse)
@@ -165,6 +264,59 @@ module antenna
 	end subroutine LaunchPlaneAntenna
 
 
+	!> @brief Plane-wave antenna: adds a sheet of oscillating current one cell thick.
+	!>
+	!> @details For propdir = 1 the current is added at grid index ix =
+	!> L_PML/delta(1) + 5 when BCx = 0 (just
+	!> inside the PML) or ix = 2 when periodic, for every y:
+	!>   J(dim1) += env*a0*omega0*sqrt(|polardir|)*sin(omega0*(t - tlaunch)),
+	!>   J(dim2) += env*a0*omega0*sqrt(1 - |polardir|)*sin(omega0*(t - tlaunch)),
+	!> with (dim1, dim2) = (y, z) and the envelope env = sin^2(pi*(t - tlaunch)/FWHMt) for
+	!> tlaunch \< t \< tlaunch + FWHMt.  The sheet radiates in both directions.
+	!> propdir = 2 is not
+	!> finished (it uses an undefined phase).
+	!>
+	!> @param[in,out] fxyze current density to which the antenna current is added
+	!>        (cutot in the main program)
+	!> @param[in,out] bxyze magnetic field array (only guard cells are copied)
+	!> @param[in,out] wl laser energy diagnostic (reset to 0 at the end of the pulse)
+	!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	!> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+	!>        partition
+	!> @param[in] affp normalization constant of the field solvers
+	!> @param[in] delta delta(1), delta(2) = cell size in x and y
+	!> @param[in] polardir polarization parameter, -1 \<= polardir \< 1 (0 = linear,
+	!>        E along z for propdir = 1)
+	!> @param[in] tlaunch time at which the antenna is switched on
+	!> @param[in] FWHMt total duration of the sin^2 temporal envelope of the antenna
+	!> @param[in] omega0 laser angular frequency
+	!> @param[in] a0 normalized peak vector potential of the laser
+	!> @param[in] ci reciprocal of the speed of light, 1/c
+	!> @param[in] dt time step
+	!> @param[in] phtime physical time
+	!> @param[in] L_PML thickness of the PML layers (length units)
+	!> @param[in] ntime current time step number (not used)
+	!> @param[in] propdir propagation direction of the laser: 1 = x, 2 = y
+	!> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+	!>        partition
+	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+	!>        cells)
+	!> @param[in] nypmx maximum size of the particle partition in y, including guard
+	!>        cells
+	!> @param[in,out] laserpulse set to .false. once phtime \>= tlaunch + 2*FWHMt
+	!>
+	!> @warning The envelope variable env is not initialized outside the launch
+	!> window, and the amplitude is not divided by affp, so the radiated field is
+	!> a0*omega0*delta(1)*affp/2 rather than a0*omega0.  Both are corrected by
+	!> examples/laser-uniform-plasma/upic-emma-plasma-fixes.patch.
+	!>
+	!> @warning Both components use sin(phase), so polardir = +-0.5 does not give
+	!> circular polarization.
 	subroutine LaunchPlaneAntenna_fst(fxyze,bxyze,wl,x,yp,affp,delta,polardir,tlaunch,&
 				                  FWHMt,omega0,a0,ci,dt,phtime,L_PML,&
 				                  ntime,propdir,BCx,BCy,nx,nyp,nxe,nypmx,laserpulse)

@@ -1,9 +1,14 @@
+!> @file libmpfield2_h.f90
+!> @brief Explicit Fortran 90 interfaces to the routines of libmpfield2.f.
+
 !-----------------------------------------------------------------------
 ! Interface file for libmpfield2.f
+      !> @brief Explicit interfaces to the F77 routines of libmpfield2.f.
       module libmpfield2_h
       implicit none
 !
       interface
+         !> @brief Explicit interface to MPPOIS22 (source/f77/libmpfield2.f).
          subroutine MPPOIS22(q,fxy,isign,ffc,ax,ay,affp,we,nx,ny,kstrt, &
      &nyv,kxp,nyhd,kx,ky)                                                    
          implicit none
@@ -21,6 +26,7 @@
       interface
 !         subroutine MPPOIS23(q,fxy,isign,ffc,ax,ay,affp,we,nx,ny,kstrt, &
 !     &nyv,kxp,nyhd)                                                           ! M. Touati
+          !> @brief Explicit interface to MPPOIS23 (source/f77/libmpfield2.f).
           subroutine MPPOIS23(q,fxy,isign,ffc,ax,ay,affp,we,nx,ny,kstrt, &
      &nyv,kxp,nyhd,kx,ky)                                                      ! M. Touati
          implicit none
@@ -37,6 +43,7 @@
 !
       interface
 !         subroutine MPPCUPERP2(cu,nx,ny,kstrt,nyv,kxp)                        ! M. Touati
+         !> @brief Explicit interface to MPPCUPERP2 (source/f77/libmpfield2.f).
          subroutine MPPCUPERP2(cu,nx,ny,kstrt,nyv,kxp,kx,ky)                   ! M. Touati
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp
@@ -48,6 +55,7 @@
 !
       interface
 !         subroutine MPPCUPERP2(cu,nx,ny,kstrt,nyv,kxp)                        ! M. Touati
+         !> @brief Explicit interface to MPPCUPERP2YEE (source/f77/libmpfield2.f).
          subroutine MPPCUPERP2YEE(cu,nx,ny,kstrt,nyv,kxp,kx,ky)                ! M. Touati
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp
@@ -60,6 +68,7 @@
       interface
 !         subroutine MIPPBPOISP23(cu,bxy,ffc,ci,wm,nx,ny,kstrt,nyv,kxp,  &
 !     &nyhd)                                                                   ! M. Touati
+         !> @brief Explicit interface to MIPPBPOISP23 (source/f77/libmpfield2.f).
          subroutine MIPPBPOISP23(cu,bxy,ffc,ci,wm,nx,ny,kstrt,nyv,kxp,  &
      &nyhd,kx,ky)                                                              ! M. Touati
          implicit none
@@ -77,6 +86,7 @@
       interface
 !         subroutine MPPMAXWEL2(exy,bxy,cu,ffc,affp,ci,dt,wf,wm,nx,ny,   &
 !     &kstrt,nyv,kxp,nyhd)
+		 !> @brief Explicit interface to MPPMAXWEL2 (source/f77/libmpfield2.f).
 		 subroutine MPPMAXWEL2(exy,bxy,exy_corr,bxy_corr,cu,ffc, &
      &affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)                   ! M. Touati
          implicit none
@@ -93,6 +103,7 @@
       end interface
 !
 	  interface
+         !> @brief Explicit interface to MPPMAXWEL2YEE (source/f77/libmpfield2.f).
          subroutine MPPMAXWEL2YEE(exy,bxy,exy_corr,bxy_corr,cu,ffc,&
      &affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)                   ! M. Touati
          implicit none
@@ -109,6 +120,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPEMFIELD2 (source/f77/libmpfield2.f).
          subroutine MPPEMFIELD2(fxy,exy,ffc,isign,nx,ny,kstrt,nyv,kxp,  &
      &nyhd)
          implicit none
@@ -120,6 +132,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPEMFIELD2YEE (source/f77/libmpfield2.f).
          subroutine MPPEMFIELD2YEE(fxy,exy,ffc,isign,kx,ky,ax,ay,nx,ny, &
      &kstrt,nyv,kxp,nyhd)
          implicit none
@@ -134,6 +147,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPLSREMFIELD2 (source/f77/libmpfield2.f).
          subroutine MPPLSREMFIELD2(fxy,exy,nx,ny,kstrt,nyv,kxp)
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp
@@ -143,6 +157,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPBADDEXT2 (source/f77/libmpfield2.f).
          subroutine PPBADDEXT2(bxy,nyp,omx,omy,omz,nx,nxe,nypmx)
          implicit none
          integer, intent(in) :: nyp, nx, nxe, nypmx
@@ -152,6 +167,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPADDVRFIELD2 (source/f77/libmpfield2.f).
          subroutine PPADDVRFIELD2(a,b,c,ndim,nxe,nypmx)
          implicit none
          integer, intent(in) :: ndim, nxe, nypmx
@@ -161,6 +177,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPBBPOISP23 (source/f77/libmpfield2.f).
          subroutine MPPBBPOISP23(cu,bxy,ffc,ci,wm,nx,ny,kstrt,nyv,kxp,  &
      &nyhd)
          implicit none
@@ -175,6 +192,7 @@
 !
       interface
 !         subroutine MPPDCUPERP23(dcu,amu,nx,ny,kstrt,nyv,kxp)                 ! M. Touati
+         !> @brief Explicit interface to MPPDCUPERP23 (source/f77/libmpfield2.f).
          subroutine MPPDCUPERP23(dcu,amu,nx,ny,kstrt,nyv,kxp,kx,ky)            ! M. Touati
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp
@@ -186,6 +204,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPADCUPERP23 (source/f77/libmpfield2.f).
          subroutine MPPADCUPERP23(dcu,amu,nx,ny,kstrt,nyv,kxp)
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp
@@ -195,6 +214,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPEPOISP23 (source/f77/libmpfield2.f).
          subroutine MPPEPOISP23(dcu,exy,isign,ffe,ax,ay,affp,wp0,ci,wf, &
      &nx,ny,kstrt,nyv,kxp,nyhd)
          implicit none
@@ -208,6 +228,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPOTP2 (source/f77/libmpfield2.f).
          subroutine MPPOTP2(q,pot,ffc,we,nx,ny,kstrt,nyv,kxp,nyhd)
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp, nyhd
@@ -219,6 +240,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPELFIELD22 (source/f77/libmpfield2.f).
          subroutine MPPELFIELD22(q,fxy,ffc,we,nx,ny,kstrt,nyv,kxp,nyhd)
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp, nyhd
@@ -230,6 +252,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPELFIELD23 (source/f77/libmpfield2.f).
          subroutine MPPELFIELD23(q,fxy,ffc,we,nx,ny,kstrt,nyv,kxp,nyhd)
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp, nyhd
@@ -241,6 +264,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPDIVF2 (source/f77/libmpfield2.f).
          subroutine MPPDIVF2(f,df,nx,ny,kstrt,ndim,nyv,kxp)
          implicit none
          integer, intent(in) :: nx, ny, kstrt, ndim, nyv, kxp
@@ -250,6 +274,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPGRADF2 (source/f77/libmpfield2.f).
          subroutine MPPGRADF2(df,f,nx,ny,kstrt,ndim,nyv,kxp)
          implicit none
          integer, intent(in) :: nx, ny, kstrt, ndim, nyv, kxp
@@ -259,6 +284,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPCURLF2 (source/f77/libmpfield2.f).
          subroutine MPPCURLF2(f,g,nx,ny,kstrt,nyv,kxp)
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp
@@ -268,6 +294,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPAVPOT23 (source/f77/libmpfield2.f).
          subroutine MPPAVPOT23(bxy,axy,nx,ny,kstrt,nyv,kxp)
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp
@@ -277,6 +304,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPAVRPOT23 (source/f77/libmpfield2.f).
          subroutine MPPAVRPOT23(axy,bxy,ffc,affp,ci,nx,ny,kstrt,nyv,kxp,&
      &nyhd)
          implicit none
@@ -289,6 +317,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPAPOTP23 (source/f77/libmpfield2.f).
          subroutine MPPAPOTP23(cu,axy,ffc,ci,wm,nx,ny,kstrt,nyv,kxp,nyhd&
      &)
          implicit none
@@ -302,6 +331,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPETFIELD23 (source/f77/libmpfield2.f).
          subroutine MPPETFIELD23(dcu,exy,ffe,affp,ci,wf,nx,ny,kstrt,nyv,&
      &kxp,nyhd)
          implicit none
@@ -315,6 +345,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPSMOOTH2 (source/f77/libmpfield2.f).
          subroutine MPPSMOOTH2(q,qs,ffc,nx,ny,kstrt,nyv,kxp,nyhd)
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp, nyhd
@@ -325,6 +356,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to MPPSMOOTH23 (source/f77/libmpfield2.f).
          subroutine MPPSMOOTH23(cu,cus,ffc,nx,ny,kstrt,nyv,kxp,nyhd)
          implicit none
          integer, intent(in) :: nx, ny, kstrt, nyv, kxp, nyhd
@@ -335,6 +367,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPRDMODES2 (source/f77/libmpfield2.f).
          subroutine PPRDMODES2(pot,pott,nx,ny,modesx,modesy,kstrt,nyv,  &
      &kxp,modesxpd,modesyd)
          implicit none
@@ -346,6 +379,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPWRMODES2 (source/f77/libmpfield2.f).
          subroutine PPWRMODES2(pot,pott,nx,ny,modesx,modesy,kstrt,nyv,  &
      &kxp,modesxpd,modesyd)
          implicit none
@@ -357,6 +391,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPRDVMODES2 (source/f77/libmpfield2.f).
          subroutine PPRDVMODES2(vpot,vpott,nx,ny,modesx,modesy,ndim,    &
      &kstrt,nyv,kxp,modesxpd,modesyd)
          implicit none
@@ -369,6 +404,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPWRVMODES2 (source/f77/libmpfield2.f).
          subroutine PPWRVMODES2(vpot,vpott,nx,ny,modesx,modesy,ndim,    &
      &kstrt,nyv,kxp,modesxpd,modesyd)
          implicit none

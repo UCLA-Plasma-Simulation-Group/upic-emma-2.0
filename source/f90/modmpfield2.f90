@@ -1,5 +1,47 @@
+!> @file modmpfield2.f90
+!> @brief Fortran 90 wrappers (module modmpfield2) for the field solvers of libmpfield2.f.
+
 !-----------------------------------------------------------------------
 !
+      !> @brief Fortran90 wrappers to 2d MPI/OpenMP PIC library libmpfield2.f
+      !> mppois2_init calculates table needed by 2d poisson solver calls MPPOIS22
+      !> mppois2 solves 2d or 2-1/2d poisson's equation for smoothed electric field
+      !> calls MPPOIS22 or MPPOIS23 mpcuperp2 calculates the transverse current in
+      !> fourier space calls MPPCUPERP2 mpibpois2 solves 2-1/2d poisson's equation for
+      !> unsmoothed magnetic field calls MIPPBPOISP23 mpmaxwel2 solves 2-1/2d maxwell's
+      !> equation for unsmoothed transverse electric and magnetic fields calls
+      !> MPPMAXWEL2 mpemfield2 adds and smooths or copies and smooths complex vector
+      !> fields in fourier space calls MPPEMFIELD2 mpbaddext2 adds constant to magnetic
+      !> field for 2-1/2d code calls PPBADDEXT2 mpaddvrfield2 calculates a = b + c
+      !> calls PPADDVRFIELD2 mpbbpois2 solves 2-1/2d poisson's equation in fourier
+      !> space for smoothed magnetic field calls MPPBBPOISP23 mpdcuperp2 calculates
+      !> transverse part of the derivative of the current density from the momentum
+      !> flux calls MPPDCUPERP23 mpadcuperp2 calculates transverse part of the
+      !> derivative of the current density from the momentum flux and acceleration
+      !> density calls MPPADCUPERP23 mpepois2_init calculates table needed by 2-1/2d
+      !> poisson solver for transverse electric field calls MPPEPOISP23 mpepois2 solves
+      !> 2-1/2d poisson's equation for smoothed transverse electric field calls
+      !> MPPEPOISP23 mppot2 solves 2d poisson's equation for potential calls MPPOTP2
+      !> mpelfield2 solves 2d or 2-1/2d poisson's equation for unsmoothed longitudinal
+      !> electric field calls MPPELFIELD22 or MPPELFIELD23 mpdivf2 calculates the
+      !> divergence in fourier space calls MPPDIVF2 mpgradf2 calculates the gradient in
+      !> fourier space calls MPPGRADF2 mpcurlf2 calculates the curl in fourier space
+      !> calls MPPCURLF2 mpavpot2 calculates 2-1/2d vector potential from magnetic
+      !> field calls MPPAVPOT23 mpavrpot2 solves 2-1/2d poisson's equation for the
+      !> radiative part of the vector potential calls MPPAVRPOT23 mpapot2 solves 2-1/2d
+      !> poisson's equation for vector potential calls MPPAPOTP23 mpetfield2 solves
+      !> 2-1/2d poisson's equation for unsmoothed transverse electric field calls
+      !> MPPETFIELD23 mpsmooth2 provides a 2d scalar smoothing function calls
+      !> MPPSMOOTH2 mpsmooth23 provides a 2d vector smoothing function calls
+      !> MPPSMOOTH23 mprdmodes2 extracts and stores lowest order scalar modes to
+      !> unpacked array calls PPRDMODES2 mpwrmodes2 reads and copies lowest order
+      !> scalar modes to packed array, writing zeroes to high order modes calls
+      !> PPWRMODES2 mprdvmodes2 extracts and stores lowest order vector modes to
+      !> unpacked array calls PPRDVMODES2 mpwrvmodes2 reads and copies lowest order
+      !> vector modes to packed array writing zeroes to high order modes calls
+      !> PPWRVMODES2
+      !>
+      !> @author Viktor k. decyk, ucla
       module modmpfield2
 !
 ! Fortran90 wrappers to 2d MPI/OpenMP PIC library libmpfield2.f
@@ -87,6 +129,21 @@
 !
 !-----------------------------------------------------------------------
 !      subroutine mppois2_init(ffc,ax,ay,affp,nx,ny,kstrt)                     ! M. Touati
+      !> @brief Calculates table needed by 2d poisson solver
+      !>
+      !> @param[in,out] ffc form factor array: real part = potential Green's function
+      !>        g(k), imaginary part = particle shape factor s(k)
+      !> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+      !>        length)
+      !> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+      !>        length)
+      !> @param[in] affp normalization constant of the field solvers (cell area /
+      !>        (macro particles per cell * den_me))
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+      !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
       subroutine mppois2_init(ffc,ax,ay,affp,nx,ny,kstrt,kx,ky)                ! M. Touati
 ! calculates table needed by 2d poisson solver
       implicit none
@@ -110,6 +167,20 @@
 !
 !-----------------------------------------------------------------------
 !      subroutine mppois2(q,fxy,ffc,we,tfield,nx,ny,kstrt)                     ! M. Touati
+      !> @brief Solves 2d or 2-1/2d poisson's equation for smoothed electric field
+      !>
+      !> @param[in] q charge density with guard cells, q(nxe,nypmx)
+      !> @param[in,out] fxy electric field (force/charge), fxy(1:3,...) = x, y, z
+      !>        components
+      !> @param[in,out] ffc form factor array: real part = potential Green's function
+      !>        g(k), imaginary part = particle shape factor s(k)
+      !> @param[in,out] we electrostatic field energy
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+      !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
       subroutine mppois2(q,fxy,ffc,we,tfield,nx,ny,kstrt,kx,ky)                ! M. Touati
 ! solves 2d or 2-1/2d poisson's equation for smoothed electric field
       implicit none
@@ -152,6 +223,17 @@
 !
 !-----------------------------------------------------------------------
 !      subroutine mpcuperp2(cu,tfield,nx,ny,kstrt)                             ! M. Touati
+      !> @brief Calculates the transverse current in fourier space
+      !>
+      !> @param[in,out] cu current density, cu(1:3,...) = x, y, z components
+      !> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
+      !>        emulate an N-th order finite-difference (Yee) scheme
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+      !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
       subroutine mpcuperp2(cu,FDTD,tfield,nx,ny,kstrt,kx,ky)                   ! M. Touati
 ! calculates the transverse current in fourier space
       implicit none
@@ -181,6 +263,20 @@
 !
 !-----------------------------------------------------------------------
 !      subroutine mpibpois2(cu,bxy,ffc,ci,wm,tfield,nx,ny,kstrt)               ! M. Touati
+      !> @brief Solves 2-1/2d poisson's equation for unsmoothed magnetic field
+      !>
+      !> @param[in] cu current density, cu(1:3,...) = x, y, z components
+      !> @param[in,out] bxy magnetic field, bxy(1:3,...) = x, y, z components
+      !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+      !>        imaginary part = particle shape factor s(k)
+      !> @param[in] ci reciprocal of the speed of light, 1/c
+      !> @param[in,out] wm magnetic field energy
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+      !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
       subroutine mpibpois2(cu,bxy,ffc,ci,wm,tfield,nx,ny,kstrt,kx,ky)          ! M. Touati
 ! solves 2-1/2d poisson's equation for unsmoothed magnetic field
       implicit none
@@ -210,6 +306,18 @@
       tfield = tfield + real(dtime)
       end subroutine
 !
+      !> @brief Initialize the 4 particular modes : kx = 0 and ky = 0
+      !>
+      !> @param[in] exyz transverse electric field in Fourier space, exyz(1:3,nye,kxp)
+      !> @param[in] bxyz magnetic field in Fourier space, bxyz(1:3,nye,kxp)
+      !> @param[out] exyz_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+      !>        (pi/dx,pi/dy) of the transverse electric field, stored separately
+      !> @param[out] bxyz_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+      !>        (pi/dx,pi/dy) of the magnetic field, stored separately
+      !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+      !> @param[in] kxp number of complex grid points in x in each Fourier-space
+      !>        partition, (nx/2 - 1)/nvp + 1
+      !> @param[in] nyh ny/2 (at least 1)
       subroutine mpmaxwel2_init(exyz,bxyz,exyz_corr,bxyz_corr,nye,kxp,nyh)
 ! This subroutine initialize the 4 particular modes : kx = 0     and ky = 0
 !                                                     kx = pi/dx and ky = 0
@@ -245,6 +353,37 @@
 !      subroutine mpmaxwel2(exy,bxy,cu,ffc,affp,ci,dt,wf,wm,tfield,nx,ny,&
 !     &kstrt)                                                                  ! M. Touati
 !23456789*123456789*123456789*123456789*123456789*123456789*123456789*123456
+      !> @brief Solves 2-1/2d maxwell's equation for unsmoothed transverse electric and
+      !> magnetic fields
+      !>
+      !> @param[in,out] exy transverse electric field in Fourier space, exy(1:3,ky,kx)
+      !> @param[in,out] bxy magnetic field, bxy(1:3,...) = x, y, z components
+      !> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
+      !>        emulate an N-th order finite-difference (Yee) scheme
+      !> @param[in,out] exy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+      !>        (pi/dx,pi/dy) of the transverse electric field, stored separately:
+      !>        exy_corr(1:4,1:3)
+      !> @param[in,out] bxy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+      !>        (pi/dx,pi/dy) of the magnetic field, stored separately: bxy_corr(1:4,1:3)
+      !> @param[in] cu current density, cu(1:3,...) = x, y, z components
+      !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+      !>        imaginary part = particle shape factor s(k)
+      !> @param[in] affp normalization constant of the field solvers (cell area /
+      !>        (macro particles per cell * den_me))
+      !> @param[in] ci reciprocal of the speed of light, 1/c
+      !> @param[in] dt time step
+      !> @param[in,out] wf transverse electric field energy
+      !> @param[in,out] wm magnetic field energy
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+      !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+      !> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+      !>        length)
+      !> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+      !>        length)
       subroutine mpmaxwel2(exy,bxy,FDTD,exy_corr,bxy_corr,cu,ffc,       &
      &                  affp,ci,dt,wf,wm,tfield,nx,ny,kstrt,kx,ky,ax,ay)       ! M. Touati
 ! solves 2-1/2d maxwell's equation for unsmoothed transverse electric
@@ -297,6 +436,28 @@
       end subroutine
 !
 !-----------------------------------------------------------------------    
+      !> @brief Adds and smooths or copies and smooths complex vector fields in fourier
+      !> space
+      !>
+      !> @param[in,out] fxy electric field (force/charge), fxy(1:3,...) = x, y, z
+      !>        components
+      !> @param[in] exy transverse electric field in Fourier space, exy(1:3,ky,kx)
+      !> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
+      !>        emulate an N-th order finite-difference (Yee) scheme
+      !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+      !>        imaginary part = particle shape factor s(k)
+      !> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+      !>        Fourier space to real space
+      !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+      !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+      !> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+      !>        length)
+      !> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+      !>        length)
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpemfield2(fxy,exy,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
 ! adds and smooths or copies and smooths complex vector fields in
 ! fourier space
@@ -329,6 +490,16 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Adds and smooths or copies and smooths complex vector fields in fourier
+      !> space
+      !>
+      !> @param[in] fxy electric field (force/charge), fxy(1:3,...) = x, y, z
+      !>        components
+      !> @param[in,out] exy transverse electric field in Fourier space, exy(1:3,ky,kx)
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mplsremfield2(fxy,exy,tfield,nx,ny,kstrt)
 ! adds and smooths or copies and smooths complex vector fields in
 ! fourier space
@@ -353,6 +524,16 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Adds constant to magnetic field for 2-1/2d code
+      !>
+      !> @param[in,out] bxy magnetic field, bxy(1:3,...) = x, y, z components
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] omx external magnetic field in x (as a cyclotron frequency)
+      !> @param[in] omy external magnetic field in y (as a cyclotron frequency)
+      !> @param[in] omz external magnetic field in z (as a cyclotron frequency)
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
       subroutine mpbaddext2(bxy,nyp,tfield,omx,omy,omz,nx)
 ! adds constant to magnetic field for 2-1/2d code
       implicit none
@@ -376,6 +557,12 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Calculates a = b + c
+      !>
+      !> @param[in,out] a result, a = b + c (real vector field with guard cells)
+      !> @param[in] b first real vector field
+      !> @param[in] c second real vector field
+      !> @param[in,out] tfield accumulated time spent in the field solver
       subroutine mpaddvrfield2(a,b,c,tfield)
 ! calculates a = b + c
       implicit none
@@ -398,6 +585,19 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Solves 2-1/2d poisson's equation in fourier space for smoothed magnetic
+      !> field
+      !>
+      !> @param[in] cu current density, cu(1:3,...) = x, y, z components
+      !> @param[in,out] bxy magnetic field, bxy(1:3,...) = x, y, z components
+      !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+      !>        imaginary part = particle shape factor s(k)
+      !> @param[in] ci reciprocal of the speed of light, 1/c
+      !> @param[in,out] wm magnetic field energy
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpbbpois2(cu,bxy,ffc,ci,wm,tfield,nx,ny,kstrt)
 ! solves 2-1/2d poisson's equation in fourier space for smoothed
 ! magnetic field
@@ -426,6 +626,19 @@
 !
 !-----------------------------------------------------------------------
 !      subroutine mpdcuperp2(dcu,amu,tfield,nx,ny,kstrt)                       ! M. Touati
+      !> @brief Calculates transverse part of the derivative of the current density
+      !> from the momentum flux
+      !>
+      !> @param[in,out] dcu acceleration density (time derivative of the current) in
+      !>        Fourier space
+      !> @param[in] amu momentum flux tensor components (xx-yy, xy, zx, zy) with guard
+      !>        cells
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+      !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
       subroutine mpdcuperp2(dcu,amu,tfield,nx,ny,kstrt,kx,ky)                  ! M. Touati
 ! calculates transverse part of the derivative of the current density
 ! from the momentum flux
@@ -452,6 +665,17 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Calculates transverse part of the derivative of the current density
+      !> from the momentum flux and acceleration density
+      !>
+      !> @param[in,out] dcu acceleration density (time derivative of the current) in
+      !>        Fourier space
+      !> @param[in] amu momentum flux tensor components (xx-yy, xy, zx, zy) with guard
+      !>        cells
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpadcuperp2(dcu,amu,tfield,nx,ny,kstrt)
 ! calculates transverse part of the derivative of the current density
 ! from the momentum flux and acceleration density
@@ -476,6 +700,22 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Calculates table needed by 2-1/2d poisson solver for transverse
+      !> electric field
+      !>
+      !> @param[in,out] ffe form factor array of the transverse electric field solver:
+      !>        real part = Green's function g, imaginary part = shape factor s
+      !> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+      !>        length)
+      !> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+      !>        length)
+      !> @param[in] affp normalization constant of the field solvers (cell area /
+      !>        (macro particles per cell * den_me))
+      !> @param[in] wp0 normalized total plasma frequency squared
+      !> @param[in] ci reciprocal of the speed of light, 1/c
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpepois2_init(ffe,ax,ay,affp,wp0,ci,nx,ny,kstrt)
 ! calculates table needed by 2-1/2d poisson solver for transverse
 ! electric field
@@ -496,6 +736,21 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Solves 2-1/2d poisson's equation for smoothed transverse electric field
+      !>
+      !> @param[in] dcu acceleration density (time derivative of the current) in
+      !>        Fourier space
+      !> @param[in,out] exy transverse electric field in Fourier space, exy(1:3,ky,kx)
+      !> @param[in,out] ffe form factor array of the transverse electric field solver:
+      !>        real part = Green's function g, imaginary part = shape factor s
+      !> @param[in] affp normalization constant of the field solvers (cell area /
+      !>        (macro particles per cell * den_me))
+      !> @param[in] ci reciprocal of the speed of light, 1/c
+      !> @param[in,out] wf transverse electric field energy
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpepois2(dcu,exy,ffe,affp,ci,wf,tfield,nx,ny,kstrt)
 ! solves 2-1/2d poisson's equation for smoothed transverse electric
 ! field
@@ -526,6 +781,17 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Solves 2d poisson's equation for potential
+      !>
+      !> @param[in] q charge density with guard cells, q(nxe,nypmx)
+      !> @param[in,out] pot potential in Fourier space
+      !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+      !>        imaginary part = particle shape factor s(k)
+      !> @param[in,out] we electrostatic field energy
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mppot2(q,pot,ffc,we,tfield,nx,ny,kstrt)
 ! solves 2d poisson's equation for potential
       implicit none
@@ -551,6 +817,19 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Solves 2d or 2-1/2d poisson's equation for unsmoothed longitudinal
+      !> electric field
+      !>
+      !> @param[in] q charge density with guard cells, q(nxe,nypmx)
+      !> @param[in,out] fxy electric field (force/charge), fxy(1:3,...) = x, y, z
+      !>        components
+      !> @param[in,out] ffc form factor array: real part = potential Green's function
+      !>        g(k), imaginary part = particle shape factor s(k)
+      !> @param[in,out] we electrostatic field energy
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpelfield2(q,fxy,ffc,we,tfield,nx,ny,kstrt)
 ! solves 2d or 2-1/2d poisson's equation for unsmoothed longitudinal
 ! electric field
@@ -584,6 +863,14 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Calculates the divergence in fourier space
+      !>
+      !> @param[in] f field array (see the routine description for its layout)
+      !> @param[in,out] df divergence in Fourier space
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpdivf2(f,df,tfield,nx,ny,kstrt)
 ! calculates the divergence in fourier space
       implicit none
@@ -607,6 +894,14 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Calculates the gradient in fourier space
+      !>
+      !> @param[in] df divergence in Fourier space
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpgradf2(df,f,tfield,nx,ny,kstrt)
 ! calculates the gradient in fourier space
       implicit none
@@ -631,6 +926,14 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Calculates the curl in fourier space
+      !>
+      !> @param[in] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpcurlf2(f,g,tfield,nx,ny,kstrt)
 ! calculates the curl in fourier space
       implicit none
@@ -654,6 +957,14 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Calculates 2-1/2d vector potential from magnetic field
+      !>
+      !> @param[in] bxy magnetic field, bxy(1:3,...) = x, y, z components
+      !> @param[in,out] axy vector potential in Fourier space
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpavpot2(bxy,axy,tfield,nx,ny,kstrt)
 ! calculates 2-1/2d vector potential from magnetic field
       implicit none
@@ -677,6 +988,20 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Solves 2-1/2d poisson's equation for the radiative part of the vector
+      !> potential
+      !>
+      !> @param[in,out] axy vector potential in Fourier space
+      !> @param[in] bxy magnetic field, bxy(1:3,...) = x, y, z components
+      !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+      !>        imaginary part = particle shape factor s(k)
+      !> @param[in] affp normalization constant of the field solvers (cell area /
+      !>        (macro particles per cell * den_me))
+      !> @param[in] ci reciprocal of the speed of light, 1/c
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpavrpot2(axy,bxy,ffc,affp,ci,tfield,nx,ny,kstrt)
 ! solves 2-1/2d poisson's equation for the radiative part of the vector
 ! potential
@@ -704,6 +1029,18 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Solves 2-1/2d poisson's equation in fourier space for vector potential
+      !>
+      !> @param[in] cu current density, cu(1:3,...) = x, y, z components
+      !> @param[in,out] axy vector potential in Fourier space
+      !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+      !>        imaginary part = particle shape factor s(k)
+      !> @param[in] ci reciprocal of the speed of light, 1/c
+      !> @param[in,out] wm magnetic field energy
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpapot2(cu,axy,ffc,ci,wm,tfield,nx,ny,kstrt)
 ! solves 2-1/2d poisson's equation in fourier space for vector potential
       implicit none
@@ -730,6 +1067,22 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Solves 2-1/2d poisson's equation for unsmoothed transverse electric
+      !> field
+      !>
+      !> @param[in] dcu acceleration density (time derivative of the current) in
+      !>        Fourier space
+      !> @param[in,out] exy transverse electric field in Fourier space, exy(1:3,ky,kx)
+      !> @param[in] ffe form factor array of the transverse electric field solver: real
+      !>        part = Green's function g, imaginary part = shape factor s
+      !> @param[in] affp normalization constant of the field solvers (cell area /
+      !>        (macro particles per cell * den_me))
+      !> @param[in] ci reciprocal of the speed of light, 1/c
+      !> @param[in,out] wf transverse electric field energy
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpetfield2(dcu,exy,ffe,affp,ci,wf,tfield,nx,ny,kstrt)
 ! solves 2-1/2d poisson's equation for unsmoothed transverse electric
 ! field
@@ -757,6 +1110,16 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Provides a 2d scalar smoothing function
+      !>
+      !> @param[in] q charge density with guard cells, q(nxe,nypmx)
+      !> @param[in,out] qs smoothed charge density in Fourier space
+      !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+      !>        imaginary part = particle shape factor s(k)
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpsmooth2(q,qs,ffc,tfield,nx,ny,kstrt)
 ! provides a 2d scalar smoothing function
       implicit none
@@ -781,6 +1144,16 @@
       tfield = tfield + real(dtime)
       end subroutine
 !
+      !> @brief Provides a 2d vector smoothing function
+      !>
+      !> @param[in] cu current density, cu(1:3,...) = x, y, z components
+      !> @param[in,out] cus smoothed current density in Fourier space
+      !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+      !>        imaginary part = particle shape factor s(k)
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpsmooth23(cu,cus,ffc,tfield,nx,ny,kstrt)
 ! provides a 2d vector smoothing function
       implicit none
@@ -806,6 +1179,16 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Extracts and stores lowest order scalar modes to unpacked array
+      !>
+      !> @param[in] pot potential in Fourier space
+      !> @param[in,out] pott array of the lowest Fourier modes of pot (unpacked)
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] modesx number of Fourier modes to keep in x
+      !> @param[in] modesy number of Fourier modes to keep in y
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mprdmodes2(pot,pott,tfield,nx,ny,modesx,modesy,kstrt)
 ! extracts and stores lowest order scalar modes to unpacked array
       implicit none
@@ -831,6 +1214,17 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Reads and copies lowest order scalar modes to packed array, writing
+      !> zeroes to high order modes
+      !>
+      !> @param[in,out] pot potential in Fourier space
+      !> @param[in] pott array of the lowest Fourier modes of pot (unpacked)
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] modesx number of Fourier modes to keep in x
+      !> @param[in] modesy number of Fourier modes to keep in y
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpwrmodes2(pot,pott,tfield,nx,ny,modesx,modesy,kstrt)
 ! reads and copies lowest order scalar modes to packed array, writing
 ! zeroes to high order modes
@@ -857,6 +1251,16 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Extracts and stores lowest order vector modes to unpacked array
+      !>
+      !> @param[in] vpot complex vector array in Fourier space (packed)
+      !> @param[in,out] vpott array of the lowest Fourier modes of vpot (unpacked)
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] modesx number of Fourier modes to keep in x
+      !> @param[in] modesy number of Fourier modes to keep in y
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mprdvmodes2(vpot,vpott,tfield,nx,ny,modesx,modesy,kstrt&
      &)
 ! extracts and stores lowest order vector modes to unpacked array
@@ -883,6 +1287,16 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Extracts and stores lowest order vector modes to unpacked array
+      !>
+      !> @param[in,out] vpot complex vector array in Fourier space (packed)
+      !> @param[in] vpott array of the lowest Fourier modes of vpot (unpacked)
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] modesx number of Fourier modes to keep in x
+      !> @param[in] modesy number of Fourier modes to keep in y
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpwrvmodes2(vpot,vpott,tfield,nx,ny,modesx,modesy,kstrt&
      &)
 ! extracts and stores lowest order vector modes to unpacked array

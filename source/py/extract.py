@@ -1,3 +1,12 @@
+## @file extract.py
+#  @brief Interactive script that turns the text diagnostics of results/ into PNG plots in plots/.
+#  @details Run from the simulation folder with 'make extract' or 'python source/py/extract.py'.  It asks
+#  for the number of MPI processes, Delta_x, Delta_y, indx, indy, whether ions are mobile and whether
+#  Fourier transforms should be plotted, then plots the quantities selected by the flags below
+#  (plot_histograms, plot_energies, plot_densities, plot_fields, plot_Poynting, pml_tests_plot,
+#  phase_spaces_plot) with the functions of read_and_plot.py.
+#  @note The current main program writes fields and densities as HDF5 (EMF/, e-CURRENT/, i-CURRENT/);
+#  only the energies, Poynting vector, histograms and phase spaces are still written to results/.
 import os
 import numpy as np
 import read_and_plot

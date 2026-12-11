@@ -1,5 +1,14 @@
+!> @file modmpsort2.f90
+!> @brief Fortran 90 wrappers (module modmpsort2) for the particle sorting routines of libmpsort2.f.
+
 !-----------------------------------------------------------------------
 !
+      !> @brief Fortran90 wrappers to 2d MPI/OpenMP PIC library libmpsort2.f mporder2a
+      !> creates list of particles which are leaving tile, and buffers outgoing
+      !> particles calls PPPORDER2LA mporderf2a buffers outgoing particles calls
+      !> PPPORDERF2LA mporder2b copies buffers into particle array calls PPPORDER2LB
+      !>
+      !> @author Viktor k. decyk, ucla
       module modmpsort2
 !
 ! Fortran90 wrappers to 2d MPI/OpenMP PIC library libmpsort2.f
@@ -22,6 +31,37 @@
 !-----------------------------------------------------------------------
 !      subroutine mporder2a(ppart,ppbuff,sbufl,sbufr,kpic,ncl,ihole,ncll,&
 !     &nclr,noff,nyp,tsort,nx,ny,mx,my,irc)                                    ! M. Touati
+      !> @brief Performs first part of particle reordering into tiles
+      !>
+      !> @param[in,out] ppart tiled particle array: ppart(1:2,n,m) = position x, y and
+      !>        ppart(3:5,n,m) = velocity (momentum if relativistic) of particle n in tile m
+      !> @param[in,out] ppbuff buffer for particles leaving tiles, ppbuff(i,n,k) =
+      !>        coordinate i of particle n in tile k
+      !> @param[in,out] sbufl buffer for particles sent to the lower (previous) MPI
+      !>        process
+      !> @param[in,out] sbufr buffer for particles sent to the upper (next) MPI process
+      !> @param[in] kpic number of particles in each tile
+      !> @param[in,out] ncl ncl(i,k) = number of particles leaving tile k in direction
+      !>        i (i = 1..8)
+      !> @param[in,out] ihole ihole(1,:,k) = location of the hole left by a particle
+      !>        leaving tile k, ihole(2,:,k) = its destination; ihole(1,1,k) = number of holes
+      !> @param[in,out] ncll offsets and counts of particles sent to the lower MPI
+      !>        process, by tile
+      !> @param[in,out] nclr offsets and counts of particles sent to the upper MPI
+      !>        process, by tile
+      !> @param[in] noff lowermost global grid point (in y) of this particle partition
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in,out] tsort accumulated time spent sorting particles by tile
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] mx number of grid cells in a sorting tile in x
+      !> @param[in] my number of grid cells in a sorting tile in y
+      !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+      !> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+      !>        whole box (size ny+2)
+      !> @param[in,out] irc error code, returned \> 0 (required size) if an array
+      !>        overflows, otherwise unchanged
       subroutine mporder2a(ppart,ppbuff,sbufl,sbufr,kpic,ncl,ihole,ncll,&
      &nclr,noff,nyp,tsort,nx,ny,mx,my,x,y,irc)                                 ! M. Touati
 ! performs first part of particle reordering into tiles
@@ -60,6 +100,27 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Performs first part of particle reordering into tiles, does not create
+      !> list of particles which are leaving tile
+      !>
+      !> @param[in,out] ppart tiled particle array: ppart(1:2,n,m) = position x, y and
+      !>        ppart(3:5,n,m) = velocity (momentum if relativistic) of particle n in tile m
+      !> @param[in,out] ppbuff buffer for particles leaving tiles, ppbuff(i,n,k) =
+      !>        coordinate i of particle n in tile k
+      !> @param[in,out] sbufl buffer for particles sent to the lower (previous) MPI
+      !>        process
+      !> @param[in,out] sbufr buffer for particles sent to the upper (next) MPI process
+      !> @param[in,out] ncl ncl(i,k) = number of particles leaving tile k in direction
+      !>        i (i = 1..8)
+      !> @param[in] ihole ihole(1,:,k) = location of the hole left by a particle
+      !>        leaving tile k, ihole(2,:,k) = its destination; ihole(1,1,k) = number of holes
+      !> @param[in,out] ncll offsets and counts of particles sent to the lower MPI
+      !>        process, by tile
+      !> @param[in,out] nclr offsets and counts of particles sent to the upper MPI
+      !>        process, by tile
+      !> @param[in,out] tsort accumulated time spent sorting particles by tile
+      !> @param[in,out] irc error code, returned \> 0 (required size) if an array
+      !>        overflows, otherwise unchanged
       subroutine mporderf2a(ppart,ppbuff,sbufl,sbufr,ncl,ihole,ncll,nclr&
      &,tsort,irc)
 ! performs first part of particle reordering into tiles,
@@ -93,6 +154,26 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Performs second part of particle reordering into tiles
+      !>
+      !> @param[in,out] ppart tiled particle array: ppart(1:2,n,m) = position x, y and
+      !>        ppart(3:5,n,m) = velocity (momentum if relativistic) of particle n in tile m
+      !> @param[in] ppbuff buffer for particles leaving tiles, ppbuff(i,n,k) =
+      !>        coordinate i of particle n in tile k
+      !> @param[in] rbufl buffer for particles received from the lower MPI process
+      !> @param[in] rbufr buffer for particles received from the upper MPI process
+      !> @param[in,out] kpic number of particles in each tile
+      !> @param[in] ncl ncl(i,k) = number of particles leaving tile k in direction i (i
+      !>        = 1..8)
+      !> @param[in] ihole ihole(1,:,k) = location of the hole left by a particle
+      !>        leaving tile k, ihole(2,:,k) = its destination; ihole(1,1,k) = number of holes
+      !> @param[in] mcll offsets and counts of particles received from the lower MPI
+      !>        process, by tile
+      !> @param[in] mclr offsets and counts of particles received from the upper MPI
+      !>        process, by tile
+      !> @param[in,out] tsort accumulated time spent sorting particles by tile
+      !> @param[in,out] irc error code, returned \> 0 (required size) if an array
+      !>        overflows, otherwise unchanged
       subroutine mporder2b(ppart,ppbuff,rbufl,rbufr,kpic,ncl,ihole,mcll,&
      &mclr,tsort,irc)
 ! performs second part of particle reordering into tiles

@@ -1,11 +1,16 @@
+!> @file libmpbpush2_h.f90
+!> @brief Explicit Fortran 90 interfaces to the routines of libmpbpush2.f.
+
 !-----------------------------------------------------------------------
 ! Interface file for libmpbpush2.f
+      !> @brief Explicit interfaces to the F77 routines of libmpbpush2.f.
       module libmpbpush2_h
       implicit none
 !
       interface
 !         subroutine PPPMOVIN2L(part,ppart,kpic,npp,noff,nppmx,idimp,    &
 !     &npmax,mx,my,mx1,mxyp1,irc)                                              ! M. Touati
+         !> @brief Explicit interface to PPPMOVIN2L (source/f77/libmpbpush2.f).
          subroutine PPPMOVIN2L(part,ppart,kpic,npp,noff,nppmx,idimp,    &
      &npmax,mx,my,mx1,mxyp1,delta,irc)                                         ! M. Touati
          implicit none
@@ -20,6 +25,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPPCOPYOUT2 (source/f77/libmpbpush2.f).
          subroutine PPPCOPYOUT2(part,ppart,kpic,npp,npmax,nppmx,idimp,  &
      &mxyp1,irc)
          implicit none
@@ -34,6 +40,7 @@
       interface
 !         subroutine PPPCHECK2L(ppart,kpic,noff,nyp,idimp,nppmx,nx,mx,my,&
 !     &mx1,myp1,irc)                                                           ! M. Touati
+         !> @brief Explicit interface to PPPCHECK2L (source/f77/libmpbpush2.f).
          subroutine PPPCHECK2L(ppart,kpic,noff,nyp,idimp,nppmx,nx,mx,my,&
      &mx1,myp1,nypmx,x,yp,irc)                                                 ! M. Touati
          implicit none
@@ -51,6 +58,7 @@
       interface
 !         subroutine PPGPPOST2L(ppart,q,kpic,noff,qm,idimp,nppmx,mx,my,  &
 !     &nxv,nypmx,mx1,mxyp1)                                                    ! M. Touati
+         !> @brief Explicit interface to PPGPPOST2L (source/f77/libmpbpush2.f).
          subroutine PPGPPOST2L(ppart,q,kpic,noff,qm,idimp,nppmx,mx,my,  &
      &nxv,nypmx,mx1,mxyp1,x,yp,delta)                                                ! M. Touati
          implicit none
@@ -70,6 +78,7 @@
       interface
 !         subroutine PPGBPPUSH23L(ppart,fxy,bxy,kpic,noff,nyp,qbm,dt,dtc,&
 !     &ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ipbc)                    ! M. Touati
+         !> @brief Explicit interface to PPGBPPUSH23L (source/f77/libmpbpush2.f).
          subroutine PPGBPPUSH23L(ppart,fxy,bxy,kpic,noff,nyp,ci,qbm,dt, &
      &dtc,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,x,y,delta,ipbc)           ! M. Touati
          implicit none
@@ -90,6 +99,7 @@
 !         subroutine PPGBPPUSHF23L(ppart,fxy,bxy,kpic,ncl,ihole,noff,nyp,&
 !     &qbm,dt,dtc,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax,  &
 !     &irc)                                                                    ! M. Touati
+         !> @brief Explicit interface to PPGBPPUSHF23L (source/f77/libmpbpush2.f).
          subroutine PPGBPPUSHF23L(ppart,fxy,bxy,kpic,ncl,ihole,noff,nyp,&
      &ci,qbm,dt,dtc,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax&
      &,x,y,delta,irc)                                                           ! M. Touati
@@ -113,6 +123,7 @@
       interface
 !         subroutine PPGRBPPUSH23L(ppart,fxy,bxy,kpic,noff,nyp,qbm,dt,dtc&
 !     &,ci,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ipbc)                ! M. Touati
+         !> @brief Explicit interface to PPGRBPPUSH23L (source/f77/libmpbpush2.f).
          subroutine PPGRBPPUSH23L(ppart,fxy,bxy,kpic,noff,nyp,qbm,dt,dtc&
      &,ci,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,x,y,delta,ipbc)       ! M. Touati
          implicit none
@@ -133,6 +144,7 @@
 !         subroutine PPGRBPPUSHF23L(ppart,fxy,bxy,kpic,ncl,ihole,noff,nyp&
 !     &,qbm,dt,dtc,ci,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,    &
 !     &ntmax,irc)                                                              ! M. Touati
+         !> @brief Explicit interface to PPGRBPPUSHF23L (source/f77/libmpbpush2.f).
          subroutine PPGRBPPUSHF23L(ppart,fxy,bxy,kpic,ncl,ihole,noff,nyp&
      &,qbm,dt,dtc,ci,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,    &
      &ntmax,x,y,delta,irc)                                                     ! M. Touati

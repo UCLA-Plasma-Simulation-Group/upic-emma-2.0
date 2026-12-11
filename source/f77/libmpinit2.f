@@ -1,3 +1,10 @@
+!> @file libmpinit2.f
+!> @brief Domain decomposition and particle initialization (Fortran 77).
+!> @details Uniform and non-uniform partition of the y direction among MPI processes, uniform
+!> Maxwellian particle loaders, tile counting, and the random-number functions ranorm/randum.
+!> Part of the UPIC 2.0 MPI/OpenMP library by Viktor K. Decyk (UCLA), with the non-square-cell extensions by Michael J. Touati (UCLA, 2016): grid positions are passed in the arrays x, y (or yp) and the cell sizes in delta(1:2).  Each routine keeps its original comment block (algorithm, equations and the meaning of every argument) at the start of its body; it is shown on the routine's source page.
+!> @warning PDISTR2H (non-relativistic loader) crashes in the current version; use relativistic = .true.
+
 !-----------------------------------------------------------------------
 ! Fortran Library for initialization of domains and particles
 ! 2D MPI/OpenMP PIC Codes:
@@ -23,6 +30,24 @@
 ! copyright 2016, regents of the university of california
 ! update: february 9, 2016
 !-----------------------------------------------------------------------
+!> @brief Determines spatial boundaries for uniform particle decomposition,
+!> calculates number of grid points in each spatial region, and the offset of
+!> these grid points from the global address integer boundaries are set, of equal
+!> size except for remainders nvp must be \< ny
+!>
+!> @details Some combinations of ny and nvp result in a zero value of nyp. this
+!> is not supported
+!>
+!> @param[out] edges edges(1) = lower boundary of particle partition; edges(2) =
+!>        upper boundary of particle partition
+!> @param[out] nyp number of primary (complete) gridpoints in particle partition
+!> @param[out] noff lowermost global gridpoint in particle partition
+!> @param[out] nypmx maximum size of particle partition, including guard cells
+!> @param[out] nypmn minimum value of nyp
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number (processor id + 1)
+!> @param[in] nvp number of real or virtual processors
+!> @param[in] idps number of partition boundaries
       subroutine PDICOMP2L(edges,nyp,noff,nypmx,nypmn,ny,kstrt,nvp,idps)
 ! this subroutine determines spatial boundaries for uniform particle
 ! decomposition, calculates number of grid points in each spatial
@@ -73,6 +98,22 @@
 !-----------------------------------------------------------------------
 !      subroutine PDNICOMP2L(edges,nyp,noff,nypmx,nypmn,ny,kstrt,nvp,idps&
 !     &)                                                                       ! M. Touati
+!> @brief Determines spatial boundaries for uniform particle decomposition,
+!> calculates number of grid points in each spatial region, and the offset of
+!> these grid points from the global address integer boundaries are set, but
+!> might be of unequal size
+!>
+!> @param[out] edges edges(1) = lower boundary of particle partition; edges(2) =
+!>        upper boundary of particle partition
+!> @param[out] nyp number of primary (complete) gridpoints in particle partition
+!> @param[out] noff lowermost global gridpoint in particle partition
+!> @param[out] nypmx maximum size of particle partition, including guard cells
+!> @param[out] nypmn minimum value of nyp
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number (processor id + 1)
+!> @param[in] nvp number of real or virtual processors
+!> @param[in] idps number of partition boundaries
+!> @param delta delta(1), delta(2) = cell size in x and y
       subroutine PDNICOMP2L(edges,nyp,noff,nypmx,nypmn,ny,kstrt,nvp,idps&
      &,delta)                                                                  ! M. Touati
 ! this subroutine determines spatial boundaries for uniform particle
@@ -130,6 +171,21 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Determines spatial boundaries for uniform particle decomposition,
+!> calculates number of grid points in each spatial region, and the offset of
+!> these grid points from the global address real boundaries set, of equal size
+!>
+!> @param[out] edges edges(1) = lower boundary of particle partition; edges(2) =
+!>        upper boundary of particle partition
+!> @param[out] nyp number of primary (complete) gridpoints in particle partition
+!> @param[out] myp number of full or partial grids in particle partition
+!> @param[out] lyp number of guard cells for processor on left
+!> @param[out] noff lowermost global gridpoint in particle partition
+!> @param[out] nypmx maximum size of particle partition, including guard cells
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number (processor id + 1)
+!> @param[in] nvp number of real or virtual processors
+!> @param[in] idps number of partition boundaries
       subroutine PDCOMP2L(edges,nyp,myp,lyp,noff,nypmx,ny,kstrt,nvp,idps&
      &)
 ! this subroutine determines spatial boundaries for uniform particle
@@ -185,6 +241,35 @@
 !-----------------------------------------------------------------------
 !      subroutine PDISTR2(part,edges,npp,nps,vtx,vty,vdx,vdy,npx,npy,nx, &
 !     &ny,idimp,npmax,idps,ipbc,ierr)                                          ! M. Touati
+!> @brief Calculates initial particle co-ordinates and velocities with uniform
+!> density and maxwellian velocity with drift
+!>
+!> @details For distributed data
+!>
+!> @param[in,out] part part(1,n) = position x of particle n in partition;
+!>        part(2,n) = position y of particle n in partition; part(3,n) = velocity vx of
+!>        particle n in partition; part(4,n) = velocity vy of particle n in partition
+!> @param[in] edges edges(1) = lower boundary of particle partition; edges(2) =
+!>        upper boundary of particle partition
+!> @param[in,out] npp number of particles in partition
+!> @param[in] nps starting address of particles in partition
+!> @param[in] vtx thermal velocity of electrons in x direction
+!> @param[in] vty thermal velocity of electrons in y direction
+!> @param[in] vdx drift velocity of beam electrons in x direction
+!> @param[in] vdy drift velocity of beam electrons in y direction
+!> @param[in] npx initial number of particles distributed in x direction
+!> @param[in] npy initial number of particles distributed in y direction
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] idimp size of phase space = 4
+!> @param[in] npmax maximum number of particles in each partition
+!> @param[in] idps number of partition boundaries
+!> @param[in] ipbc particle boundary condition = (0,1,2,3) = (none,2d periodic,2d
+!>        reflecting,mixed reflecting/periodic)
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+!>        whole box (size ny+2)
+!> @param[in,out] ierr (0,1) = (no,yes) error condition exists
       subroutine PDISTR2(part,edges,npp,nps,vtx,vty,vdx,vdy,npx,npy,nx, &
      &ny,idimp,npmax,idps,ipbc,x,y,ierr)                                       ! M. Touati
 ! for 2d code, this subroutine calculates initial particle co-ordinates
@@ -305,6 +390,36 @@
 !-----------------------------------------------------------------------
 !      subroutine PDISTR2H(part,edges,npp,nps,vtx,vty,vtz,vdx,vdy,vdz,npx&
 !     &,npy,nx,ny,idimp,npmax,idps,ipbc,ierr)                                  ! M. Touati
+!> @brief Calculates initial particle co-ordinates and velocities with uniform
+!> density and maxwellian velocity with drift for distributed data
+!>
+!> @param[in,out] part part(1,n) = position x of particle n in partition;
+!>        part(2,n) = position y of particle n in partition; part(3,n) = velocity vx of
+!>        particle n in partition; part(4,n) = velocity vy of particle n in partition;
+!>        part(5,n) = velocity vz of particle n in partition
+!> @param[in] edges edges(1) = lower boundary of particle partition; edges(2) =
+!>        upper boundary of particle partition
+!> @param[in,out] npp number of particles in partition
+!> @param[in] nps starting address of particles in partition
+!> @param[in] vtx thermal velocity of electrons in x direction
+!> @param[in] vty thermal velocity of electrons in y direction
+!> @param[in] vtz thermal velocity of electrons in z direction
+!> @param[in] vdx drift velocity of beam electrons in x direction
+!> @param[in] vdy drift velocity of beam electrons in y direction
+!> @param[in] vdz drift velocity of beam electrons in z direction
+!> @param[in] npx initial number of particles distributed in x direction
+!> @param[in] npy initial number of particles distributed in y direction
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] idimp size of phase space = 5
+!> @param[in] npmax maximum number of particles in each partition
+!> @param[in] idps number of partition boundaries
+!> @param[in] ipbc particle boundary condition = (0,1,2,3) = (none,2d periodic,2d
+!>        reflecting,mixed reflecting/periodic)
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+!>        whole box (size ny+2)
+!> @param[in,out] ierr (0,1) = (no,yes) error condition exists
       subroutine PDISTR2H(part,edges,npp,nps,vtx,vty,vtz,vdx,vdy,vdz,npx&
      &,npy,nx,ny,idimp,npmax,idps,ipbc,x,y,ierr)                               ! M. Touati
 ! for 2-1/2d code, this subroutine calculates initial particle
@@ -438,6 +553,24 @@
 !-----------------------------------------------------------------------
 !      subroutine PPDBLKP2L(part,kpic,npp,noff,nppmx,idimp,npmax,mx,my,  &
 !     &mx1,mxyp1,irc)                                                          ! M. Touati
+!> @brief Finds the maximum number of particles in each tile of mx, my to
+!> calculate size of segmented particle array ppart linear interpolation, spatial
+!> decomposition in y direction
+!>
+!> @param[in] part input particle array; part(1,n) = position x of particle n in
+!>        partition; part(2,n) = position y of particle n in partition
+!> @param[in,out] kpic output number of particles per tile
+!> @param[in] npp number of particles in partition
+!> @param[in] noff backmost global gridpoint in particle partition
+!> @param[in,out] nppmx return maximum number of particles in tile
+!> @param[in] idimp size of phase space = 4
+!> @param[in] npmax maximum number of particles in each partition
+!> @param[in] mx (mx/my) number of grids in sorting cell in x and y
+!> @param[in] my (mx/my) number of grids in sorting cell in x and y
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
+!> @param[in] irc maximum overflow, returned only if error occurs, when irc \> 0
       subroutine PPDBLKP2L(part,kpic,npp,noff,nppmx,idimp,npmax,mx,my,  &
      &mx1,mxyp1,delta,irc)                                                     ! M. Touati
 ! this subroutine finds the maximum number of particles in each tile of
@@ -506,6 +639,8 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Calculates a random number y from a gaussian distribution with zero
+!> mean and unit variance, according to the method of mueller and box
       function ranorm()
 ! this program calculates a random number y from a gaussian distribution
 ! with zero mean and unit variance, according to the method of
@@ -568,6 +703,10 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief This is a version of the random number generator dprandom due to c
+!>
+!> @details Bingham and the yale computer center, producing numbers in the
+!> interval (0,1). written for the sun by viktor k. decyk, ucla
       function randum()
 ! this is a version of the random number generator dprandom due to
 ! c. bingham and the yale computer center, producing numbers

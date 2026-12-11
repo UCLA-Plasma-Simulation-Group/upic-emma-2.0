@@ -1,3 +1,10 @@
+!> @file libmpcurd2.f
+!> @brief Current deposit for the 2-1/2D electromagnetic PIC code (Fortran 77).
+!> @details Deposits the current density (non-relativistic and relativistic) with linear interpolation,
+!> optionally advancing the particle positions, and deposits the momentum-flux tensor used to start
+!> from Darwin fields.  Part of the UPIC 2.0 MPI/OpenMP library by Viktor K. Decyk (UCLA), with the non-square-cell extensions by Michael J. Touati (UCLA, 2016): grid positions are passed in the arrays x, y (or yp) and the cell sizes in delta(1:2).
+!> Each routine keeps its original comment block (algorithm, equations and the meaning of every argument) at the start of its body; it is shown on the routine's source page.
+
 !-----------------------------------------------------------------------
 ! Fortran Library for depositing current density
 ! 2-1/2D MPI/OpenMP PIC Codes:
@@ -27,6 +34,39 @@
 !-----------------------------------------------------------------------
 !      subroutine PPGJPPOST2L(ppart,cu,kpic,noff,qm,dt,nppmx,idimp,nx,ny,&
 !     &mx,my,nxv,nypmx,mx1,mxyp1,ipbc)                                         ! M. Touati
+!> @brief Calculates particle current density using first-order linear
+!> interpolation if dt /= 0, particle positions are advanced a half time-step
+!>
+!> @details OpenMP version using guard cells, for distributed data. Particles
+!> stored segmented array
+!>
+!> @param[in,out] ppart ppart(1,n,m) = position x of particle n in partition in
+!>        tile m; ppart(2,n,m) = position y of particle n in partition in tile m;
+!>        ppart(3,n,m) = x velocity of particle n in partition in tile m; ppart(4,n,m) =
+!>        y velocity of particle n in partition in tile m; ppart(5,n,m) = z velocity of
+!>        particle n in partition in tile m
+!> @param[in,out] cu cu(i,j,k) = ith component of current density at grid point
+!>        (j,kk), where kk = k + noff - 1
+!> @param[in] kpic number of particles per tile
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] qm charge on particle, in units of e
+!> @param[in] dt time interval between successive calculations
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] idimp size of phase space = 5
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] nxv first dimension of current array, must be \>= nx+1
+!> @param[in] nypmx maximum size of particle partition, including guard cells
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+!>        whole box (size ny+2)
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
+!> @param[in] ipbc particle boundary condition = (0,1,2,3) = (none,2d periodic,2d
+!>        reflecting,mixed reflecting/periodic)
       subroutine PPGJPPOST2L(ppart,cu,kpic,noff,qm,dt,nppmx,idimp,nx,ny,&
      &mx,my,nxv,nypmx,mx1,mxyp1,x,y,delta,ipbc)                                ! M. Touati
 ! for 2-1/2d code, this subroutine calculates particle current density
@@ -252,6 +292,48 @@
 !-----------------------------------------------------------------------
 !      subroutine PPGJPPOSTF2L(ppart,cu,kpic,ncl,ihole,noff,nyp,qm,dt,   &
 !     &nppmx,idimp,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax,irc)                  ! M. Touati
+!> @brief Calculates particle current density using first-order linear
+!> interpolation if dt /= 0, particle positions are advanced a half time-step
+!> with periodic boundary conditions
+!>
+!> @details Also determines list of particles which are leaving this tile. OpenMP
+!> version using guard cells, for distributed data. Particles stored segmented
+!> array
+!>
+!> @param[in,out] ppart ppart(1,n,m) = position x of particle n in partition in
+!>        tile m; ppart(2,n,m) = position y of particle n in partition in tile m;
+!>        ppart(3,n,m) = x velocity of particle n in partition in tile m; ppart(4,n,m) =
+!>        y velocity of particle n in partition in tile m; ppart(5,n,m) = z velocity of
+!>        particle n in partition in tile m
+!> @param[in,out] cu cu(i,j,k) = ith component of current density at grid point
+!>        (j,kk), where kk = k + noff - 1
+!> @param[in] kpic kpic(k) = number of particles in tile k
+!> @param[in,out] ncl ncl(i,k) = number of particles going to destination i, tile
+!>        k
+!> @param[in,out] ihole ihole(1,:,k) = location of hole in array left by
+!>        departing particle; ihole(2,:,k) = destination of particle leaving hole;
+!>        ihole(1,1,k) = ih, number of holes left (error, if negative)
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] nyp number of primary (complete) gridpoints in particle partition
+!> @param[in] qm charge on particle, in units of e
+!> @param[in] dt time interval between successive calculations
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] idimp size of phase space = 5
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] nxv first dimension of current array, must be \>= nx+1
+!> @param[in] nypmx maximum size of particle partition, including guard cells
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] ntmax size of hole array for particles leaving tiles
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+!>        whole box (size ny+2)
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
+!> @param[in,out] irc maximum overflow, returned only if error occurs, when irc
+!>        \> 0
       subroutine PPGJPPOSTF2L(ppart,cu,kpic,ncl,ihole,noff,nyp,qm,dt,   &
      &nppmx,idimp,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax,x,y,delta,irc)         ! M. Touati
 ! for 2-1/2d code, this subroutine calculates particle current density
@@ -530,6 +612,41 @@
 !-----------------------------------------------------------------------
 !      subroutine PPGRJPPOST2L(ppart,cu,kpic,noff,qm,dt,ci,nppmx,idimp,nx&
 !     &,ny,mx,my,nxv,nypmx,mx1,mxyp1,ipbc)                                     ! M. Touati
+!> @brief Calculates particle current density using first-order linear
+!> interpolation for relativistic particles if dt /= 0, particle positions are
+!> advanced a half time-step
+!>
+!> @details OpenMP version using guard cells, for distributed data. Particles
+!> stored segmented array
+!>
+!> @param[in,out] ppart ppart(1,n,m) = position x of particle n in partition in
+!>        tile m; ppart(2,n,m) = position y of particle n in partition in tile m;
+!>        ppart(3,n,m) = x momentum of particle n in partition in tile m; ppart(4,n,m) =
+!>        y momentum of particle n in partition in tile m; ppart(5,n,m) = z momentum of
+!>        particle n in partition in tile m
+!> @param[in,out] cu cu(i,j,k) = ith component of current density at grid point
+!>        (j,kk), where kk = k + noff - 1
+!> @param[in] kpic number of particles per tile
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] qm charge on particle, in units of e
+!> @param[in] dt time interval between successive calculations
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] idimp size of phase space = 5
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] nxv first dimension of current array, must be \>= nx+1
+!> @param[in] nypmx maximum size of particle partition, including guard cells
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+!>        whole box (size ny+2)
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
+!> @param[in] ipbc particle boundary condition = (0,1,2,3) = (none,2d periodic,2d
+!>        reflecting,mixed reflecting/periodic)
       subroutine PPGRJPPOST2L(ppart,cu,kpic,noff,qm,dt,ci,nppmx,idimp,nx&
      &,ny,mx,my,nxv,nypmx,mx1,mxyp1,x,y,delta,ipbc)                            ! M. Touati
 ! for 2-1/2d code, this subroutine calculates particle current density
@@ -765,6 +882,49 @@
 !-----------------------------------------------------------------------
 !      subroutine PPGRJPPOSTF2L(ppart,cu,kpic,ncl,ihole,noff,nyp,qm,dt,ci&
 !     &,nppmx,idimp,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax,irc)                 ! M. Touati
+!> @brief Calculates particle current density using first-order linear
+!> interpolation for relativistic particles if dt /= 0, particle positions are
+!> advanced a half time-step with periodic boundary conditions
+!>
+!> @details Also determines list of particles which are leaving this tile. OpenMP
+!> version using guard cells, for distributed data. Particles stored segmented
+!> array
+!>
+!> @param[in,out] ppart ppart(1,n,m) = position x of particle n in partition in
+!>        tile m; ppart(2,n,m) = position y of particle n in partition in tile m;
+!>        ppart(3,n,m) = x momentum of particle n in partition in tile m; ppart(4,n,m) =
+!>        y momentum of particle n in partition in tile m; ppart(5,n,m) = z momentum of
+!>        particle n in partition in tile m
+!> @param[in,out] cu cu(i,j,k) = ith component of current density at grid point
+!>        (j,kk), where kk = k + noff - 1
+!> @param[in] kpic kpic(k) = number of particles in tile k
+!> @param[in,out] ncl ncl(i,k) = number of particles going to destination i, tile
+!>        k
+!> @param[in,out] ihole ihole(1,:,k) = location of hole in array left by
+!>        departing particle; ihole(2,:,k) = destination of particle leaving hole;
+!>        ihole(1,1,k) = ih, number of holes left (error, if negative)
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] nyp number of primary (complete) gridpoints in particle partition
+!> @param[in] qm charge on particle, in units of e
+!> @param[in] dt time interval between successive calculations
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] idimp size of phase space = 5
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] nxv first dimension of current array, must be \>= nx+1
+!> @param[in] nypmx maximum size of particle partition, including guard cells
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] ntmax size of hole array for particles leaving tiles
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+!>        whole box (size ny+2)
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
+!> @param[in,out] irc maximum overflow, returned only if error occurs, when irc
+!>        \> 0
       subroutine PPGRJPPOSTF2L(ppart,cu,kpic,ncl,ihole,noff,nyp,qm,dt,ci&
      &,nppmx,idimp,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax,x,y,delta,irc)        ! M. Touati
 ! for 2-1/2d code, this subroutine calculates particle current density
@@ -1055,6 +1215,34 @@
 !-----------------------------------------------------------------------
 !      subroutine PPGMJPPOST2L(ppart,amu,kpic,noff,qm,nppmx,idimp,mx,my, &
 !     &nxv,nypmx,mx1,mxyp1)                                                    ! M. Touati
+!> @brief Calculates particle momentum flux using first-order spline
+!> interpolation
+!>
+!> @details OpenMP version using guard cells, for distributed data. Particles
+!> stored segmented array
+!>
+!> @param[in] ppart ppart(1,n,m) = position x of particle n in partition in tile
+!>        m at t; ppart(2,n,m) = position y of particle n in partition in tile m at t;
+!>        ppart(3,n,m) = x velocity of particle n in partition in tile m; ppart(4,n,m) =
+!>        y velocity of particle n in partition in tile m; ppart(5,n,m) = z velocity of
+!>        particle n in partition in tile m
+!> @param[in,out] amu amu(i,j,k) = ith component of momentum flux at grid point
+!>        j,kk
+!> @param[in] kpic number of particles per tile
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] qm charge on particle, in units of e
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] idimp size of phase space = 5
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] nxv second dimension of flux array, must be \>= nx+1
+!> @param[in] nypmx maximum size of particle partition, including guard cells
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+!>        partition
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
       subroutine PPGMJPPOST2L(ppart,amu,kpic,noff,qm,nppmx,idimp,mx,my, &
      &nxv,nypmx,mx1,mxyp1,x,yp,delta)                                          ! M. Touati
 ! for 2-1/2d code, this subroutine calculates particle momentum flux
@@ -1263,6 +1451,35 @@
 !-----------------------------------------------------------------------
 !      subroutine PPGRMJPPOST2L(ppart,amu,kpic,noff,qm,ci,nppmx,idimp,mx,&
 !     &my,nxv,nypmx,mx1,mxyp1)                                                 ! M. Touati
+!> @brief Calculates particle momentum flux using first-order spline
+!> interpolation for relativistic particles
+!>
+!> @details OpenMP version using guard cells, for distributed data. Particles
+!> stored segmented array
+!>
+!> @param[in] ppart ppart(1,n,m) = position x of particle n in partition in tile
+!>        m at t; ppart(2,n,m) = position y of particle n in partition in tile m at t;
+!>        ppart(3,n,m) = x momentum of particle n in partition in tile m; ppart(4,n,m) =
+!>        y momentum of particle n in partition in tile m; ppart(5,n,m) = z momentum of
+!>        particle n in partition in tile m
+!> @param[in,out] amu amu(i,j,k) = ith component of momentum flux at grid point
+!>        j,kk
+!> @param[in] kpic number of particles per tile
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] qm charge on particle, in units of e
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] idimp size of phase space = 5
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] nxv second dimension of flux array, must be \>= nx+1
+!> @param[in] nypmx maximum size of particle partition, including guard cells
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+!>        partition
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
       subroutine PPGRMJPPOST2L(ppart,amu,kpic,noff,qm,ci,nppmx,idimp,mx,&
      &my,nxv,nypmx,mx1,mxyp1,x,yp,delta)                                       ! M. Touati
 ! for 2-1/2d code, this subroutine calculates particle momentum flux

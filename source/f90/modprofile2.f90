@@ -1,4 +1,9 @@
+!> @file modprofile2.f90
+!> @brief Placement of particles along one direction according to a density expression (module libprofile_h).
+
 !-----------------------------------------------------------------------
+!> @brief Placement of particles following a density profile given as an
+!> expression.
 module libprofile_h
 use m_rvm
 implicit none
@@ -6,6 +11,29 @@ implicit none
 public :: getdensity1d
 contains
 
+!> @brief Places npx particles along one direction so that their density follows
+!> an expression.
+!>
+!> @details The expression is evaluated at sr points per cell over the whole box,
+!> integrated with the trapezoidal rule, and the cumulative charge is inverted so
+!> that each particle carries the same charge (piecewise-linear profile inside
+!> each sub-cell).
+!>
+!> @param[in] expr density expression (shape only; the normalization is
+!>        irrelevant)
+!> @param[in] varname name of the variable in expr (x1 or x2)
+!> @param[in] edges coordinate of the lower edge of the box
+!> @param[in] dx cell size
+!> @param[in] nx number of cells
+!> @param[in] npx number of particles to place
+!> @param[in] sr number of sampling points per cell
+!> @param[in,out] x particle positions
+!>
+!> @warning The returned positions are in units of cells, not physical length:
+!> they are only correct when the cell size is 1 (fixed in
+!> upic-emma-plasma-fixes.patch).  An expression that is exactly zero next to a
+!> decreasing edge can divide by zero; a step profile with a tiny floor avoids
+!> it.
 subroutine getdensity1d(expr, varname, edges, dx, nx, npx, sr, x)
     character (len=*), intent(in) :: expr, varname
     double precision, intent(in) :: edges

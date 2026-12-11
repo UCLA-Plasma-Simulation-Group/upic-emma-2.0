@@ -1,9 +1,42 @@
+!> @file libmpfieldpml2.f
+!> @brief Maxwell solvers for the split fields of the Perfectly Matched Layers (Fortran 77).
+!> @details Half-step updates of the PML magnetic field and full-step updates of the PML electric field
+!> in Fourier space, for the spectral and the Yee-like (FDTD) operators.  The fields are split as
+!> (Exy, Eyx, Ezx, Ezy) and (Bxy, Byx, Bzx, Bzy) (Berenger, 1996).  Written by Michael J. Touati (UCLA).
+!> Each routine keeps its original comment block (algorithm, equations and the meaning of every argument) at the start of its body; it is shown on the routine's source page.
+
 !-----------------------------------------------------------------------
 ! Fortran library for spectral field solvers
 ! written by Michael Touati, UCLA, 2017
 ! 2D MPI/OpenMP PIC Code:
 
 !-----------------------------------------------------------------------
+!> @brief Solves 2d maxwell's equation in fourier space for transverse magnetic
+!> field for a half time step
+!>
+!> @param[in] exy transverse electric field in Fourier space, exy(1:3,ky,kx)
+!> @param[in,out] bxy bxy(i,k,j) = i-th component of complex magnetic field, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] cu current density, cu(1:3,...) = x, y, z components
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] dt time interval between successive calculations
+!> @param[in,out] wm magnetic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
+!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+!> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+!>        length)
+!> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+!>        length)
 	  subroutine MPPMAXWELB2SPECTRALPML(exy,bxy,cu,                     &
      &ffc,affp,ci,dt,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)
 ! this subroutine solves 2d maxwell's equation in fourier space for
@@ -209,6 +242,32 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2d maxwell's equation in fourier space for transverse electric
+!> for a whole time step
+!>
+!> @param[in,out] exy exy(i,k,j) = i-th component of complex electric field
+!> @param[in,out] bxy bxy(i,k,j) = i-th component of complex magnetic field, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] cu cu(i,k,j) = i-th component of complex current density and
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] dt time interval between successive calculations
+!> @param[in,out] wf transverse electric field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
+!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+!> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+!>        length)
+!> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+!>        length)
       subroutine MPPMAXWELE2SPECTRALPML(exy,bxy,cu,ffc,                 &
      &affp,ci,dt,wf,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)
 ! this subroutine solves 2d maxwell's equation in fourier space for
@@ -433,6 +492,37 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2d maxwell's equation in fourier space for transverse magnetic
+!> field for a half time step
+!>
+!> @param[in] exy transverse electric field in Fourier space, exy(1:3,ky,kx)
+!> @param[in,out] bxy bxy(i,k,j) = i-th component of complex magnetic field, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] exy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the transverse electric field, stored separately:
+!>        exy_corr(1:4,1:3)
+!> @param[in] bxy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the magnetic field, stored separately: bxy_corr(1:4,1:3)
+!> @param[in] cu current density, cu(1:3,...) = x, y, z components
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] dt time interval between successive calculations
+!> @param[in,out] wm magnetic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
+!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+!> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+!>        length)
+!> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+!>        length)
 	  subroutine MPPMAXWELB2YEEPML(exy,bxy,exy_corr,bxy_corr,cu,ffc,    &
      &affp,ci,dt,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)
 ! this subroutine solves 2d maxwell's equation in fourier space for
@@ -713,6 +803,37 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2d maxwell's equation in fourier space for transverse electric
+!> for a whole time step
+!>
+!> @param[in,out] exy exy(i,k,j) = i-th component of complex electric field
+!> @param[in,out] bxy bxy(i,k,j) = i-th component of complex magnetic field, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] exy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the transverse electric field, stored separately:
+!>        exy_corr(1:4,1:3)
+!> @param[in] bxy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the magnetic field, stored separately: bxy_corr(1:4,1:3)
+!> @param[in] cu cu(i,k,j) = i-th component of complex current density and
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] dt time interval between successive calculations
+!> @param[in,out] wf transverse electric field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
+!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+!> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+!>        length)
+!> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+!>        length)
       subroutine MPPMAXWELE2YEEPML(exy,bxy,exy_corr,bxy_corr,cu,ffc,    &
      &affp,ci,dt,wf,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)
 ! this subroutine solves 2d maxwell's equation in fourier space for

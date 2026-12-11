@@ -1,3 +1,9 @@
+!> @file libmpfft2.f
+!> @brief Parallel 2D real-to-complex FFTs (Fortran 77).
+!> @details Table setup and MPI/OpenMP real-to-complex FFTs for scalar, 2-, 3- and n-component arrays.
+!> Data are distributed in y in real space and in x (kx) in Fourier space; the wrappers call the
+!> x and y transforms and the transpose.  Each routine keeps its original comment block (algorithm, equations and the meaning of every argument) at the start of its body; it is shown on the routine's source page.
+
 !-----------------------------------------------------------------------
 ! Fortran Library for performing Fast Fourier Transforms
 ! 2D MPI/OpenMP PIC Code:
@@ -19,6 +25,19 @@
 ! copyright 2016, regents of the university of california
 ! update: january 20, 2016
 !-----------------------------------------------------------------------
+!> @brief Calculates tables needed by a two dimensional real to complex fast
+!> fourier transform and its inverse
+!>
+!> @param[out] mixup array of bit reversed addresses
+!> @param[out] sct sine/cosine table
+!> @param[in] indx exponent which determines length in x direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] indy exponent which determines length in y direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param[in] nxyhd one half of maximum of (nx,ny)
+!>
+!> @author Viktor k. decyk, ucla
       subroutine WPFFT2RINIT(mixup,sct,indx,indy,nxhyd,nxyhd)
 ! this subroutine calculates tables needed by a two dimensional
 ! real to complex fast fourier transform and its inverse.
@@ -68,6 +87,35 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Wrapper function for parallel real to complex fft parallelized with
+!> OpenMP
+!>
+!> @param f field array (see the routine description for its layout)
+!> @param g second field array (see the routine description)
+!> @param bs complex scratch buffer used by the transpose
+!> @param br complex scratch buffer used by the transpose
+!> @param isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param ntpose transpose flag: 0 = return the data in the original layout, 1 =
+!>        leave the result transposed
+!> @param mixup array of bit reversed addresses
+!> @param sct sine/cosine table
+!> @param ttp accumulated time spent in the transpose
+!> @param indx exponent which determines length in x direction, where nx=2**indx,
+!>        ny=2**indy
+!> @param indy exponent which determines length in y direction, where nx=2**indx,
+!>        ny=2**indy
+!> @param kstrt starting data block number, i.e. MPI rank + 1
+!> @param nvp number of MPI processes
+!> @param nxvh first dimension of f, must be \>= nx/2
+!> @param nyv first dimension of Fourier-space field arrays, must be \>= ny
+!> @param kxp number of complex grid points in x in each Fourier-space partition,
+!>        (nx/2 - 1)/nvp + 1
+!> @param kyp number of grid points in y in each uniform field partition, (ny -
+!>        1)/nvp + 1
+!> @param kypd second dimension of f, must be \>= kyp
+!> @param nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param nxyhd one half of maximum of (nx,ny)
       subroutine WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,   &
      &indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
 ! wrapper function for parallel real to complex fft
@@ -136,6 +184,35 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Wrapper function for 2 component parallel real to complex fft
+!> parallelized with OpenMP
+!>
+!> @param f field array (see the routine description for its layout)
+!> @param g second field array (see the routine description)
+!> @param bs complex scratch buffer used by the transpose
+!> @param br complex scratch buffer used by the transpose
+!> @param isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param ntpose transpose flag: 0 = return the data in the original layout, 1 =
+!>        leave the result transposed
+!> @param mixup array of bit reversed addresses
+!> @param sct sine/cosine table
+!> @param ttp accumulated time spent in the transpose
+!> @param indx exponent which determines length in x direction, where nx=2**indx,
+!>        ny=2**indy
+!> @param indy exponent which determines length in y direction, where nx=2**indx,
+!>        ny=2**indy
+!> @param kstrt starting data block number, i.e. MPI rank + 1
+!> @param nvp number of MPI processes
+!> @param nxvh first dimension of f, must be \>= nx/2
+!> @param nyv first dimension of Fourier-space field arrays, must be \>= ny
+!> @param kxp number of complex grid points in x in each Fourier-space partition,
+!>        (nx/2 - 1)/nvp + 1
+!> @param kyp number of grid points in y in each uniform field partition, (ny -
+!>        1)/nvp + 1
+!> @param kypd second dimension of f, must be \>= kyp
+!> @param nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param nxyhd one half of maximum of (nx,ny)
       subroutine WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,  &
      &indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
 ! wrapper function for 2 component parallel real to complex fft
@@ -204,6 +281,35 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Wrapper function for 3 component parallel real to complex fft
+!> parallelized with OpenMP
+!>
+!> @param f field array (see the routine description for its layout)
+!> @param g second field array (see the routine description)
+!> @param bs complex scratch buffer used by the transpose
+!> @param br complex scratch buffer used by the transpose
+!> @param isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param ntpose transpose flag: 0 = return the data in the original layout, 1 =
+!>        leave the result transposed
+!> @param mixup array of bit reversed addresses
+!> @param sct sine/cosine table
+!> @param ttp accumulated time spent in the transpose
+!> @param indx exponent which determines length in x direction, where nx=2**indx,
+!>        ny=2**indy
+!> @param indy exponent which determines length in y direction, where nx=2**indx,
+!>        ny=2**indy
+!> @param kstrt starting data block number, i.e. MPI rank + 1
+!> @param nvp number of MPI processes
+!> @param nxvh first dimension of f, must be \>= nx/2
+!> @param nyv first dimension of Fourier-space field arrays, must be \>= ny
+!> @param kxp number of complex grid points in x in each Fourier-space partition,
+!>        (nx/2 - 1)/nvp + 1
+!> @param kyp number of grid points in y in each uniform field partition, (ny -
+!>        1)/nvp + 1
+!> @param kypd second dimension of f, must be \>= kyp
+!> @param nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param nxyhd one half of maximum of (nx,ny)
       subroutine WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,  &
      &indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
 ! wrapper function for 3 component parallel real to complex fft
@@ -272,6 +378,38 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Wrapper function for n component parallel real to complex fft
+!> parallelized with OpenMP
+!>
+!> @param f field array (see the routine description for its layout)
+!> @param g second field array (see the routine description)
+!> @param bs complex scratch buffer used by the transpose
+!> @param br complex scratch buffer used by the transpose
+!> @param ss complex scratch array for the n-component transform
+!> @param isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param ntpose transpose flag: 0 = return the data in the original layout, 1 =
+!>        leave the result transposed
+!> @param mixup array of bit reversed addresses
+!> @param sct sine/cosine table
+!> @param ttp accumulated time spent in the transpose
+!> @param indx exponent which determines length in x direction, where nx=2**indx,
+!>        ny=2**indy
+!> @param indy exponent which determines length in y direction, where nx=2**indx,
+!>        ny=2**indy
+!> @param kstrt starting data block number, i.e. MPI rank + 1
+!> @param nvp number of MPI processes
+!> @param nxvh first dimension of f, must be \>= nx/2
+!> @param nyv first dimension of Fourier-space field arrays, must be \>= ny
+!> @param kxp number of complex grid points in x in each Fourier-space partition,
+!>        (nx/2 - 1)/nvp + 1
+!> @param kyp number of grid points in y in each uniform field partition, (ny -
+!>        1)/nvp + 1
+!> @param kypd second dimension of f, must be \>= kyp
+!> @param ndim number of vector components (leading dimension of the field
+!>        arrays)
+!> @param nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param nxyhd one half of maximum of (nx,ny)
       subroutine WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,indx&
      &,indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
 ! wrapper function for n component parallel real to complex fft
@@ -341,6 +479,28 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Performs the x part of a two dimensional real to complex fast fourier
+!> transform and its inverse, for a subset of y, using complex arithmetic, with
+!> OpenMP, for data which is distributed in blocks
+!>
+!> @param[in,out] f field array (see the routine description for its layout)
+!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param[in] mixup array of bit reversed addresses
+!> @param[in] sct sine/cosine table
+!> @param[in] indx exponent which determines length in x direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] indy exponent which determines length in y direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] kstrt starting data block number
+!> @param[in] kypi initial y index used
+!> @param[in] kypp number of y indices used
+!> @param[in] nxvh first dimension of f
+!> @param[in] kypd second dimension of f
+!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param[in] nxyhd one half of maximum of (nx,ny)
+!>
+!> @author Viktor k. decyk, ucla
       subroutine PPFFT2RMXX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp,&
      &nxvh,kypd,nxhyd,nxyhd)
 ! this subroutine performs the x part of a two dimensional real to
@@ -504,6 +664,29 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Performs the y part of a two dimensional real to complex fast fourier
+!> transform and its inverse, for a subset of x, using complex arithmetic, with
+!> OpenMP, for data which is distributed in blocks
+!>
+!> @param[in,out] g second field array (see the routine description)
+!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param[in] mixup array of bit reversed addresses
+!> @param[in] sct sine/cosine table
+!> @param[in] indx exponent which determines length in x direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] indy exponent which determines length in y direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] kstrt starting data block number
+!> @param[in] kxpi initial x index used
+!> @param[in] kxpp number of x indices used
+!> @param[in] nyv first dimension of g
+!> @param[in] kxp number of x indices per block; number of data values per block
+!>        in x
+!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param[in] nxyhd one half of maximum of (nx,ny)
+!>
+!> @author Viktor k. decyk, ucla
       subroutine PPFFT2RMXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,&
      &nyv,kxp,nxhyd,nxyhd)
 ! this subroutine performs the y part of a two dimensional real to
@@ -657,6 +840,28 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Performs the x part of 2 two dimensional real to complex fast fourier
+!> transforms and their inverses, for a subset of y, using complex arithmetic,
+!> with OpenMP, for data which is distributed in blocks
+!>
+!> @param[in,out] f field array (see the routine description for its layout)
+!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param[in] mixup array of bit reversed addresses
+!> @param[in] sct sine/cosine table
+!> @param[in] indx exponent which determines length in x direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] indy exponent which determines length in y direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] kstrt starting data block number
+!> @param[in] kypi initial y index used
+!> @param[in] kypp number of y indices used
+!> @param[in] nxvh first dimension of f
+!> @param[in] kypd second dimension of f
+!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param[in] nxyhd one half of maximum of (nx,ny)
+!>
+!> @author Viktor k. decyk, ucla
       subroutine PPFFT2RM2XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
      &,nxvh,kypd,nxhyd,nxyhd)
 ! this subroutine performs the x part of 2 two dimensional real to
@@ -853,6 +1058,28 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Performs the y part of 2 two dimensional real to complex fast fourier
+!> transforms and their inverses, for a subset of x, using complex arithmetic,
+!> with OpenMP, for data which is distributed in blocks
+!>
+!> @param[in,out] g second field array (see the routine description)
+!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param[in] mixup array of bit reversed addresses
+!> @param[in] sct sine/cosine table
+!> @param[in] indx exponent which determines length in x direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] indy exponent which determines length in y direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] kstrt starting data block number
+!> @param[in] kxpi initial x index used
+!> @param[in] kxpp number of x indices used
+!> @param[in] nyv first dimension of g
+!> @param[in] kxp number of data values per block in x
+!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param[in] nxyhd one half of maximum of (nx,ny)
+!>
+!> @author Viktor k. decyk, ucla
       subroutine PPFFT2RM2XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
      &,nyv,kxp,nxhyd,nxyhd)
 ! this subroutine performs the y part of 2 two dimensional real to
@@ -1022,6 +1249,28 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Performs the x part of 3 two dimensional real to complex fast fourier
+!> transforms and their inverses, for a subset of y, using complex arithmetic,
+!> with OpenMP, for data which is distributed in blocks
+!>
+!> @param[in,out] f field array (see the routine description for its layout)
+!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param[in] mixup array of bit reversed addresses
+!> @param[in] sct sine/cosine table
+!> @param[in] indx exponent which determines length in x direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] indy exponent which determines length in y direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] kstrt starting data block number
+!> @param[in] kypi initial y index used
+!> @param[in] kypp number of y indices used
+!> @param[in] nxvh first dimension of f
+!> @param[in] kypd second dimension of f
+!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param[in] nxyhd one half of maximum of (nx,ny)
+!>
+!> @author Viktor k. decyk, ucla
       subroutine PPFFT2RM3XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
      &,nxvh,kypd,nxhyd,nxyhd)
 ! this subroutine performs the x part of 3 two dimensional real to
@@ -1234,6 +1483,28 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Performs the y part of 3 two dimensional real to complex fast fourier
+!> transforms and their inverses, for a subset of x, using complex arithmetic,
+!> with OpenMP, for data which is distributed in blocks
+!>
+!> @param[in,out] g second field array (see the routine description)
+!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param[in] mixup array of bit reversed addresses
+!> @param[in] sct sine/cosine table
+!> @param[in] indx exponent which determines length in x direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] indy exponent which determines length in y direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] kstrt starting data block number
+!> @param[in] kxpi initial x index used
+!> @param[in] kxpp number of x indices used
+!> @param[in] nyv first dimension of g
+!> @param[in] kxp number of data values per block in x
+!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param[in] nxyhd one half of maximum of (nx,ny)
+!>
+!> @author Viktor k. decyk, ucla
       subroutine PPFFT2RM3XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
      &,nyv,kxp,nxhyd,nxyhd)
 ! this subroutine performs the y part of 3 two dimensional real to
@@ -1415,6 +1686,30 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Performs the x part of N two dimensional real to complex fast fourier
+!> transforms and their inverses, for a subset of y, using complex arithmetic,
+!> where N = ndim, with OpenMP, for data which is distributed in blocks
+!>
+!> @param[in,out] f field array (see the routine description for its layout)
+!> @param[in] ss scratch array
+!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param[in] mixup array of bit reversed addresses
+!> @param[in] sct sine/cosine table
+!> @param[in] indx exponent which determines length in x direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] indy exponent which determines length in y direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] kstrt starting data block number
+!> @param[in] kypi initial y index used
+!> @param[in] kypp number of y indices used
+!> @param[in] nxvh second dimension of f
+!> @param[in] kypd third dimension of f
+!> @param[in] ndim leading dimension of arrays f and g
+!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param[in] nxyhd one half of maximum of (nx,ny)
+!>
+!> @author Viktor k. decyk, ucla
       subroutine PPFFT2RMNXX(f,ss,isign,mixup,sct,indx,indy,kstrt,kypi, &
      &kypp,nxvh,kypd,ndim,nxhyd,nxyhd)
 ! this subroutine performs the x part of N two dimensional real to
@@ -1601,6 +1896,29 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Performs the y part of N two dimensional real to complex fast fourier
+!> transforms and their inverses, for a subset of x, using complex arithmetic,
+!> where N = ndim, with OpenMP, for data which is distributed in blocks
+!>
+!> @param[in,out] g second field array (see the routine description)
+!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param[in] mixup array of bit reversed addresses
+!> @param[in] sct sine/cosine table
+!> @param[in] indx exponent which determines length in x direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] indy exponent which determines length in y direction, where
+!>        nx=2**indx, ny=2**indy
+!> @param[in] kstrt starting data block number
+!> @param[in] kxpi initial x index used
+!> @param[in] kxpp number of x indices used
+!> @param[in] nyv second dimension of g
+!> @param[in] kxp number of data values per block in x
+!> @param[in] ndim leading dimension of arrays f and g
+!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param[in] nxyhd one half of maximum of (nx,ny)
+!>
+!> @author Viktor k. decyk, ucla
       subroutine PPFFT2RMNXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
      &,nyv,kxp,ndim,nxhyd,nxyhd)
 ! this subroutine performs the y part of N two dimensional real to
@@ -1767,6 +2085,19 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Swaps components for multiple ffts Be careful, a trick is used here : f
+!> is complex in the main file but real in this subroutine
+!>
+!> @param f input array
+!> @param s scratch array
+!> @param isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param nxh complex dimension in x direction
+!> @param kypi initial y index used
+!> @param kypt final y index used
+!> @param nxvh half of the second dimension of f
+!> @param kypd third dimension of f
+!> @param ndim leading dimension of array f
       subroutine MPPSWAPC2N(f,s,isign,nxh,kypi,kypt,nxvh,kypd,ndim)
 ! this subroutine swaps components for multiple ffts
 ! Be careful, a trick is used here : f is complex in the main file

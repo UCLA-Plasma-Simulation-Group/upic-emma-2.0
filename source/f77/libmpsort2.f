@@ -1,3 +1,8 @@
+!> @file libmpsort2.f
+!> @brief Particle sorting by tile and preparation of MPI particle exchange (Fortran 77).
+!> @details Reorders particles that left their tile into the destination tile, and fills the buffers of
+!> particles leaving the MPI partition.  Each routine keeps its original comment block (algorithm, equations and the meaning of every argument) at the start of its body; it is shown on the routine's source page.
+
 !-----------------------------------------------------------------------
 ! Fortran Library for reordering particles
 ! 2D MPI/OpenMP PIC Codes:
@@ -15,6 +20,48 @@
 !      subroutine PPPORDER2LA(ppart,ppbuff,sbufl,sbufr,kpic,ncl,ihole,   &
 !     &ncll,nclr,noff,nyp,idimp,nppmx,nx,ny,mx,my,mx1,myp1,npbmx,ntmax,  &
 !     &nbmax,irc)                                                              ! M. Touati
+!> @brief Performs first part of a particle sort by x,y grid in tiles of mx, my
+!> linear interpolation, with periodic boundary conditions tiles are assumed to
+!> be arranged in 2D linear memory this part of the algorithm has 3 steps
+!>
+!> @details First, one finds particles leaving tile and stores their number in
+!> each directon, location, and destination in ncl and ihole. then, a prefix scan
+!> of ncl is performed and departing particles are buffered in ppbuff in
+!> direction order. finally, we buffer particles leaving the processor in sbufl
+!> and sbufr, and store particle number offsets in ncll and nclr. For distributed
+!> data, with 1d domain decomposition in y
+!>
+!> @param[in,out] ppart ppart(1,n,k) = position x of particle n in tile k;
+!>        ppart(2,n,k) = position y of particle n in tile k
+!> @param[in,out] ppbuff ppbuff(i,n,k) = i co-ordinate of particle n in tile k
+!> @param[in,out] sbufl buffer for particles being sent to lower processor
+!> @param[in,out] sbufr buffer for particles being sent to upper processor
+!> @param[in] kpic kpic(k) = number of particles in tile k
+!> @param[in,out] ncl ncl(i,k) = number of particles going to destination i, tile
+!>        k
+!> @param[in,out] ihole ihole(1,:,k) = location of hole in array left by
+!>        departing particle; ihole(2,:,k) = direction destination of particle leaving
+!>        hole; ihole(1,1,k) = ih, number of holes left (error, if negative)
+!> @param[in,out] ncll number offset being sent to lower processor
+!> @param[in,out] nclr number offset being sent to upper processor
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] nyp number of primary (complete) gridpoints in particle partition
+!> @param[in] idimp size of phase space = 4
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] myp1 number of tiles in y in this partition, (nyp - 1)/my + 1
+!> @param[in] npbmx size of buffer array ppbuff
+!> @param[in] ntmax size of hole array for particles leaving tiles
+!> @param[in] nbmax size of buffers for passing particles between processors
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+!>        whole box (size ny+2)
+!> @param[in,out] irc maximum overflow, returned only if error occurs, when irc
+!>        \> 0
       subroutine PPPORDER2LA(ppart,ppbuff,sbufl,sbufr,kpic,ncl,ihole,   &
      &ncll,nclr,noff,nyp,idimp,nppmx,nx,ny,mx,my,mx1,myp1,npbmx,ntmax,  &
      &nbmax,x,y,irc)                                                           ! M. Touati
@@ -264,6 +311,38 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Performs first part of a particle sort by x,y grid in tiles of mx, my
+!> linear interpolation, with periodic boundary conditions tiles are assumed to
+!> be arranged in 2D linear memory this part of the algorithm has 2 steps
+!>
+!> @details First, a prefix scan of ncl is performed and departing particles are
+!> buffered in ppbuff in direction order. then, we buffer particles leaving the
+!> processor in sbufl and sbufr, and store particle number offsets in ncll and
+!> nclr. it assumes that the number, location, and destination of particles
+!> leaving a tile have been previously stored in ncl and ihole by the PPGPPUSHF2L
+!> subroutine. For distributed data, with 1d domain decomposition in y
+!>
+!> @param[in,out] ppart ppart(1,n,k) = position x of particle n in tile k;
+!>        ppart(2,n,k) = position y of particle n in tile k
+!> @param[in,out] ppbuff ppbuff(i,n,k) = i co-ordinate of particle n in tile k
+!> @param[in,out] sbufl buffer for particles being sent to lower processor
+!> @param[in,out] sbufr buffer for particles being sent to upper processor
+!> @param[in,out] ncl ncl(i,k) = number of particles going to destination i, tile
+!>        k
+!> @param[in] ihole ihole(1,:,k) = location of hole in array left by departing
+!>        particle; ihole(2,:,k) = direction destination of particle leaving hole;
+!>        ihole(1,1,k) = ih, number of holes left (error, if negative)
+!> @param[in,out] ncll number offset being sent to lower processor
+!> @param[in,out] nclr number offset being sent to upper processor
+!> @param[in] idimp size of phase space = 4
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] myp1 number of tiles in y in this partition, (nyp - 1)/my + 1
+!> @param[in] npbmx size of buffer array ppbuff
+!> @param[in] ntmax size of hole array for particles leaving tiles
+!> @param[in] nbmax size of buffers for passing particles between processors
+!> @param[in,out] irc maximum overflow, returned only if error occurs, when irc
+!>        \> 0
       subroutine PPPORDERF2LA(ppart,ppbuff,sbufl,sbufr,ncl,ihole,ncll,  &
      &nclr,idimp,nppmx,mx1,myp1,npbmx,ntmax,nbmax,irc)
 ! this subroutine performs first part of a particle sort by x,y grid
@@ -409,6 +488,34 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Performs second part of a particle sort by x,y grid in tiles of mx, my
+!> linear interpolation, with periodic boundary conditions tiles are assumed to
+!> be arranged in 2D linear memory incoming particles from other tiles are copied
+!> from ppbuff, rbufl, and rbufr into ppart
+!>
+!> @details For distributed data, with 1d domain decomposition in y
+!>
+!> @param[in,out] ppart ppart(1,n,k) = position x of particle n in tile k;
+!>        ppart(2,n,k) = position y of particle n in tile k
+!> @param[in] ppbuff ppbuff(i,n,k) = i co-ordinate of particle n in tile k
+!> @param[in] rbufl buffer for particles being received from lower processor
+!> @param[in] rbufr buffer for particles being received from upper processor
+!> @param[in,out] kpic kpic(k) = number of particles in tile k
+!> @param[in] ncl ncl(i,k) = number of particles going to destination i, tile k
+!> @param[in] ihole ihole(1,:,k) = location of hole in array left by departing
+!>        particle; ihole(2,:,k) = direction destination of particle leaving hole;
+!>        ihole(1,1,k) = ih, number of holes left (error, if negative)
+!> @param[in] mcll number offset being received from lower processor
+!> @param[in] mclr number offset being received from upper processor
+!> @param[in] idimp size of phase space = 4
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] myp1 number of tiles in y in this partition, (nyp - 1)/my + 1
+!> @param[in] npbmx size of buffer array ppbuff
+!> @param[in] ntmax size of hole array for particles leaving tiles
+!> @param[in] nbmax size of buffers for passing particles between processors
+!> @param[in,out] irc maximum overflow, returned only if error occurs, when irc
+!>        \> 0
       subroutine PPPORDER2LB(ppart,ppbuff,rbufl,rbufr,kpic,ncl,ihole,   &
      &mcll,mclr,idimp,nppmx,mx1,myp1,npbmx,ntmax,nbmax,irc)
 ! this subroutine performs second part of a particle sort by x,y grid

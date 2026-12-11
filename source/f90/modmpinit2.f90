@@ -1,5 +1,17 @@
+!> @file modmpinit2.f90
+!> @brief Domain decomposition and particle loading (module modmpinit2), including the relativistic Maxwell-Juttner loader with density profiles.
+
 !-----------------------------------------------------------------------
 !
+      !> @brief Fortran90 wrappers to 2d MPI/OpenMP PIC library libmpinit2.f mpdcomp2
+      !> determines spatial decomposition for uniform distribution calls PDNICOMP2L
+      !> mpdistr2 calculates initial particle co-ordinates and velocities with uniform
+      !> density and maxwellian velocity with drift for 2d code calls PDISTR2 mpdistr2h
+      !> calculates initial particle co-ordinates and velocities with uniform density
+      !> and maxwellian velocity with drift for 2-1/2d code calls PDISTR2H mpdblkp2
+      !> finds the maximum number of particles in each tile calls PPDBLKP2L
+      !>
+      !> @author Viktor k. decyk, ucla
       module modmpinit2
 !
 ! Fortran90 wrappers to 2d MPI/OpenMP PIC library libmpinit2.f
@@ -27,6 +39,21 @@
 !
 !-----------------------------------------------------------------------
 !      subroutine mpdcomp2(edges,nyp,noff,nypmx,nypmn,ny,kstrt,nvp)            ! M. Touati
+      !> @brief Determines spatial decomposition for uniform density distribution
+      !>
+      !> @param[in,out] edges edges(1) = lower and edges(2) = upper y boundary of this
+      !>        particle partition
+      !> @param[in,out] nyp number of primary (complete) grid points in y in this
+      !>        particle partition
+      !> @param[in,out] noff lowermost global grid point (in y) of this particle
+      !>        partition
+      !> @param[in,out] nypmx maximum size of the particle partition in y, including
+      !>        guard cells
+      !> @param[in,out] nypmn minimum value of nyp over all partitions
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] delta delta(1), delta(2) = cell size in x and y
       subroutine mpdcomp2(edges,nyp,noff,nypmx,nypmn,ny,kstrt,nvp,delta)       ! M. Touati
 ! determines spatial decomposition for uniform density distribution
       implicit none
@@ -54,6 +81,29 @@
 !-----------------------------------------------------------------------
 !      subroutine mpdistr2(part,edges,npp,nps,vtx,vty,vdx,vdy,npx,npy,nx,&
 !     &ny,ipbc,ierr)                                                           ! M. Touati
+      !> @brief Calculates initial particle co-ordinates and velocities in 2d with
+      !> uniform density and maxwellian velocity with drift
+      !>
+      !> @param[in,out] part particle array, part(1:idimp,n): part(1:2,n) = position x,
+      !>        y and part(3:5,n) = velocity (momentum if relativistic) of particle n
+      !> @param[in] edges edges(1) = lower and edges(2) = upper y boundary of this
+      !>        particle partition
+      !> @param[in,out] npp number of particles in this partition
+      !> @param[in] nps starting address of the particles to initialize in part
+      !> @param[in] vtx thermal velocity (momentum if relativistic) in x
+      !> @param[in] vty thermal velocity (momentum if relativistic) in y
+      !> @param[in] vdx drift velocity (momentum if relativistic) in x
+      !> @param[in] vdy drift velocity (momentum if relativistic) in y
+      !> @param[in] npx number of particles distributed in x over the whole box
+      !> @param[in] npy number of particles distributed in y over the whole box
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] ipbc particle boundary condition: 0 = none, 1 = 2D periodic, 2 = 2D
+      !>        reflecting, 3 = mixed reflecting/periodic
+      !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+      !> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+      !>        whole box (size ny+2)
+      !> @param[in,out] ierr error flag (0 = no error)
       subroutine mpdistr2(part,edges,npp,nps,vtx,vty,vdx,vdy,npx,npy,nx,&
      &ny,ipbc,x,y,ierr)                                                        ! M. Touati
 ! calculates initial particle co-ordinates and velocities in 2d
@@ -80,6 +130,39 @@
 !-----------------------------------------------------------------------
 !      subroutine mpdistr2h(part,edges,npp,nps,vtx,vty,vtz,vdx,vdy,vdz,  &
 !     &npx,npy,nx,ny,ipbc,ierr)                                                ! M. Touati
+	  !> @brief Calculates initial particle co-ordinates and velocities in 2d with
+	  !> uniform density and maxwellian velocity with drift
+	  !>
+	  !> @param[in] relativity relativity flag: 1 = relativistic (ppart(3:5) hold
+	  !>        momenta), 0 = non-relativistic
+	  !> @param[in] mass_real particle mass in units of the electron mass
+	  !> @param[in] ci reciprocal of the speed of light, 1/c
+	  !> @param[in,out] part particle array, part(1:idimp,n): part(1:2,n) = position x,
+	  !>        y and part(3:5,n) = velocity (momentum if relativistic) of particle n
+	  !> @param[in] edges edges(1) = lower and edges(2) = upper y boundary of this
+	  !>        particle partition
+	  !> @param[in,out] npp number of particles in this partition
+	  !> @param[in] nps starting address of the particles to initialize in part
+	  !> @param[in] vtx thermal velocity (momentum if relativistic) in x
+	  !> @param[in] vty thermal velocity (momentum if relativistic) in y
+	  !> @param[in] vtz thermal velocity (momentum if relativistic) in z
+	  !> @param[in] vdx drift velocity (momentum if relativistic) in x
+	  !> @param[in] vdy drift velocity (momentum if relativistic) in y
+	  !> @param[in] vdz drift velocity (momentum if relativistic) in z
+	  !> @param[in] npx number of particles distributed in x over the whole box
+	  !> @param[in] npy number of particles distributed in y over the whole box
+	  !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	  !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	  !> @param[in] ipbc particle boundary condition: 0 = none, 1 = 2D periodic, 2 = 2D
+	  !>        reflecting, 3 = mixed reflecting/periodic
+	  !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	  !> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+	  !>        whole box (size ny+2)
+	  !> @param[in] densx density profile expression in x (variable x1), evaluated with
+	  !>        the m_rvm parser
+	  !> @param[in] densy density profile expression in y (variable x2), evaluated with
+	  !>        the m_rvm parser
+	  !> @param[in,out] ierr error flag (0 = no error)
 	  subroutine mpdistr2h(relativity, mass_real,ci, part, edges, npp, nps,&
 	 &vtx, vty, vtz, vdx, vdy, vdz, npx, npy, nx, ny, ipbc, x, y, densx, densy, ierr)     ! M. Touati
 ! calculates initial particle co-ordinates and velocities in 2d
@@ -120,6 +203,21 @@
 !
 !-----------------------------------------------------------------------
 !      subroutine mpdblkp2(part,kpic,npp,noff,nppmx,mx,my,mx1,irc)             ! M. Touati
+      !> @brief Finds the maximum number of particles in each tile
+      !>
+      !> @param[in] part particle array, part(1:idimp,n): part(1:2,n) = position x, y
+      !>        and part(3:5,n) = velocity (momentum if relativistic) of particle n
+      !> @param[in,out] kpic number of particles in each tile
+      !> @param[in] npp number of particles in this partition
+      !> @param[in] noff lowermost global grid point (in y) of this particle partition
+      !> @param[in,out] nppmx maximum number of particles in a tile (second dimension
+      !>        of ppart)
+      !> @param[in] mx number of grid cells in a sorting tile in x
+      !> @param[in] my number of grid cells in a sorting tile in y
+      !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+      !> @param[in] delta delta(1), delta(2) = cell size in x and y
+      !> @param[in,out] irc error code, returned \> 0 (required size) if an array
+      !>        overflows, otherwise unchanged
       subroutine mpdblkp2(part,kpic,npp,noff,nppmx,mx,my,mx1,delta,irc)        ! M. Touati
 ! finds the maximum number of particles in each tile
       implicit none
@@ -148,6 +246,52 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+	  !> @brief Loads relativistic particles with a Maxwell-Juttner distribution and
+	  !> the density profiles densx, densy.
+	  !>
+	  !> @details The x and y positions are given by getdensity1d (npx positions in x,
+	  !> npy in y, all combinations are created; only those inside edges are kept).
+	  !> Momenta are drawn from an isotropic Maxwell-Juttner distribution with mu =
+	  !> 1/(ci*vtx)**2 (cold if vtx = vty = vtz = 0, non-relativistic Maxwellian if
+	  !> K2(mu) underflows).  The mean momentum is then removed; the drift is added by
+	  !> mpdistr2h.
+	  !>
+	  !> @param[in] ci reciprocal of the speed of light, 1/c
+	  !> @param[in] mass_real particle mass in units of the electron mass
+	  !> @param[in,out] part particle array, part(1:5,n) = x, y, px, py, pz
+	  !> @param[in] edges edges(1) = lower and edges(2) = upper y boundary of this
+	  !>        particle partition
+	  !> @param[in,out] npp number of particles in the partition (updated)
+	  !> @param[in] nps starting address of the particles to initialize in part
+	  !> @param[in] vtx thermal velocity (momentum if relativistic) in x
+	  !> @param[in] vty thermal velocity (momentum if relativistic) in y
+	  !> @param[in] vtz thermal velocity (momentum if relativistic) in z
+	  !> @param[in] vdx drift velocity (momentum if relativistic) in x
+	  !> @param[in] vdy drift velocity (momentum if relativistic) in y
+	  !> @param[in] vdz drift velocity (momentum if relativistic) in z
+	  !> @param[in] npx number of particles distributed in x over the whole box
+	  !> @param[in] npy number of particles distributed in y over the whole box
+	  !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	  !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	  !> @param[in] idimp size of phase space = 5 (x, y, vx, vy, vz)
+	  !> @param[in] npmax maximum number of particles in each partition (second
+	  !>        dimension of part)
+	  !> @param[in] idps number of partition boundaries (= 2)
+	  !> @param[in] ipbc particle boundary condition: 0 = none, 1 = 2D periodic, 2 = 2D
+	  !>        reflecting, 3 = mixed reflecting/periodic
+	  !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	  !> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+	  !>        whole box (size ny+2)
+	  !> @param[in] densx density profile expression in x (variable x1), evaluated with
+	  !>        the m_rvm parser
+	  !> @param[in] densy density profile expression in y (variable x2), evaluated with
+	  !>        the m_rvm parser
+	  !> @param[in,out] ierr error flag: number of particles that did not fit, or the
+	  !>        difference with npx*npy
+	  !>
+	  !> @warning The density expressions only set the shape of the profile: npx
+	  !> particles per row are always placed, so the mean density over the box is the
+	  !> reference density.
 	  subroutine PDISTR2HR(ci,mass_real,part,edges,npp,nps,vtx,vty,vtz,vdx,vdy,vdz,&
      &npx,npy,nx,ny,idimp,npmax,idps,ipbc,x,y,densx,densy,ierr)
      	implicit none
@@ -307,6 +451,12 @@
 	  end subroutine
 !
 !-----------------------------------------------------------------------
+	  !> @brief Inverse cumulative distribution of the polar angle of an isotropic
+	  !> distribution, acos(1 - 2u).
+	  !>
+	  !> @param[in] u uniform random number in [0,1]
+	  !>
+	  !> @return polar angle theta in [0, pi]
 	  elemental function Inverse_Ftheta(u)
 	  	implicit none
 	  	real(8), intent(in) :: u
@@ -315,6 +465,14 @@
 	  end function Inverse_Ftheta
 !
 !-----------------------------------------------------------------------
+	  !> @brief Computes the Maxwell-Juttner distribution function amplitude-component
+	  !>
+	  !> @param[in] mu m c^2 / kB T is the inverse temperature normalized to the rest
+	  !>        mass energy
+	  !> @param[in] ci reciprocal of the speed of light, 1/c
+	  !> @param[in] p momentum amplitude
+	  !>
+	  !> @return f_p(p), the Maxwell-Juttner distribution of the momentum amplitude
 	  elemental function Maxwell_Juttner_p(mu, ci, p)
 ! This function computes the Maxwell-Juttner distribution function amplitude-component
 ! f_p(p) = (mu / K2(mu)) * (p**2) * exp(- mu * sqrt( 1 + (p/mc)**2 ) ) / (mc)**3
@@ -338,6 +496,11 @@
 	  end function Maxwell_Juttner_p
 !
 !-----------------------------------------------------------------------	  
+	  !> @brief Computes the normalized value of the momentum that maximizes
+	  !>
+	  !> @param[in] mu m c^2 / kB T is the inverse temperature normalized to the rest
+	  !>        mass energy
+	  !> @param[in] ci reciprocal of the speed of light, 1/c
 	  elemental function p_max(mu, ci)
 ! This function computes the normalized value of the momentum that maximizes 
 ! f_p(p) = (mu / K2(mu)) * (p**2) * exp(- mu * sqrt( 1 + (p/mc)**2 ) ) / (mc)**3
@@ -355,6 +518,13 @@
 	  end function p_max
 !
 !-----------------------------------------------------------------------
+	  !> @brief Computes array containing the (p(i),Fp(i)) where /p(i)
+	  !>
+	  !> @param[in] mu m c^2 / kB T is the inverse temperature normalized to the rest
+	  !>        mass energy
+	  !> @param[in] ci reciprocal of the speed of light, 1/c
+	  !> @param[in] N number of tabulated points
+	  !> @param[out] Fp Fp(1,i) = p(i), Fp(2,i) = cumulative distribution at p(i)
 	  pure subroutine equipartition_function(mu, ci, N, Fp)
 ! This function computes array containing the (p(i),Fp(i)) where 
 !                     /p(i)
@@ -381,6 +551,12 @@
 	  end subroutine equipartition_function 
 !
 !-----------------------------------------------------------------------
+	  !> @brief Computes the inverse function F_p^-1(u) of /p
+	  !>
+	  !> @param[in] N number of tabulated points
+	  !> @param[in] Fp table built by equipartition_function
+	  !> @param[in] u uniform random number in [0,1]
+	  !> @param[out] Fpm1_of_u momentum amplitude p such that F_p(p) = u
 	  pure subroutine Inverse_Fp(N,Fp,u,Fpm1_of_u)
 ! This function computes the inverse function F_p^-1(u) of 
 !                   /p
@@ -418,6 +594,12 @@
 	  end subroutine Inverse_Fp
 !
 !-----------------------------------------------------------------------
+	  !> @brief Computes the modified Bessel function of the first kind I_0(x)
+	  !> according to an algorithm given in Numerical Recipes
+	  !>
+	  !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	  !>
+	  !> @author Michael J Touati, UCLA, October 2016
 	  elemental function Bessel_I0(x)
 ! This function computes the modified Bessel function of the first kind I_0(x)
 ! according to an algorithm given in Numerical Recipes.
@@ -457,6 +639,12 @@
       end function Bessel_I0
 !
 !-----------------------------------------------------------------------	
+	  !> @brief Computes the modified Bessel function of the first kind I_1(x)
+	  !> according to an algorithm given in Numerical Recipes
+	  !>
+	  !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	  !>
+	  !> @author Michael J Touati, UCLA, October 2016
 	  elemental function Bessel_I1(x)
 ! This function computes the modified Bessel function of the first kind I_1(x)
 ! according to an algorithm given in Numerical Recipes.
@@ -496,6 +684,13 @@
       end function Bessel_I1
 !
 !-----------------------------------------------------------------------	
+	  !> @brief Computes the modified Bessel function of the first kind I_n(x) with an
+	  !> error eps \< 10^-15 according to the formula
+	  !>
+	  !> @param[in] n number of tabulated points
+	  !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	  !>
+	  !> @author Michael J Touati, UCLA, October 2016
 	  elemental function Bessel_In(n,x)
 ! This function computes the modified Bessel function of the first kind 
 ! I_n(x) with an error eps < 10^-15 according to the formula :
@@ -541,6 +736,12 @@
       end function Bessel_In
 !
 !-----------------------------------------------------------------------      
+      !> @brief Computes the modified Bessel function of the second kind K_0(x)
+      !> according to an algorithm given in Numerical Recipes
+      !>
+      !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+      !>
+      !> @author Michael J Touati, UCLA, October 2016
       elemental function Bessel_K0(x)
 ! This function computes the modified Bessel function of the second kind K_0(x)
 ! according to an algorithm given in Numerical Recipes.
@@ -579,6 +780,12 @@
 	  end function Bessel_K0
 !
 !-----------------------------------------------------------------------      
+      !> @brief Computes the modified Bessel function of the second kind K_1(x)
+      !> according to an algorithm given in Numerical Recipes
+      !>
+      !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+      !>
+      !> @author Michael J Touati, UCLA, October 2016
       elemental function Bessel_K1(x)
 ! This function computes the modified Bessel function of the second kind K_1(x)
 ! according to an algorithm given in Numerical Recipes.
@@ -615,6 +822,12 @@
       end function Bessel_K1
 !
 !-----------------------------------------------------------------------      
+	  !> @brief Computes the modified Bessel function of the second kind
+	  !>
+	  !> @param[in] n number of tabulated points
+	  !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	  !>
+	  !> @author Michael J Touati, UCLA, October 2016
 	  elemental function Bessel_Kn(n,x)
 ! This function computes the modified Bessel function of the second kind 
 ! K_n(x) = ( pi / 2 ) * ( I_{-n}(x) - I_n(x) ) / sin( n * pi )

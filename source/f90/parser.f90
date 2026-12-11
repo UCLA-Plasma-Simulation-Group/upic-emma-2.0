@@ -1,3 +1,6 @@
+!> @file parser.f90
+!> @brief Run-time mathematical expression parser and evaluator (module m_rvm), used for the density profiles.
+
 ! ! Written by Han Wen, UCLA
 !
 ! A recursive descent parser for the following parsing expression grammar (PEG)
@@ -31,6 +34,23 @@
 
 ! this module can be tested alone by uncomenting the main routine at the end of this file
 
+!> @brief Recursive-descent parser and register virtual machine for run-time math
+!> expressions.
+!>
+!> @details Written by Han Wen (UCLA).  An expression string is parsed into
+!> register-based byte code once (setup), then evaluated quickly for any value of
+!> its variables (eval).  UPIC-EMMA uses it for the density profiles density_x
+!> (variable x1) and density_y (variable x2).
+!>
+!> Supported: numbers, the variables passed to setup, the constants pi, e, true,
+!> false; the operators + - * / \% ^ ** (power), comparisons \< \<= \> \>= == !=
+!> /=, logical \&\& || ! ~; and the functions abs, sin, cos, tan, sinh, cosh,
+!> tanh, asin, acos, atan, atan2, exp, log, log10, sqrt, pow, int, nint, ceiling,
+!> floor, mod, modulo, rect, step, min, max, min3, max3, not, neg and
+!> if(condition, value_if_true, value_if_false).  Whitespace is ignored and names
+!> are case insensitive.
+!>
+!> @note step(u) = 1 for u \>= 0, else 0; rect(u) = 1 for |u| \< 0.5.
 module m_rvm
     implicit none
     private
@@ -52,18 +72,21 @@ module m_rvm
     !---------------------------------------------------------------------------------------------------
     !===================================================================================================
     !---------------------------------------------------------------------------------------------------
+    !> @brief Built-in operator or function: name, number of operands and id.
     type :: t_buildin
         character (len=MAX_LEN_OPR) :: name = ''
         integer                     :: n_operands = 0
         integer                     :: id = 0
     end type t_buildin
  
+    !> @brief Named constant (pi, e, true, false).
     type :: t_constant
         character (len=MAX_LEN_OPR) :: name = ''
         real(p_k_parse)             :: val = 0.
     end type t_constant
 
     integer, parameter  :: ILEN = MAX_NUM_OPRD + 1
+    !> @brief Result of a grammar rule: instruction code and next parse position.
     type :: t_parse_result
         ! instructions format: /op_id, destination, source1, source2 .../ where
         ! op_id is the id of the instruction
@@ -75,6 +98,8 @@ module m_rvm
         integer                  :: next = 1  ! next position to parse
     end type t_parse_result
 
+    !> @brief Parser object: expression, variable names, instructions and registers.
+    !> Create it with setup, evaluate with eval, free it with delete.
     type :: t_parser
         character (len=MAX_LEN_PSR) :: expr = ""
         integer                     :: slen = 0  ! length of the string not counting whitespaces
@@ -207,6 +232,11 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! return the string parser sees
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Returns the pre-processed expression string seen by the parser.
+    !>
+    !> @param[in] this parser object
+    !>
+    !> @return expression without blanks, in lower case
     function functext_parser (this)
         implicit none
         type(t_parser),  intent(in) :: this
@@ -218,6 +248,9 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! free resources after parsing
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Frees the temporary arrays used while parsing.
+    !>
+    !> @param[in,out] this parser object
     subroutine cleanup_parser (this)
         implicit none
         type(t_parser),  intent(inout) :: this
@@ -230,6 +263,9 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! free all memory 
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Frees all memory held by a parser object (generic name delete).
+    !>
+    !> @param[in,out] this parser object
     subroutine delete_parser (this)
         implicit none
         type(t_parser),  intent(inout) :: this
@@ -243,6 +279,13 @@ module m_rvm
 ! test if this%expr contains a buildin instruction at current position, 
 ! return the length of the matched operator string; return 0 if not
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Tests whether a built-in operator or function starts at the current
+    !> position.
+    !>
+    !> @param[in] this parser object
+    !> @param[in] op built-in to match
+    !>
+    !> @return length of the matched name, 0 if no match
     function is_buildin( this, op )
         implicit none
         type(t_parser),  intent(in) :: this
@@ -276,6 +319,11 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! record the parsing result
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Records the result of a successful match as a new instruction.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
+    !> @param[in] co instruction code (operator id, destination, sources)
     subroutine write_stat( this, stat, co )
         implicit none
         type(t_parser),        intent (inout) :: this
@@ -298,6 +346,14 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! match the pattern: PATTERN1 (OPR PATTERN2)*
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Matches the grammar pattern PATTERN1 (OPR PATTERN2)*.
+    !>
+    !> @param[in,out] this parser object
+    !> @param pattern1 rule for the first operand
+    !> @param pattern2 rule for the following operands
+    !> @param[in] opr operators allowed between operands
+    !> @param[in,out] stat parse result to update
+    !> @param[in] times maximum number of repetitions (0 = any)
     recursive subroutine meta_rule1( this, pattern1, pattern2, opr, stat, times )
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -306,6 +362,7 @@ module m_rvm
         integer, optional,    intent (in)    :: times
         interface
 
+            !> @brief Explicit interface to pattern1 (source/f77/parser.f90).
             recursive subroutine pattern1(this, stat)
                 import t_parser
                 import t_parse_result
@@ -313,6 +370,7 @@ module m_rvm
                 type(t_parse_result), intent (inout) :: stat
             end subroutine
 
+            !> @brief Explicit interface to pattern2 (source/f77/parser.f90).
             recursive subroutine pattern2(this, stat)
                 import t_parser
                 import t_parse_result
@@ -365,6 +423,13 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! match pattern OPR? PATTERN
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Matches the grammar pattern OPR? PATTERN (optional prefix operator).
+    !>
+    !> @param[in,out] this parser object
+    !> @param pattern rule for the operand
+    !> @param[in] opr allowed prefix operators
+    !> @param[in,out] stat parse result to update
+    !> @param[in] opr_reg instructions to emit for each prefix operator (optional)
     recursive subroutine meta_rule2( this, pattern, opr, stat, opr_reg )
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -372,6 +437,7 @@ module m_rvm
         type(t_buildin), dimension(:),     intent (in)    :: opr
         type(t_buildin), dimension(:),optional, intent (in)    :: opr_reg
         interface
+            !> @brief Explicit interface to pattern (source/f77/parser.f90).
             recursive subroutine pattern(this, stat)
                 import t_parser
                 import t_parse_result
@@ -410,6 +476,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! L6EXPR = term ([^ **] L6EXPR)*
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: L6EXPR = term (power operator L6EXPR)*.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine l6expr(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -421,6 +491,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! L5EXPR = L6EXPR ([*/%] L6EXPR)*
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: L5EXPR = L6EXPR ([*/\%] L6EXPR)*.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine l5expr(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -432,6 +506,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! match [-+]? L5EXPR
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: [-+]? L5EXPR (signed term).
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine np_l5expr(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -443,6 +521,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! L4EXPR  = [-+]? L5EXPR ([-+] L5EXPR)*
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: L4EXPR = [-+]? L5EXPR ([-+] L5EXPR)*.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine l4expr(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -455,6 +537,10 @@ module m_rvm
 ! L3EXPR  = L4EXPR ([<= < >= > == != /=] L4EXPR)?
 ! here we forbid something like 0<x<=1 and x>0 == y<0, use 0<x && x<=1 and (x>0) == (y<0) instead
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: L3EXPR = L4EXPR (comparison L4EXPR)?.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine l3expr(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -466,6 +552,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! L2EXPR  = [! ~]? L3EXPR
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: L2EXPR = [!~]? L3EXPR.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine l2expr(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -477,6 +567,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! L1EXPR  = L2EXPR ('&&' L2EXPR)*
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: L1EXPR = L2EXPR (\&\& L2EXPR)*.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine l1expr(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -488,6 +582,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! L0EXPR  = L1EXPR (L1OPR L1EXPR)*
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: L0EXPR = L1EXPR (|| L1EXPR)*.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine l0expr(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -499,6 +597,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! match the user defined variable name
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: variable = a name followed by digits, e.g. x1.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     subroutine variable(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -528,6 +630,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! match numbers [\-+]?([0-9]*)?(\.)?([0-9]*)?([dDeE][\-+]?[0-9]+)?
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: number = [-+]?digits[.digits][(d|e)[-+]digits].
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     subroutine number(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -610,6 +716,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! term    =  func / num / bracket / var / constant
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: term = function / bracket / variable / number / constant.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine term( this, stat )
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -639,6 +749,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! func    = ~"[a-z A-Z _]+(([0-9]*)([a-z A-Z _]*))*" '(' L0EXPR (',' L0EXPR)* ')'
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: function call name(L0EXPR, ...).
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine func(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -713,6 +827,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! brt     = '(' L0EXPR ')'
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: bracket = ( L0EXPR ).
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine bracket(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -747,6 +865,10 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! match constant defined in the constants list
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Grammar rule: named constant: pi, e, true, false.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     recursive subroutine constant(this, stat)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -767,6 +889,13 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! setup the parser, parse input, compile and (TODO: optimize)
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Parses and compiles an expression (generic name setup).
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in] str_expr expression to parse
+    !> @param[in] varname names of the variables used in the expression
+    !> @param[out] ierr code of the first instruction (not an error flag); errors are
+    !>        printed and stop the run
     subroutine setup_parser(this, str_expr, varname, ierr)
         implicit none
         type(t_parser),                         intent (inout) :: this
@@ -800,6 +929,9 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! reset parser states
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Resets the parsing position and the register and instruction counters.
+    !>
+    !> @param[in,out] this parser object
     subroutine reset_parser(this)
         implicit none
         type(t_parser),       intent (inout) :: this
@@ -812,6 +944,11 @@ module m_rvm
 
 !----------------------------------------------------------------------------------------------------------
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Parses this%expr into instructions; reports an error if characters are
+    !> left over.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[out] stat parse result to update
     subroutine parse(this, stat)
         implicit none
         type(t_parser),          intent (inout) :: this
@@ -838,6 +975,10 @@ module m_rvm
 
 !----------------------------------------------------------------------------------------------------------
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Removes load/no-op instructions and builds the final instruction list.
+    !>
+    !> @param[in,out] this parser object
+    !> @param[in,out] stat parse result to update
     subroutine compile_parser(this, stat)
         implicit none
         type(t_parser),          intent (inout) :: this
@@ -877,6 +1018,12 @@ module m_rvm
 
 !----------------------------------------------------------------------------------------------------------
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Evaluates a compiled expression (generic name eval).
+    !>
+    !> @param[in,out] this parser object
+    !> @param var values of the variables, in the order given to setup
+    !>
+    !> @return value of the expression
     function eval_parser(this, var)
         implicit none
         type(t_parser),     intent(inout) :: this
@@ -1118,6 +1265,11 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! remove all whitespaces and convert to lower case
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Removes blanks and tabs and converts the expression to lower case.
+    !>
+    !> @param[in] in_str input expression
+    !> @param[in,out] out_str processed expression
+    !> @param[in,out] slen length of out_str that is used
     subroutine pre_processing( in_str, out_str, slen )
         character ( len = * ), intent(in)    :: in_str
         character ( len = * ), intent(inout) :: out_str
@@ -1141,6 +1293,12 @@ module m_rvm
 !----------------------------------------------------------------------------------------------------------
 ! print error message
 !----------------------------------------------------------------------------------------------------------
+    !> @brief Prints a parse error with a marker under the failing position.
+    !>
+    !> @param[in] this parser object
+    !> @param[in,out] err_out copy of the error code
+    !> @param[in] err_code error code and position
+    !> @param[in] s text that caused the error (optional)
     subroutine handle_error(this, err_out, err_code, s)
 
         type(t_parser),     intent(in) :: this

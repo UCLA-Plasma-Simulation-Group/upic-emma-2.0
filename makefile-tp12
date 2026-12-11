@@ -1,0 +1,168 @@
+#####################################################################
+##                                                                 ##
+##          Makefile for UPIC-EMMA on tp12 (Ubuntu, GNU + OpenMPI) ##
+##                                                                 ##
+#####################################################################
+#
+# Usage (from the top of the repository):
+#   make -f makefile-tp12            build ./upic-emma
+#   make -f makefile-tp12 -j8        parallel build
+#   make -f makefile-tp12 check      show the compilers and libraries found
+#   make -f makefile-tp12 doc        build the Doxygen documentation (html/)
+#   make -f makefile-tp12 clean      remove build/ and the executable
+#
+# Needs (Ubuntu packages):
+#   gfortran libopenmpi-dev openmpi-bin libhdf5-openmpi-dev git
+#
+# The openPMD writer (Fortran-OpenPMD-File-Writers) is used from
+# ../../Fortran-OpenPMD-File-Writers if it exists there (the location
+# the other makefiles assume); otherwise it is cloned from GitHub into
+# external/ on the first build.  Its two objects are compiled with the
+# same compiler (without the double-precision default, which it does
+# not support).
+#
+# Objects and .mod files go to build/, so a rebuild after editing one
+# file only recompiles what depends on it.
+
+#############
+# Compilers #
+#############
+
+MPIFC ?= mpif90
+MPICC ?= mpicc
+
+# Parallel HDF5 built against OpenMPI (Ubuntu libhdf5-openmpi-dev)
+HDF5_DIR ?= /usr/lib/x86_64-linux-gnu/hdf5/openmpi
+HDF5_INC  = -I$(HDF5_DIR)/include
+HDF5_LIBS = -L$(HDF5_DIR)/lib -Wl,-rpath,$(HDF5_DIR)/lib -lhdf5_fortran -lhdf5_hl -lhdf5
+
+# Double precision everywhere, legacy F77 argument checking.
+# Use OPT="-O0 -g -fbacktrace -fcheck=all" for debugging.
+OPT     ?= -O3 -march=native
+FFLAGS   = $(OPT) -fopenmp -fdefault-real-8 -fdefault-double-8 -std=legacy
+CFLAGS   = $(OPT) -fopenmp -std=c99
+# the openPMD writer has separate single/double routines: no -fdefault-real-8
+PMDFLAGS = $(OPT) -fopenmp -ffree-form
+
+###############
+# Directories #
+###############
+
+SRC_F90 = source/f90
+SRC_F77 = source/f77
+SRC_C   = source/c
+SRC_PY  = source/py
+B       = build
+EXE     = upic-emma
+
+OPENPMD_URL ?= https://github.com/UCLA-Plasma-Simulation-Group/Fortran-OpenPMD-File-Writers.git
+OPENPMD_SRC ?= $(firstword $(wildcard ../../Fortran-OpenPMD-File-Writers) external/Fortran-OpenPMD-File-Writers)
+
+MODFLAGS = -J$(B) -I$(B) $(HDF5_INC)
+
+###########
+# Objects #
+###########
+
+F77_OBJS = $(addprefix $(B)/, libmpinit2.o libmpbpush2.o libmpcurd2.o \
+           libmpsort2.o libmpgard2.o libmpfft2.o libmpfield2.o libmpfieldpml2.o)
+
+# .f90 file name -> object name (parser.f90 holds module m_rvm, as rvm.o)
+F90_OBJS = $(addprefix $(B)/, libmpinit2_h.o libmpbpush2_h.o libmpcurd2_h.o \
+           libmpsort2_h.o libmpgard2_h.o libmpfft2_h.o libmpfield2_h.o \
+           libmpfieldpml2_h.o rvm.o modprofile2.o upic-params.o \
+           mpplib2.o mppmod2.o omplib.o modmpinit2.o modmpbpush2.o \
+           modmpcurd2.o modmpsort2.o modmpgard2.o modmpfft2.o modmpfield2.o \
+           ompplib2.o modmpfieldpml2.o antenna.o diag.o input.o)
+
+OPENPMD_OBJS = $(B)/parallel_class.o $(B)/hdf5io_class.o
+
+OBJS = $(F77_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o $(B)/upic-emma.o
+
+#########
+# Rules #
+#########
+
+.PHONY: all check doc extract clean clean_results
+
+all: $(EXE)
+
+$(EXE): $(OBJS)
+	$(MPIFC) $(FFLAGS) -o $@ $(OBJS) $(HDF5_LIBS)
+
+$(B):
+	mkdir -p $(B)
+
+# --- Fortran 77 kernels
+$(B)/%.o: $(SRC_F77)/%.f | $(B)
+	$(MPIFC) $(FFLAGS) -c $< -o $@
+
+# --- Fortran 90 modules
+$(B)/%.o: $(SRC_F90)/%.f90 | $(B)
+	$(MPIFC) $(FFLAGS) $(MODFLAGS) -c $< -o $@
+
+$(B)/rvm.o: $(SRC_F90)/parser.f90 | $(B)
+	$(MPIFC) $(FFLAGS) $(MODFLAGS) -c $< -o $@
+
+# --- C timer
+$(B)/dtimer.o: $(SRC_C)/dtimer.c | $(B)
+	$(MPICC) $(CFLAGS) -c $< -o $@
+
+# --- openPMD writer (fetched if missing)
+# one rule fetches both files (safe with make -j)
+$(OPENPMD_SRC)/hdf5io_class.f:
+	@echo "openPMD writer not found: cloning into external/"
+	rm -rf external/Fortran-OpenPMD-File-Writers
+	mkdir -p external
+	git clone --depth 1 $(OPENPMD_URL) external/Fortran-OpenPMD-File-Writers
+
+$(OPENPMD_SRC)/parallel_class.f: $(OPENPMD_SRC)/hdf5io_class.f
+
+$(B)/parallel_class.o: $(OPENPMD_SRC)/parallel_class.f | $(B)
+	$(MPIFC) $(PMDFLAGS) $(MODFLAGS) -c $< -o $@
+
+$(B)/hdf5io_class.o: $(OPENPMD_SRC)/hdf5io_class.f $(B)/parallel_class.o | $(B)
+	$(MPIFC) $(PMDFLAGS) $(MODFLAGS) -c $< -o $@
+
+# --- module dependencies (a module must be compiled before its users)
+$(B)/modmpinit2.o:    $(B)/libmpinit2_h.o $(B)/modprofile2.o
+$(B)/modmpbpush2.o:   $(B)/libmpbpush2_h.o
+$(B)/modmpcurd2.o:    $(B)/libmpcurd2_h.o
+$(B)/modmpsort2.o:    $(B)/libmpsort2_h.o
+$(B)/modmpgard2.o:    $(B)/libmpgard2_h.o
+$(B)/modmpfft2.o:     $(B)/libmpfft2_h.o
+$(B)/modmpfield2.o:   $(B)/libmpfield2_h.o
+$(B)/modprofile2.o:   $(B)/rvm.o
+$(B)/mppmod2.o:       $(B)/mpplib2.o
+$(B)/ompplib2.o:      $(B)/modmpfft2.o $(B)/modmpgard2.o $(B)/modmpsort2.o \
+                      $(B)/mppmod2.o $(B)/upic-params.o
+$(B)/modmpfieldpml2.o: $(B)/libmpfieldpml2_h.o $(B)/ompplib2.o
+$(B)/upic-emma.o:     $(F90_OBJS) $(OPENPMD_OBJS)
+
+##########
+# Extras #
+##########
+
+check:
+	@echo "MPI Fortran : $$(command -v $(MPIFC) || echo 'NOT FOUND (apt install libopenmpi-dev)')"
+	@$(MPIFC) --version 2>/dev/null | head -1 || true
+	@echo "MPI C       : $$(command -v $(MPICC) || echo 'NOT FOUND')"
+	@echo "mpirun      : $$(command -v mpirun || echo 'NOT FOUND (apt install openmpi-bin)')"
+	@if [ -e $(HDF5_DIR)/lib/libhdf5_fortran.so ] || [ -e $(HDF5_DIR)/lib/libhdf5_fortran.a ]; \
+	 then echo "HDF5        : $(HDF5_DIR)"; \
+	 else echo "HDF5        : Fortran library NOT FOUND in $(HDF5_DIR) (apt install libhdf5-openmpi-dev)"; fi
+	@echo "openPMD     : $(OPENPMD_SRC) $$([ -e $(OPENPMD_SRC)/hdf5io_class.f ] && echo '(present)' || echo '(will be cloned)')"
+	@echo "doxygen     : $$(command -v doxygen || echo 'not found (only needed for make doc)')"
+
+doc:
+	doxygen Doxyfile
+	@echo "open html/index.html"
+
+extract:
+	python3 $(SRC_PY)/extract.py
+
+clean:
+	rm -rf $(B) $(EXE)
+
+clean_results:
+	rm -rf results EMF e-CURRENT i-CURRENT

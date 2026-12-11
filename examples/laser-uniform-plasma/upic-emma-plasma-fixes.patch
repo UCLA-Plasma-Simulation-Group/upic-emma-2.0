@@ -1,0 +1,248 @@
+diff -ruN a/source/f77/libmpbpush2.f b/source/f77/libmpbpush2.f
+--- a/source/f77/libmpbpush2.f
++++ b/source/f77/libmpbpush2.f
+@@ -662,6 +662,8 @@
+       mm = mm - mnoff - 1                                                      ! M. Touati
+       amx = (delta(1) - dxp) / delta(1)                                        ! M. Touati
+       amy = (delta(2) - dyp) / delta(2)                                        ! M. Touati
++      dxp = dxp / delta(1)
++      dyp = dyp / delta(2)
+ ! find electric field
+       dx = amx*sfxy(1,nn,mm)
+       dy = amx*sfxy(2,nn,mm)
+@@ -1013,6 +1015,8 @@
+       mm = mm - mnoff - 1                                                      ! M. Touati
+       amx = (delta(1) - dxp) / delta(1)                                        ! M. Touati
+       amy = (delta(2) - dyp) / delta(2)                                        ! M. Touati
++      dxp = dxp / delta(1)
++      dyp = dyp / delta(2)
+ ! find electric field
+       dx = amx*sfxy(1,nn,mm)
+       dy = amx*sfxy(2,nn,mm)
+@@ -1388,6 +1392,8 @@
+       mm = mm - mnoff - 1                                                      ! M. Touati
+       amx = (delta(1) - dxp) / delta(1)                                        ! M. Touati
+       amy = (delta(2) - dyp) / delta(2)                                        ! M. Touati
++      dxp = dxp / delta(1)
++      dyp = dyp / delta(2)
+ ! find electric field
+       dx = amx*sfxy(1,nn,mm)
+       dy = amx*sfxy(2,nn,mm)
+@@ -1755,6 +1761,8 @@
+       mm = mm - mnoff - 1                                                      ! M. Touati
+       amx = (delta(1) - dxp) / delta(1)                                        ! M. Touati
+       amy = (delta(2) - dyp) / delta(2)                                        ! M. Touati
++      dxp = dxp / delta(1)
++      dyp = dyp / delta(2)
+ ! find electric field
+       dx = amx*sfxy(1,nn,mm)
+       dy = amx*sfxy(2,nn,mm)
+diff -ruN a/source/f90/antenna.f90 b/source/f90/antenna.f90
+--- a/source/f90/antenna.f90
++++ b/source/f90/antenna.f90
+@@ -350,6 +350,7 @@
+ 		alpha = sqrt(     abs(polardir) )
+ 		beta  = sqrt(1. - abs(polardir) )
+         phase = omega0*(phtime-tlaunch)
++        env = 0.0
+         if ((phtime .gt. tlaunch).and. (phtime .lt. (tlaunch + FWHMt))) then 
+             env = sin(3.1415926*(phtime-tlaunch)/FWHMt)*sin(3.1415926*(phtime-tlaunch)/FWHMt)
+         endif
+@@ -365,9 +366,10 @@
+ 			dim1 = 2
+ 			dim2 = 3
+ 			dim3 = 1
++		    a = 2.0 * a0 * omega0 / (delta(1) * affp)
+ 		    do jj = 1,nyp
+-		    	fxyze(dim1,ix,jj) =    fxyze(dim1,ix,jj) + env * a0 * omega0 * alpha * sin_phase
+-			fxyze(dim2,ix,jj) =    fxyze(dim2,ix,jj) + env * a0 * omega0 * beta  * sin_phase 
++		    	fxyze(dim1,ix,jj) =    fxyze(dim1,ix,jj) + env * a * alpha * sin_phase
++			fxyze(dim2,ix,jj) =    fxyze(dim2,ix,jj) + env * a * beta  * sin_phase 
+ 			! fxyze(dim3,ii,jj) =   0.
+ 		    end do
+ 		else if (propdir == 2) then
+diff -ruN a/source/f90/input.f90 b/source/f90/input.f90
+--- a/source/f90/input.f90
++++ b/source/f90/input.f90
+@@ -329,7 +329,7 @@
+         function get_line(str)
+                 character(len=*), intent(in) :: str
+                 Character(len=2048) :: get_line
+-                read (str, '(A/)') get_line
++                get_line = str
+                 return
+                 end function get_line
+ end module input
+diff -ruN a/source/f90/modprofile2.f90 b/source/f90/modprofile2.f90
+--- a/source/f90/modprofile2.f90
++++ b/source/f90/modprofile2.f90
+@@ -94,9 +94,9 @@
+             ! here pvol is used as tmp storing the density gradient.
+             pvol = pcharge(i)-pcharge(i-1) 
+             if (pvol <= epslon) then  ! piece-wise constant
+-                x(part_nx) = dxp_2 * 2.0 * (i - qlow/pcharge(i) - 1)
++                x(part_nx) = edges + dx * dxp_2 * 2.0 * (i - qlow/pcharge(i) - 1)
+             else  ! assuming linear gradient within this piece
+-                x(part_nx) = dxp_2 * 2.0 * (i - (sqrt(pcharge(i)**2 + &
++                x(part_nx) = edges + dx * dxp_2 * 2.0 * (i - (sqrt(pcharge(i)**2 + &
+                         & 2*qlow*pvol) - pcharge(i))/pvol - 1)
+             endif
+         endif
+diff -ruN a/source/f90/upic-emma.f90 b/source/f90/upic-emma.f90
+--- a/source/f90/upic-emma.f90
++++ b/source/f90/upic-emma.f90
+@@ -405,18 +405,14 @@
+ ! initialize scalars for standard code
+ ! np = total number of particles in simulation
+       np =  dble(npx)*dble(npy)
+-      if (test_charge) then
+-          np = np + 1
+-      endif
+ ! nx/ny = number of grid points in x/y direction
+       nx = 2**indx; ny = 2**indy; nxh = nx/2; nyh = max(1,ny/2)
+       nxe = nx + 2; nye = ny + 2; nxeh = nxe/2; nnxe = ndim*nxe
+       nxyh = max(nx,ny)/2; nxhy = max(nxh,ny)
+ ! mx1 = number of tiles in x direction
+       mx1 = (nx - 1)/mx + 1
+-! test charge case
+-      np = 1
+-      affp = 1.0/(delta(1)*delta(2))
++! regular normalization (plasma): affp = (number of cells) / (number of macro electrons)
++      affp = dble(nx)*dble(ny)/np
+ !     affp = dble(nx)*dble(ny)
+ ! regular normalization
+ !     affp = dble(nx)*dble(ny)/np
+@@ -427,9 +423,7 @@
+       volume = delta(1) * delta(2) * 1.
+       affp = affp*volume
+ ! Modification of affp for higher than 1 electron per macro electron ( M Touati )
+-! original
+-!	  affp = affp / den_me
+-! test charge --> nothing
++	  affp = affp / den_me
+ 
+ ! DEBUG
+       write(*,*) 'after normalization'
+@@ -444,15 +438,11 @@
+ 	  me_real  = 1.
+ 	  me       = den_me * me_real
+ 	  qbme     = qme / me
+-	  qbme     = 0.0
+ 	  di       = den_me / Z_ion
+ 	  qmi_real = Z_ion
+ 	  qmi      = di * qmi_real
+ 	  mi_real  = A_ion * Atomic_mass_unit
+ 	  mi       = di * mi_real
+-! test charge
+-	  qme      = qme_real
+-	  me       = me_real
+       qbmi     = qmi / mi
+       if (movion) then
+         	vtxi = vtx / sqrt(mi_real) ! vtx,y,z are thermal velocities if relativity == 0
+@@ -642,23 +632,11 @@
+ ! test charge
+ ! 
+       npp = 0
+-! XX
+-      p0 = 1000
+-      gamma0 = sqrt(1 + p0*p0)
+-      beta0 = sqrt(1 - 1.0/(gamma0*gamma0))
+-      if(idproc .eq. 0) then
+-          part(1,1) = delta(1) * nx /2.0
+-          part(2,1) = delta(2) * nyp/32.0
+-          part(3,1) = 0.0
+-          part(4,1) = p0
+-          part(5,1) = 0.0
+-          npp = 1
+-          ierr = 0
++      ierr = 0
++      if (plasma) then
++      call mpdistr2h(relativity,me_real,ci,part,edges,npp,nps,vtx,vty,vtz,vx0,vy0,vz0,npx,npy,&
++     		        &nx,ny,ipbc,x,y,density_x,density_y,ierr)
+       end if
+-! XX
+-      write(*,*) part(1,1),part(2,1),part(3,1),part(4,1),part(5,1)
+-      ! call mpdistr2h(relativity,me_real,ci,part,edges,npp,nps,vtx,vty,vtz,vx0,vy0,vz0,npx,npy,&
+-      !		        &nx,ny,ipbc,x,y,density_x,density_y,ierr)
+       write(*,*)'initialize electrons -- done '
+ ! check for macro electrons initialization error
+       if (ierr /= 0) then
+@@ -672,17 +650,8 @@
+       if (movion) then 
+       	npsi = 1
+         nppi = 0
+-      !	call mpdistr2h(relativity,mi_real,ci,parti,edges,nppi,npsi,vtxi,vtyi,vtzi,vx0i,vy0i,vz0i,npx,npy,&
+-      !                &nx,ny,ipbc,x,y,density_x,density_y,ierr)
+-      if(idproc .eq. 0) then
+-          parti(1,1) = delta(1) * nx /2.0
+-          parti(2,1) = delta(2) * nyp/32.0
+-          parti(3,1) = 0.0
+-          parti(4,1) = 0.0
+-          parti(5,1) = 0.0
+-          nppi = 1
+-          ierr = 0
+-      end if
++      	call mpdistr2h(relativity,mi_real,ci,parti,edges,nppi,npsi,vtxi,vtyi,vtzi,vx0i,vy0i,vz0i,npx,npy,&
++                      &nx,ny,ipbc,x,y,density_x,density_y,ierr)
+ ! check for macro ions initialization error
+      	if (ierr /= 0) then
+         	if (kstrt==1) then
+@@ -983,20 +952,19 @@
+             call LaunchLaser(cutot,bxyze,wl,x,yp,affp,delta,ci,dt,phtime,L_PML,theta,polardir,tlaunch,FWHMt,&
+                            FWHMs,xfocal,yfocal,omega0,a0,BCx,BCy,nx,nyp,nxe,nypmx,ntime,propdir,shape,laserpulse)
+             ! copy guard cells with OpenMP: updates fxyze, bxyze
+-            call wmpncguard2(fxyze,nyp,tguard,nx,kstrt,nvp)
+-            call wmpncguard2(bxyze,nyp,tguard,nx,kstrt,nvp)
+-            ! ! transform E-M fields to Fourier space with OpenMP:
+-            ! isign = -1
+-            call wmpfft2rn(fxyze,exyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
+-                &indy,kstrt,nvp,kyp,ny,nterf,ierr)
+-            call wmpfft2rn(bxyze,bxyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
+-                &indy,kstrt,nvp,kyp,ny,nterf,ierr)
+-    !       ! Filter laser fields and add it to the electromagnetic fields with OpenMP:
+-         !  isign = 1
+-            call mpemfield2(exyz,exyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
+-            call mpemfield2(bxyz,bxyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
+-            exyz = exyz + exyzl
+-            bxyz = bxyz + bxyzl
++            ! The antenna is a current sheet added to cutot by LaunchLaser;
++            ! the field-injection path below is left disabled (as before the
++            ! test-charge work).
++    !       call wmpncguard2(fxyze,nyp,tguard,nx,kstrt,nvp)
++    !       call wmpncguard2(bxyze,nyp,tguard,nx,kstrt,nvp)
++    !       call wmpfft2rn(fxyze,exyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
++    !           &indy,kstrt,nvp,kyp,ny,nterf,ierr)
++    !       call wmpfft2rn(bxyze,bxyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
++    !           &indy,kstrt,nvp,kyp,ny,nterf,ierr)
++    !       call mpemfield2(exyz,exyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
++    !       call mpemfield2(bxyz,bxyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
++    !       exyz = exyz + exyzl
++    !       bxyz = bxyz + bxyzl
+         end if
+ 
+ 
+@@ -1028,7 +996,6 @@
+ !
+ ! take transverse part of current with OpenMP: updates cut
+       call mpcuperp2(cut,FDTD,tfield,nx,ny,kstrt,kx,ky)
+-      write(*,*) 'DC Current=', cut(2,1,1)
+ 
+       isign = 1
+       cut_diag = cut
+@@ -1086,7 +1053,6 @@
+       we = we * volume
+       wf = wf * volume
+       wm = wm * volume
+-      write(*,*)'TIME = ',n,we,wf,wm
+ 
+ !
+ ! calculate longitudinal force/charge in fourier space with OpenMP:
+@@ -1262,8 +1228,6 @@
+ ! updates ppart and wke, and possibly ncl, ihole, irc
+     	wke = 0.0
+ !	write(*,*)' BEFORE PUSH we, CHARGE, npp, test charge =', we, qbme, npp, ppart(:,1,265)
+-        fxyze = 0.0
+-        bxyze = 0.0
+      	call wmpbpush2(ppart,fxyze,bxyze,kpic,ncl,ihole,noff,nyp,qbme,dt, &
+     				  &dth,ci,wke,tpush,nx,ny,mx,my,mx1,ipbc,relativity,list,x,y,delta,  &
+     				  &irc)   

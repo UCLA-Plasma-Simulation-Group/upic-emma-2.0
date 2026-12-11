@@ -1,3 +1,16 @@
+!> @file input.f90
+!> @brief Reader of the text input deck 'input_deck' (module input).
+!> @details Every line of the form '\#keyword value' (no space between '\#' and the keyword) sets the
+!> public variable of the same name; any other line is a comment.  Keywords that are not listed in
+!> read_input_deck are silently ignored (for example '\#Npic', '\#FTFD').  See the page
+!> @ref input_deck for the meaning of every keyword.
+
+!> @brief Reads the input deck and holds the simulation parameters.
+!>
+!> @details Call read_input_deck once at start-up; the public variables then hold
+!> the values of the keywords found in the file input_deck.  Variables whose
+!> keyword is absent keep their default (undefined for most of them), so every
+!> keyword used by the main program should be present in the deck.
 module input
 
 	implicit none
@@ -8,56 +21,107 @@ module input
 !            (see the input deck file 'input_deck' for the definitions)
 !=====================================================================================
 ! Simulation options :
+		!> \#N_threads: OpenMP threads per MPI process (0 = all available).
 		integer, public          :: N_threads
+		!> \#FDTD: Maxwell solver, 0 = spectral; N \> 0 = emulate an N-th order finite-difference (Yee) scheme (N even).
 		integer, public          :: FDTD
+		!> \#cfl: time step as a fraction (0..1) of the stability limit.
 		real, public             :: cfl
+		!> \#relativistic: relativistic particle push and loading (must be .true. in this version).
 		logical, public          :: relativistic
+		!> \#moving_ions: load and push one mobile ion species (otherwise ions are a uniform background).
 		logical, public          :: moving_ions
+		!> \#laserpulse: launch a laser with the antenna.
 		logical, public          :: laserpulse
+		!> \#plasma: load particles (.false. = vacuum).
 		logical, public          :: plasma
+		!> Test-charge flag (not read from the deck).
 		logical, public          :: test_charge
+		!> \#Delta_x: cell size in x.
 		real, public             :: delta_x
+		!> \#Delta_y: cell size in y.
 		real, public             :: delta_y
+      	        !> \#indx: nx = 2**indx cells in x.
       	        integer, public          :: indx
+      	        !> \#indy: ny = 2**indy cells in y (MPI decomposition is along y).
       	        integer, public          :: indy
+		!> \#t_end: end time of the simulation.
 		real, public             :: t_end
+		!> \#units: ES (Debye length, 1/omega_p) or EM (c/omega_p, 1/omega_p).
 		character(len=3), public :: units
 ! Plasma properties  :
+		!> \#atomic_weight: ion atomic weight A.
 		real, public             :: atomic_weight
+		!> \#atomic_number: ion atomic number Z.
 		real, public             :: atomic_number
+		!> \#ionization_state: ion charge state Z* (converted to an integer).
 		real, public             :: ionization_state
+		!> \#param: vTe/c, used as 1/ci in ES units.
 		real, public             :: param
+		!> \#ax, \#ay: half-widths of the Gaussian particle shape (smoothing).
 		real, public             :: ax, ay
+		!> \#den_me: real electrons per macro electron.
 		real, public             :: den_me
+		!> \#NpicX, \#NpicY: macro electrons per cell in x and y, averaged over the box.
 		real, public             :: NpicX,NpicY
+		!> \#ptx, \#pty, \#ptz: thermal momenta (velocities if non-relativistic).
 		real, public             :: ptx, pty, ptz
+		!> \#px0, \#py0, \#pz0: drift momenta (velocities if non-relativistic).
 		real, public             :: px0, py0, pz0
 ! Laser pulse properties
+		!> \#propdir: laser propagation direction, 1 = x, 2 = y.
 		integer, public          :: propdir
+		!> \#theta: angle of incidence (not used by the plane-wave antenna).
 		real, public             :: theta
+                !> \#polardir: polarization, 0 = linear with E along z for propdir = 1.
                 real, public             :: polardir
+		!> \#shape: 0 = plane wave (1 = Gaussian is not implemented).
 		integer, public          :: shape
+		!> \#tlaunch: antenna switch-on time.
 		real, public             :: tlaunch
+		!> \#FWHMt: total duration of the sin^2 envelope; \#FWHMs: Gaussian spot size (not used).
 		real, public             :: FWHMt, FWHMs
+		!> \#xfocal, \#yfocal: focus position (Gaussian beam, not used).
 		real, public             :: xfocal, yfocal
+		!> \#omega0: laser frequency; \#a0: normalized peak vector potential.
 		real, public             :: omega0, a0
 ! Boundary conditions
+		!> \#BCx, \#BCy: field boundary conditions, 1 = periodic, 0 = PML (particles are always periodic).
 		integer, public          :: BCx, BCy
+		!> \#PML_scheme: 0 = Yee-like, 1 = implicit PML update.
 		integer, public          :: PML_scheme
+		!> \#n_cond_PML: exponent of the PML conductivity profile (3 to 4 recommended).
 		real, public             :: n_cond_PML
+		!> \#L_PML: PML thickness in length units.
 		real, public             :: L_PML
 ! Diagnostics :
+		!> \#Delta_t_diag: time between HDF5/text outputs.
 		real, public             :: Delta_t_diag		
 ! density
+        !> \#density_x, \#density_y: density shape in x (variable x1) and y (variable x2).
         character(len=2048), public :: density_x, density_y
 ! test charge
+        !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
         real, public 			:: q_test,x1_test,x2_test
+        !> \#p1_test, \#p2_test, \#p3_test: momentum of the test charge (read but not used).
         real, public			:: p1_test,p2_test,p3_test
         
         
 
 	contains
 
+	!> @brief Reads the file input_deck in the working directory and sets the module
+	!> variables.
+	!>
+	!> @details Each line is read with get_str; lines that start with '\#keyword '
+	!> where keyword is one of the names below assign the value that follows
+	!> (converted with get_integer, get_real, get_logical, get_char or get_line).
+	!> Unknown keywords are ignored.
+	!>
+	!> @warning With the makefile flag -std=legacy, gfortran ends the string read by
+	!> get_line at the first comma, so density expressions with commas (if(...),
+	!> min(...), max(...)) are truncated.  Use products of step() or apply the fix in
+	!> upic-emma-plasma-fixes.patch.
 	subroutine read_input_deck()
 		implicit none
 		Character(len=80)         :: str
@@ -197,6 +261,10 @@ module input
 		close(1)
 	end subroutine read_input_deck
 
+	!> @brief Reads the next line of unit 1 (left-adjusted); returns 'end' at end of
+	!> file.
+	!>
+	!> @param[in,out] str the line that was read, or 'end'
 	subroutine get_str(str)
 		character(len=*), intent(inout) :: str
 		read (1,'(A)',end=10) str
@@ -205,6 +273,11 @@ module input
 		continue ; 10 str = 'end'
 	end subroutine get_str
 
+	!> @brief Converts a string to a logical (list-directed read).
+	!>
+	!> @param[in] str string holding .true. or .false.
+	!>
+	!> @return the logical value
 	elemental function get_logical(str)
 		character(len=*), intent(in) :: str
 		logical :: get_logical
@@ -212,6 +285,11 @@ module input
 		return
 	end function get_logical
 
+	!> @brief Converts a string to an integer (list-directed read).
+	!>
+	!> @param[in] str string holding an integer
+	!>
+	!> @return the integer value
 	elemental function get_integer(str)
 		character(len=*), intent(in) :: str
 		integer :: get_integer
@@ -219,6 +297,11 @@ module input
 		return
 	end function get_integer
 
+	!> @brief Converts a string to a real (list-directed read).
+	!>
+	!> @param[in] str string holding a real number
+	!>
+	!> @return the real value
 	elemental function get_real(str)
 		character(len=*), intent(in) :: str
 		real :: get_real
@@ -226,6 +309,11 @@ module input
 		return
 	end function get_real
 
+	!> @brief Returns the first word of a string, as two characters (used for units).
+	!>
+	!> @param[in] str string holding the value
+	!>
+	!> @return two-character string, e.g. 'EM'
 	elemental function get_char(str)
 		character(len=*), intent(in) :: str
 		Character(len=2) :: get_char
@@ -233,6 +321,11 @@ module input
 		return
 		end function get_char
 
+        !> @brief Returns the rest of the line, used for the density expressions.
+        !>
+        !> @param[in] str string holding the expression
+        !>
+        !> @return the expression (up to 2048 characters)
         function get_line(str)
                 character(len=*), intent(in) :: str
                 Character(len=2048) :: get_line

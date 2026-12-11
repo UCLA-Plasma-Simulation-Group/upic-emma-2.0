@@ -1,11 +1,16 @@
+!> @file libmpcurd2_h.f90
+!> @brief Explicit Fortran 90 interfaces to the routines of libmpcurd2.f.
+
 !-----------------------------------------------------------------------
 ! Interface file for libmpcurd2.f
+      !> @brief Explicit interfaces to the F77 routines of libmpcurd2.f.
       module libmpcurd2_h
       implicit none
 !
       interface
 !         subroutine PPGJPPOST2L(ppart,cu,kpic,noff,qm,dt,nppmx,idimp,nx,&
 !     &ny,mx,my,nxv,nypmx,mx1,mxyp1,ipbc)                                      ! M. Touati
+         !> @brief Explicit interface to PPGJPPOST2L (source/f77/libmpcurd2.f).
          subroutine PPGJPPOST2L(ppart,cu,kpic,noff,qm,dt,nppmx,idimp,nx,&
      &ny,mx,my,nxv,nypmx,mx1,mxyp1,x,y,delta,ipbc)                             ! M. Touati
          implicit none
@@ -24,6 +29,7 @@
       interface
 !         subroutine PPGJPPOSTF2L(ppart,cu,kpic,ncl,ihole,noff,nyp,qm,dt,&
 !     &nppmx,idimp,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax,irc)                  ! M. Touati
+         !> @brief Explicit interface to PPGJPPOSTF2L (source/f77/libmpcurd2.f).
          subroutine PPGJPPOSTF2L(ppart,cu,kpic,ncl,ihole,noff,nyp,qm,dt,&
      &nppmx,idimp,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax,x,y,delta,irc)         ! M. Touati
          implicit none
@@ -45,6 +51,7 @@
       interface
 !         subroutine PPGRJPPOST2L(ppart,cu,kpic,noff,qm,dt,ci,nppmx,idimp&
 !     &,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ipbc)                                  ! M. Touati
+         !> @brief Explicit interface to PPGRJPPOST2L (source/f77/libmpcurd2.f).
          subroutine PPGRJPPOST2L(ppart,cu,kpic,noff,qm,dt,ci,nppmx,idimp&
      &,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,x,y,delta,ipbc)                         ! M. Touati
          implicit none
@@ -63,6 +70,7 @@
       interface
 !         subroutine PPGRJPPOSTF2L(ppart,cu,kpic,ncl,ihole,noff,nyp,qm,dt&
 !     &,ci,nppmx,idimp,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax,irc)              ! M. Touati
+         !> @brief Explicit interface to PPGRJPPOSTF2L (source/f77/libmpcurd2.f).
          subroutine PPGRJPPOSTF2L(ppart,cu,kpic,ncl,ihole,noff,nyp,qm,dt&
      &,ci,nppmx,idimp,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax,x,y,delta,  &
      &irc)                                                                     ! M. Touati
@@ -85,6 +93,7 @@
       interface
 !         subroutine PPGMJPPOST2L(ppart,amu,kpic,noff,qm,nppmx,idimp,mx, &
 !     &my,nxv,nypmx,mx1,mxyp1)                                                 ! M. Touati
+         !> @brief Explicit interface to PPGMJPPOST2L (source/f77/libmpcurd2.f).
          subroutine PPGMJPPOST2L(ppart,amu,kpic,noff,qm,nppmx,idimp,mx, &
      &my,nxv,nypmx,mx1,mxyp1,x,yp,delta)                                       ! M. Touati
          implicit none
@@ -103,6 +112,7 @@
       interface
 !         subroutine PPGRMJPPOST2L(ppart,amu,kpic,noff,qm,ci,nppmx,idimp,&
 !     &mx,my,nxv,nypmx,mx1,mxyp1)                                              ! M. Touati
+         !> @brief Explicit interface to PPGRMJPPOST2L (source/f77/libmpcurd2.f).
          subroutine PPGRMJPPOST2L(ppart,amu,kpic,noff,qm,ci,nppmx,idimp,&
      &mx,my,nxv,nypmx,mx1,mxyp1,x,yp,delta)                                    ! M. Touati
          implicit none

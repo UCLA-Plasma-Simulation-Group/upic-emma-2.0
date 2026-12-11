@@ -1,4 +1,11 @@
+!> @file upic-params.f90
+!> @brief Diagnostic file units and constants (module upic_m_parameters).
 
+
+      !> @brief Fortran units of the text diagnostic files and global constants.
+      !>
+      !> @details N_* are the Fortran units used by module diag for results/*.dat (one
+      !> file per MPI process for spatial data).
       module upic_m_parameters
 
 !
@@ -7,6 +14,7 @@
 ! N_rho, N_jx, ... = indices for diagnostic file units
 !                    (each MPI node store results in a different file)
 !
+      !> Units of the text diagnostic files (see module diag).
       integer :: N_rho = 10, N_rho_ele = 11, N_rho_ion = 12 
       integer  :: N_jx=13, N_jy=14, N_jz=15
       integer  :: N_jex=16, N_jey=17, N_jez=18
@@ -33,12 +41,17 @@
       integer  :: N_el_fields_pml = 79, N_ma_fields_pml = 80, N_fields_src = 81
       integer  :: N_fields_esc = 82, N_el_dumped = 83, N_ma_dumped = 84
 
+      !> Factor applied to np/nvp to size the particle arrays.
       real, parameter :: part_factor = 2.5
 
+      !> Number of spatial dimensions.
       integer, parameter :: p_x_dim = 2
+      !> Number of momentum components.
       integer, parameter :: p_p_dim = 3
 
+      !> pi.
       real, parameter :: p_pi = 3.141592653589793238462643383279
+      !> 2*pi.
       real, parameter :: p_twopi = 6.28318530718
 
       end module upic_m_parameters

@@ -1,9 +1,14 @@
+!> @file libmpfft2_h.f90
+!> @brief Explicit Fortran 90 interfaces to the routines of libmpfft2.f.
+
 !-----------------------------------------------------------------------
 ! Interface file for libmpfft2.f
+      !> @brief Explicit interfaces to the F77 routines of libmpfft2.f.
       module libmpfft2_h
       implicit none
 !
       interface
+         !> @brief Explicit interface to WPFFT2RINIT (source/f77/libmpfft2.f).
          subroutine WPFFT2RINIT(mixup,sct,indx,indy,nxhyd,nxyhd)
          implicit none
          integer, intent(in) :: indx, indy, nxhyd, nxyhd
@@ -13,6 +18,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to WPPFFT2RM (source/f77/libmpfft2.f).
          subroutine WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,&
      &indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
          implicit none
@@ -28,6 +34,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to WPPFFT2RM2 (source/f77/libmpfft2.f).
          subroutine WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx&
      &,indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
          implicit none
@@ -43,6 +50,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to WPPFFT2RM3 (source/f77/libmpfft2.f).
          subroutine WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx&
      &,indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
          implicit none
@@ -58,6 +66,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to WPPFFT2RMN (source/f77/libmpfft2.f).
          subroutine WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp, &
      &indx,indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
          implicit none
@@ -75,6 +84,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPFFT2RMXX (source/f77/libmpfft2.f).
          subroutine PPFFT2RMXX(f,isign,mixup,sct,indx,indy,kstrt,kypi,  &
      &kypp,nxvh,kypd,nxhyd,nxyhd)
          implicit none
@@ -87,6 +97,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPFFT2RMXY (source/f77/libmpfft2.f).
          subroutine PPFFT2RMXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,  &
      &kxpp,nyv,kxp,nxhyd,nxyhd)
          implicit none
@@ -99,6 +110,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPFFT2RM2XX (source/f77/libmpfft2.f).
          subroutine PPFFT2RM2XX(f,isign,mixup,sct,indx,indy,kstrt,kypi, &
      &kypp,nxvh,kypd,nxhyd,nxyhd)
          implicit none
@@ -111,6 +123,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPFFT2RM2XY (source/f77/libmpfft2.f).
          subroutine PPFFT2RM2XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi, &
      &kxpp,nyv,kxp,nxhyd,nxyhd)
          implicit none
@@ -123,6 +136,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPFFT2RM3XX (source/f77/libmpfft2.f).
          subroutine PPFFT2RM3XX(f,isign,mixup,sct,indx,indy,kstrt,kypi, &
      &kypp,nxvh,kypd,nxhyd,nxyhd)
          implicit none
@@ -135,6 +149,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPFFT2RM3XY (source/f77/libmpfft2.f).
          subroutine PPFFT2RM3XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi, &
      &kxpp,nyv,kxp,nxhyd,nxyhd)
          implicit none
@@ -147,6 +162,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPFFT2RMNXX (source/f77/libmpfft2.f).
          subroutine PPFFT2RMNXX(f,ss,isign,mixup,sct,indx,indy,kstrt,   &
      &kypi,kypp,nxvh,kypd,ndim,nxhyd,nxyhd)
          implicit none
@@ -160,6 +176,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPFFT2RMNXY (source/f77/libmpfft2.f).
          subroutine PPFFT2RMNXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi, &
      &kxpp,nyv,kxp,ndim,nxhyd,nxyhd)
          implicit none

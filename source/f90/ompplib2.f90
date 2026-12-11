@@ -1,5 +1,22 @@
+!> @file ompplib2.f90
+!> @brief Combined MPI/OpenMP operations (module ompplib2): particle reordering, field moves with FFT, the grid set-up GRID and the finite-difference coefficients.
+
 !-----------------------------------------------------------------------
 !
+      !> @brief Ompmove2 reorder particles by tile with OpenMP and MPI calls mporderf2a
+      !> or mporder2a, and mpmove2, mporder2b wmpfft2r performs 2d real/complex FFT for
+      !> scalar data, calls mpfmove2 and mpfft2r wmpfft2rn performs 2d real/complex FFT
+      !> for n component vector data, calls mpfnmove2 and mpfft2rn wmpcguard2 copy
+      !> scalar guard cells to local and remote partitions wmpncguard2 copy vector
+      !> guard cells to local and remote partitions calls mpncguard2, mpcguard2x
+      !> wmpaguard2 add scalar guard cells from local and remote partitions calls
+      !> mpaguard2x, mpnaguard2 wmpnacguard2 add vector guard cells from local and
+      !> remote partitions calls mpacguard2x, mpnacguard2
+      !>
+      !> @details Moving data between uniform and non-uniform partitions. Moving data
+      !> between uniform and non-uniform partitions
+      !>
+      !> @author Viktor k. decyk, ucla
       module ompplib2
 !
 ! ompmove2 reorder particles by tile with OpenMP and MPI
@@ -53,6 +70,31 @@
       contains
 !
 !-----------------------------------------------------------------------
+      !> @brief Calculates spatial and spatial frequency grids
+      !>
+      !> @param[out] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+      !> @param[out] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+      !>        whole box (size ny+2)
+      !> @param[out] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+      !> @param[out] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+      !> @param[out] yp yp(j) = y(j+noff), y position of local grid point j of this
+      !>        partition
+      !> @param[out] kpx kpx(j) = kx(j+moff), x wavenumbers held by this Fourier-space
+      !>        partition
+      !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+      !>        cells)
+      !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+      !> @param[in] nypmx maximum size of the particle partition in y, including guard
+      !>        cells
+      !> @param[in] kxp number of complex grid points in x in each Fourier-space
+      !>        partition, (nx/2 - 1)/nvp + 1
+      !> @param[in] noff lowermost global grid point (in y) of this particle partition
+      !> @param[in] moff offset of this partition in the kx array, kxp*(kstrt-1)
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] delta delta(1), delta(2) = cell size in x and y
+      !>
+      !> @author Michael J. Touati, UCLA, 2016, March
       subroutine GRID(x,y,kx,ky,yp,kpx,nxe,nye,nypmx,kxp,noff,moff,nx,ny,delta)
 ! This subroutine calculates spatial and spatial frequency grids :
 ! _ for the full simulation box : x, y, kx and ky
@@ -92,6 +134,12 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+	!> @brief Setup the centered scheme coefficients array for discretizing a first
+	!> order derivative with an order of acuracy 2*s : (dB/dx)^i =
+	!> (1/dx)*sum(C(m)*(B^{i+(m-1/2)}-B^{i-(m-1/2)}),m = 1..s) + O[dx^(2s)]
+	!>
+	!> @param[in] s half of the order of accuracy (stencil)
+	!> @param[out] C coefficients C(1:s) of the centred scheme
 	subroutine setup_coef_center_scheme(s,C)
 ! This subroutine setup the centered scheme coefficients array for discretizing 
 ! a first order derivative with an order of acuracy 2*s :
@@ -131,6 +179,20 @@
 	end subroutine
 !
 !-----------------------------------------------------------------------	
+	!> @brief Setup the wave vectors "brackets" kx_br and ky_br corresponding a
+	!> Finite difference centered scheme for discretizing a first order derivative :
+	!> i kx_br^p*IDFT{B^i}^p = IDFT{(dB/dx)^i}^p where IDFT stands for Inverse
+	!> Discrete Fourier Transform and where the derivative in the real space reads :
+	!> (dB/dx)^i = (1/dx)*sum(C(m)*(B^{i+(m-1/2)}-B^{i-(m-1/2)}),m = 1..s) +
+	!> O[dx^(2s)] with the coefficients C(m) given by the subroutine
+	!> setup_coef_center_scheme
+	!>
+	!> @param[in] stencil half of the finite-difference order (FDTD/2)
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] delta delta(1), delta(2) = cell size in x and y
+	!> @param[in,out] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+	!> @param[in,out] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
 	subroutine setup_bracket(stencil,nx,ny,delta,kx,ky)
 ! This subroutine setup the wave vectors "brackets" kx_br and ky_br corresponding
 ! a Finite difference centered scheme for discretizing a first order derivative :
@@ -173,6 +235,37 @@
 !-----------------------------------------------------------------------                        
 !      subroutine ompmove2(ppart,kpic,ncl,ihole,noff,nyp,tsort,tmov,kstrt&
 !     &,nvp,nx,ny,mx,my,npbmx,nbmax,mx1,list,irc)                              ! M. Touati
+      !> @brief Reorder particles by tile with OpenMP and MPI
+      !>
+      !> @param[in,out] ppart tiled particle array: ppart(1:2,n,m) = position x, y and
+      !>        ppart(3:5,n,m) = velocity (momentum if relativistic) of particle n in tile m
+      !> @param[in,out] kpic number of particles in each tile
+      !> @param[in,out] ncl ncl(i,k) = number of particles leaving tile k in direction
+      !>        i (i = 1..8)
+      !> @param[in,out] ihole ihole(1,:,k) = location of the hole left by a particle
+      !>        leaving tile k, ihole(2,:,k) = its destination; ihole(1,1,k) = number of holes
+      !> @param[in] noff lowermost global grid point (in y) of this particle partition
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in,out] tsort accumulated time spent sorting particles by tile
+      !> @param[in,out] tmov accumulated time spent moving particles between MPI
+      !>        processes
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] mx number of grid cells in a sorting tile in x
+      !> @param[in] my number of grid cells in a sorting tile in y
+      !> @param[in] npbmx size of the buffer array ppbuff
+      !> @param[in] nbmax size of the buffers for passing particles between processors
+      !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+      !> @param[in] list if .true., the list of particles leaving each tile (ncl,
+      !>        ihole) is built during the push or deposit
+      !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+      !> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+      !>        whole box (size ny+2)
+      !> @param[in,out] irc error code, returned \> 0 (required size) if an array
+      !>        overflows, otherwise unchanged
       subroutine ompmove2(ppart,kpic,ncl,ihole,noff,nyp,tsort,tmov,kstrt&
      &,nvp,nx,ny,mx,my,npbmx,nbmax,mx1,list,x,y,irc)                           ! M. Touati
 ! reorder particles by tile with OpenMP and MPI
@@ -260,6 +353,33 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Performs 2d real/complex FFT for scalar data data in fourier space has
+      !> a uniform partition
+      !>
+      !> @details Data in real space has a non-uniform partition
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] noff lowermost global grid point (in y) of this particle partition
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+      !>        Fourier space to real space
+      !> @param[in] mixup bit-reversed address table for the FFT
+      !> @param[in] sct sine/cosine table for the FFT
+      !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
+      !>        transpose time
+      !> @param[in,out] tfmov accumulated time spent moving fields between partitions
+      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+      !>        - 1)/nvp + 1
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in,out] mter number of shifts required by the field manager; if 0 on
+      !>        input, it is determined and returned
+      !> @param[in,out] ierr error flag (0 = no error)
       subroutine wmpfft2r(f,g,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
      &indy,kstrt,nvp,kyp,ny,mter,ierr)
 ! performs 2d real/complex FFT for scalar data
@@ -293,6 +413,33 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Performs 2d real/complex FFT for n component vector data data in
+      !> fourier space has a uniform partition
+      !>
+      !> @details Data in real space has a non-uniform partition
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] noff lowermost global grid point (in y) of this particle partition
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+      !>        Fourier space to real space
+      !> @param[in] mixup bit-reversed address table for the FFT
+      !> @param[in] sct sine/cosine table for the FFT
+      !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
+      !>        transpose time
+      !> @param[in,out] tfmov accumulated time spent moving fields between partitions
+      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+      !>        - 1)/nvp + 1
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in,out] mter number of shifts required by the field manager; if 0 on
+      !>        input, it is determined and returned
+      !> @param[in,out] ierr error flag (0 = no error)
       subroutine wmpfft2rn(f,g,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
      &indy,kstrt,nvp,kyp,ny,mter,ierr)
 ! performs 2d real/complex FFT for n component vector data
@@ -326,6 +473,15 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Copy scalar guard cells to local and remote partitions
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in,out] tguard accumulated time spent in guard-cell operations
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
       subroutine wmpcguard2(f,nyp,tguard,nx,kstrt,nvp)
 ! copy scalar guard cells to local and remote partitions
       implicit none
@@ -339,6 +495,15 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Copy vector guard cells to local and remote partitions
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in,out] tguard accumulated time spent in guard-cell operations
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
       subroutine wmpncguard2(f,nyp,tguard,nx,kstrt,nvp)
 ! copy vector guard cells to local and remote partitions
       implicit none
@@ -352,6 +517,15 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Add scalar guard cells from local and remote partitions
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in,out] tguard accumulated time spent in guard-cell operations
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
       subroutine wmpaguard2(f,nyp,tguard,nx,kstrt,nvp)
 ! add scalar guard cells from local and remote partitions
       implicit none
@@ -365,6 +539,15 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Add vector guard cells from local and remote partitions
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in,out] tguard accumulated time spent in guard-cell operations
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
       subroutine wmpnacguard2(f,nyp,tguard,nx,kstrt,nvp)
 ! add vector guard cells from local and remote partitions
       implicit none

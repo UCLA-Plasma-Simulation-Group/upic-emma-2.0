@@ -1,7 +1,11 @@
+!> @file omplib.f90
+!> @brief OpenMP utility library (module omplib): thread initialization and queries.
+
 ! OpenMP utility library
 ! written by Viktor K. Decyk, UCLA
 ! copyright 2016, regents of the university of california
 ! update: january 12, 2016
+      !> @brief OpenMP utility library: sets and reports the number of threads.
       module omplib
       use omp_lib
       implicit none
@@ -18,6 +22,13 @@
 !
 !-----------------------------------------------------------------------
 !      subroutine INIT_OMP(nth)                                 ! M. Touati
+      !> @brief Initialize openmp library and if nccpus/nvp \>= nth
+      !>
+      !> @details Use nth threads if nth \> 0; otherwise, use the number found
+      !>
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nth number of OpenMP threads
       subroutine INIT_OMP(kstrt,nvp, nth)                       ! M. Touati
 ! initialize openmp library
 ! use nth threads if nth > 0; otherwise, use the number found
@@ -40,6 +51,9 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Set number of threads
+      !>
+      !> @param[in] nth number of OpenMP threads
       subroutine SETNTHSIZE(nth)
 ! set number of threads
       implicit none
@@ -49,6 +63,7 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Get number of threads
       function GETNTHSIZE()
 ! get number of threads
       implicit none

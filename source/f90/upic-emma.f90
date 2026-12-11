@@ -1,3 +1,7 @@
+!> @file upic-emma.f90
+!> @brief Main program of UPIC-EMMA, the 2-1/2D electromagnetic MPI/OpenMP PIC code.
+!> @details See program upic_emma for the structure of a time step.
+
 !-----------------------------------------------------------------------
 ! 2-1/2D Electromagnetic MPI/OpenMP PIC code
 ! written by Viktor K. Decyk, UCLA
@@ -17,6 +21,59 @@
 ! Finite Time and Arbitrary Order Spatial Finite Difference Scheme implemented
 ! by Michael J. Touati, UCLA, 2016, October
 ! -> New module FDTDfield2.f90
+      !> @brief UPIC-EMMA: 2-1/2D fully electromagnetic, relativistic MPI/OpenMP
+      !> particle-in-cell code.
+      !>
+      !> @details Based on the UPIC 2.0 framework of Viktor K. Decyk (UCLA), extended
+      !> by Michael J. Touati
+      !> (non-square cells, finite-difference operators, PML absorbing boundaries,
+      !> mobile ions, laser antenna,
+      !> input deck, text diagnostics) and Frank S. Tsung (PSATD solver, openPMD/HDF5
+      !> output, density
+      !> profiles).  Space is 2D (x, y), velocities and fields have 3 components.  The
+      !> y direction is divided
+      !> among MPI processes; particles are sorted in tiles of mx x my cells handled by
+      !> OpenMP threads.
+      !> Fields are advanced in Fourier space with a spectral (FDTD = 0) or
+      !> finite-difference (FDTD = N)
+      !> operator.
+      !>
+      !> <b>Initialization</b>: read_input_deck; normalization; PPINIT2 and INIT_OMP; mpdcomp2 (y
+      !> partition); GRID (x, y, kx, ky arrays); DIAG_INIT; dt from the CFL condition
+      !> (reduced by setup_pml
+      !> when BCx or BCy is 0); FFT tables; mppois2_init (form factors); particle
+      !> loading; mpdblkp2,
+      !> mpmovin2, mpcheck2 (tiles).
+      !>
+      !> <b>Time step</b> (n = 1..nloop, physical time phtime):
+      !>  1. if plasma: deposit current (wmpdjpost2, advances positions by dth), move
+      !>  particles between tiles
+      !>     and processes (ompmove2), deposit charge (mppost2), add guard cells; sum
+      !>     electrons and ions into
+      !>     qtot, cutot; write rho and j to e-CURRENT/ and i-CURRENT/ (HDF5) at output times.
+      !>  2. if laserpulse and phtime \>= tlaunch: LaunchLaser adds the antenna current to cutot.
+      !>  3. FFT of qtot and cutot; mpcuperp2 keeps the transverse current.
+      !>  4. first step: Darwin initial fields (mpibpois2, wmpgmjpost2, mpdcuperp2,
+      !>  mpetfield2) and PML
+      !>     initialization; later steps: Maxwell solve, mpmaxwel2 (periodic) or
+      !>     mpmaxwel2pml (PML).
+      !>  5. mppois2: longitudinal field from the charge; mpemfield2 adds it to the
+      !>  transverse field.
+      !>  6. inverse FFT of E and B to real space, guard cells, Poynting vector
+      !>  (UPDATE_POYNTING); write
+      !>     E1..E3, B1..B3 to EMF/ (HDF5) at output times.
+      !>  7. if plasma: push electrons and ions (wmpbpush2, advances positions by dth),
+      !>  reorder (ompmove2),
+      !>     phase-space output (DIAG_PART).
+      !>  8. energy sums over processes (PPDSUM) and DIAG_ENERGY.
+      !>
+      !> Output is written when mod(phtime, Delta_t_diag) \< dt and at the last step.
+      !>
+      !> @warning The version on the master branch is configured for a single test
+      !> charge: the plasma loading call (mpdistr2h) is commented out, np = 1, qbme = 0
+      !> and the fields are set to 0 before the push.
+      !> examples/laser-uniform-plasma/upic-emma-plasma-fixes.patch restores plasma
+      !> loading (see @ref example_laser).
       program upic_emma
       use upic_m_parameters
       use modmpinit2

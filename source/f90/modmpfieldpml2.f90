@@ -1,3 +1,16 @@
+!> @file modmpfieldpml2.f90
+!> @brief Perfectly Matched Layer (PML) absorbing boundaries for the electromagnetic fields (module modmpfieldpml2).
+
+!> @brief Perfectly Matched Layer (PML) absorbing boundaries for the
+!> electromagnetic fields.
+!>
+!> @details When BCx = 0 and/or BCy = 0 the fields are advanced with split
+!> components (Berenger 1996): E = (Exy, Eyx, Ezx + Ezy) and B = (Bxy, Byx, Bzx +
+!> Bzy).  The update is done in Fourier space (libmpfieldpml2.f); the absorption
+!> in the layers is applied in real space, where the conductivity sigma(x) =
+!> sigma_m*(|x - x_I|/L_PML)**n_cond_PML is non-zero.  Two time integrations are
+!> available (PML_scheme = 0: Yee-like, 1: implicit).  The module also accounts
+!> for the energy in the layers and the energy absorbed by them.
 module modmpfieldpml2
 ! 
 	use libmpfieldpml2_h
@@ -10,6 +23,51 @@ module modmpfieldpml2
 	private :: mpmaxwelb2pml, mpmaxwele2pml
 	contains
 !
+	!> @brief Allocates the Perfectly Matched Layer (PML) elctromagnetic field arrays
+	!> vpmlx_exyz / vpml_bxyz and conductivity sigma
+	!>
+	!> @param[out] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+	!>        = sigma_y(yp(j))
+	!> @param[out] vpml_exyz split PML electric field in Fourier space: (1) = Exy,
+	!>        (2) = Eyx, (3) = Ezx, (4) = Ezy
+	!> @param[out] vpml_bxyz split PML magnetic field in Fourier space: (1) = Bxy,
+	!>        (2) = Byx, (3) = Bzx, (4) = Bzy
+	!> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
+	!>        emulate an N-th order finite-difference (Yee) scheme
+	!> @param[out] vpml_exyz_corr special Fourier modes of the split PML electric
+	!>        field, vpml_exyz_corr(1:4,1:4)
+	!> @param[out] vpml_bxyz_corr special Fourier modes of the split PML magnetic
+	!>        field, vpml_bxyz_corr(1:4,1:4)
+	!> @param[in,out] ax half-width of the Gaussian particle shape in x (smoothing
+	!>        length)
+	!> @param[in,out] ay half-width of the Gaussian particle shape in y (smoothing
+	!>        length)
+	!> @param[in,out] dt time step
+	!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	!> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+	!>        partition
+	!> @param[in] delta delta(1), delta(2) = cell size in x and y
+	!> @param[in] L_PML thickness of the PML layers (length units)
+	!> @param[in] n_cond_PML exponent n of the PML conductivity profile sigma(x) =
+	!>        sigma_m*(|x - x_I|/L_PML)**n
+	!> @param[in] ci reciprocal of the speed of light, 1/c
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+	!>        cells)
+	!> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+	!> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+	!>        partition
+	!> @param[in] nypmx maximum size of the particle partition in y, including guard
+	!>        cells
+	!> @param[in] kxp number of complex grid points in x in each Fourier-space
+	!>        partition, (nx/2 - 1)/nvp + 1
+	!> @param[in] nvp number of MPI processes
+	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
 	subroutine setup_pml(sigma,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
 	  	                 ax,ay,dt,x,yp,delta,L_PML,n_cond_PML,ci,&
 	                     nx,ny,nxe,nye,BCx,BCy,nyp,nypmx,kxp,nvp,kstrt)
@@ -73,6 +131,23 @@ module modmpfieldpml2
 !
     end subroutine setup_pml
 	
+	!> @brief Smooth filter used by the alternative (filter_new) PML conductivity
+	!> profile.
+	!>
+	!> @details Returns 1 - exp(-ln2*(2*(x - xm)/(L_PML/2))**(2*n_cond_PML)), centred
+	!> at the middle xm of the lower (side = 0) or upper (side = 1) PML layer.
+	!>
+	!> @param[in] n_cond_PML exponent n of the PML conductivity profile sigma(x) =
+	!>        sigma_m*(|x - x_I|/L_PML)**n
+	!> @param[in] L_PML thickness of the PML layers (length units)
+	!> @param[in] side 0 = lower layer, 1 = upper layer
+	!> @param[in] x0 lower edge of the box
+	!> @param[in] x1 inner edge of the lower layer
+	!> @param[in] x2 inner edge of the upper layer
+	!> @param[in] x3 upper edge of the box
+	!> @param[in] x position at which the filter is evaluated
+	!>
+	!> @return filter value between 0 and 1
 	elemental function filter(n_cond_PML,L_PML,side,x0,x1,x2,x3,x)
 		implicit none
 		integer, intent(in) :: side
@@ -96,6 +171,39 @@ module modmpfieldpml2
 		end if
 	end function filter
 	
+	!> @brief Setup the PNL conductivity sigma in the real space
+	!>
+	!> @param[out] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+	!>        = sigma_y(yp(j))
+	!> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+	!>        length)
+	!> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+	!>        length)
+	!> @param[in] dt time step
+	!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	!> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+	!>        partition
+	!> @param[in] delta delta(1), delta(2) = cell size in x and y
+	!> @param[in] sigma_m maximum PML conductivity
+	!> @param[in] L_PML thickness of the PML layers (length units)
+	!> @param[in] n_cond_PML exponent n of the PML conductivity profile sigma(x) =
+	!>        sigma_m*(|x - x_I|/L_PML)**n
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+	!>        cells)
+	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+	!>        partition
+	!> @param[in] nypmx maximum size of the particle partition in y, including guard
+	!>        cells
+	!> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
+	!>        emulate an N-th order finite-difference (Yee) scheme
+	!> @param[in] nvp number of MPI processes
+	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
 	subroutine setup_sigma(sigma,ax,ay,dt,x,yp,delta,sigma_m,L_PML,n_cond_PML,&
 	                       nx,ny,nxe,nyp,nypmx,BCx,BCy,FDTD,nvp,kstrt)
 ! this subroutine setup the PNL conductivity sigma in the real space
@@ -322,6 +430,23 @@ module modmpfieldpml2
         call wmpncguard2(sigma,nyp,tguard,nx,kstrt,nvp)
 	end subroutine setup_sigma
     
+    !> @brief Copy the initial Darwin electromagnetic fields at t = 0 in the PML
+    !> field arrays
+    !>
+    !> @param[out] vpml_exyz split PML electric field in Fourier space: (1) = Exy,
+    !>        (2) = Eyx, (3) = Ezx, (4) = Ezy
+    !> @param[out] vpml_bxyz split PML magnetic field in Fourier space: (1) = Bxy,
+    !>        (2) = Byx, (3) = Bzx, (4) = Bzy
+    !> @param[out] vpml_exyz_corr special Fourier modes of the split PML electric
+    !>        field, vpml_exyz_corr(1:4,1:4)
+    !> @param[out] vpml_bxyz_corr special Fourier modes of the split PML magnetic
+    !>        field, vpml_bxyz_corr(1:4,1:4)
+    !> @param[in] exyz transverse electric field in Fourier space, exyz(1:3,nye,kxp)
+    !> @param[in] bxyz magnetic field in Fourier space, bxyz(1:3,nye,kxp)
+    !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+    !> @param[in] kxp number of complex grid points in x in each Fourier-space
+    !>        partition, (nx/2 - 1)/nvp + 1
+    !> @param[in] nyh ny/2 (at least 1)
     subroutine mpmaxwel2pml_init(vpml_exyz,vpml_bxyz,vpml_exyz_corr,vpml_bxyz_corr,&
                                  exyz,bxyz,nye,kxp,nyh)
 ! This subroutine copy the initial Darwin electromagnetic fields at t = 0 in the 
@@ -371,6 +496,98 @@ module modmpfieldpml2
 		end do
     end subroutine mpmaxwel2pml_init
     
+    !> @brief Advances the electromagnetic fields by one time step with PML absorbing
+    !> layers.
+    !>
+    !> @details Calls mpmaxwel2pml_implicit (pml_scheme = 1) or mpmaxwel2pml_yee
+    !> (otherwise).  On return exyz and bxyz hold the recombined fields of the whole
+    !> box (physical region and layers).
+    !>
+    !> @param[in] pml_scheme PML time integration: 0 = Yee-like scheme, 1 = fully
+    !>        implicit scheme
+    !> @param[in] ndim number of field components (3)
+    !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+    !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+    !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+    !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+    !>        cells)
+    !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+    !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+    !> @param[in] nyp number of primary (complete) grid points in y in this particle
+    !>        partition
+    !> @param[in] nypmx maximum size of the particle partition in y, including guard
+    !>        cells
+    !> @param[in] nxhy max(nx/2, ny), size of the bit-reverse table mixup
+    !> @param[in] nxyh max(nx, ny)/2, size of the sine/cosine table sct
+    !> @param[in] nyh ny/2 (at least 1)
+    !> @param[in] kxp number of complex grid points in x in each Fourier-space
+    !>        partition, (nx/2 - 1)/nvp + 1
+    !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+    !>        - 1)/nvp + 1
+    !> @param[in] nvp number of MPI processes
+    !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+    !> @param[in] noff lowermost global grid point (in y) of this particle partition
+    !> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+    !>        (PML)
+    !> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+    !>        (PML)
+    !> @param[in] L_PML thickness of the PML layers (length units)
+    !> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+    !>        length)
+    !> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+    !>        length)
+    !> @param[in] affp normalization constant of the field solvers (cell area /
+    !>        (macro particles per cell * den_me))
+    !> @param[in] ci reciprocal of the speed of light, 1/c
+    !> @param[in] dt time step
+    !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+    !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+    !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+    !> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+    !>        partition
+    !> @param[in] delta delta(1), delta(2) = cell size in x and y
+    !> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+    !>        = sigma_y(yp(j))
+    !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+    !>        imaginary part = particle shape factor s(k)
+    !> @param[in] cut current density in Fourier space
+    !> @param[in,out] nterf number of shifts required by the field manager (0 =
+    !>        search)
+    !> @param[in,out] ierr error flag (0 = no error)
+    !> @param[in,out] mixup bit-reversed address table for the FFT
+    !> @param[in,out] wm magnetic field energy
+    !> @param[in,out] wf transverse electric field energy
+    !> @param[in,out] tfield accumulated time spent in the field solver
+    !> @param[in,out] tfmov accumulated time spent moving fields between partitions
+    !> @param[in,out] tguard accumulated time spent in guard-cell operations
+    !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
+    !>        transpose time
+    !> @param[in,out] vpml_exyz split PML electric field in Fourier space: (1) = Exy,
+    !>        (2) = Eyx, (3) = Ezx, (4) = Ezy
+    !> @param[in,out] vpml_bxyz split PML magnetic field in Fourier space: (1) = Bxy,
+    !>        (2) = Byx, (3) = Bzx, (4) = Bzy
+    !> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
+    !>        emulate an N-th order finite-difference (Yee) scheme
+    !> @param[in,out] vpml_exyz_corr special Fourier modes of the split PML electric
+    !>        field, vpml_exyz_corr(1:4,1:4)
+    !> @param[in,out] vpml_bxyz_corr special Fourier modes of the split PML magnetic
+    !>        field, vpml_bxyz_corr(1:4,1:4)
+    !> @param[in,out] sct sine/cosine table for the FFT
+    !> @param[in,out] exyz transverse electric field in Fourier space,
+    !>        exyz(1:3,nye,kxp)
+    !> @param[in,out] bxyz magnetic field in Fourier space, bxyz(1:3,nye,kxp)
+    !> @param[in] wescx time-integrated field energy escaping through the PML
+    !>        interfaces normal to x (\> 0 activates the PML along x)
+    !> @param[in] wescy time-integrated field energy escaping through the PML
+    !>        interfaces normal to y (\> 0 activates the PML along y)
+    !> @param[in,out] wfppml transverse electric field energy in the PML layers (this
+    !>        MPI process)
+    !> @param[in,out] wmppml magnetic field energy in the PML layers (this MPI
+    !>        process)
+    !> @param[in,out] wfpdump time-integrated electric energy absorbed in the PML
+    !>        layers (this MPI process)
+    !> @param[in,out] wmpdump time-integrated magnetic energy absorbed in the PML
+    !>        layers (this MPI process)
     subroutine mpmaxwel2pml(pml_scheme,ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
 	                        nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
 	                        ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
@@ -425,6 +642,96 @@ module modmpfieldpml2
     	end if
     end subroutine mpmaxwel2pml
     
+    !> @brief PML field update, implicit absorption scheme.
+    !>
+    !> @details Advances the split PML fields in Fourier space (B by a half step, E
+    !> by a full step, B by a half step), transforming them to real space after each
+    !> stage to apply the absorption (mpdumppml_*) and to update the energy in the
+    !> layers (update_energy), then rebuilds exyz and bxyz with mpupdatefields.
+    !>
+    !> @param[in] ndim number of field components (3)
+    !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+    !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+    !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+    !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+    !>        cells)
+    !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+    !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+    !> @param[in] nyp number of primary (complete) grid points in y in this particle
+    !>        partition
+    !> @param[in] nypmx maximum size of the particle partition in y, including guard
+    !>        cells
+    !> @param[in] nxhy max(nx/2, ny), size of the bit-reverse table mixup
+    !> @param[in] nxyh max(nx, ny)/2, size of the sine/cosine table sct
+    !> @param[in] nyh ny/2 (at least 1)
+    !> @param[in] kxp number of complex grid points in x in each Fourier-space
+    !>        partition, (nx/2 - 1)/nvp + 1
+    !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+    !>        - 1)/nvp + 1
+    !> @param[in] nvp number of MPI processes
+    !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+    !> @param[in] noff lowermost global grid point (in y) of this particle partition
+    !> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+    !>        (PML)
+    !> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+    !>        (PML)
+    !> @param[in] L_PML thickness of the PML layers (length units)
+    !> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+    !>        length)
+    !> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+    !>        length)
+    !> @param[in] affp normalization constant of the field solvers (cell area /
+    !>        (macro particles per cell * den_me))
+    !> @param[in] ci reciprocal of the speed of light, 1/c
+    !> @param[in] dt time step
+    !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+    !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+    !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+    !> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+    !>        partition
+    !> @param[in] delta delta(1), delta(2) = cell size in x and y
+    !> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+    !>        = sigma_y(yp(j))
+    !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+    !>        imaginary part = particle shape factor s(k)
+    !> @param[in] cut current density in Fourier space
+    !> @param[in,out] nterf number of shifts required by the field manager (0 =
+    !>        search)
+    !> @param[in,out] ierr error flag (0 = no error)
+    !> @param[in,out] mixup bit-reversed address table for the FFT
+    !> @param[in,out] wm magnetic field energy
+    !> @param[in,out] wf transverse electric field energy
+    !> @param[in,out] tfield accumulated time spent in the field solver
+    !> @param[in,out] tfmov accumulated time spent moving fields between partitions
+    !> @param[in,out] tguard accumulated time spent in guard-cell operations
+    !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
+    !>        transpose time
+    !> @param[in,out] vpml_exyz split PML electric field in Fourier space: (1) = Exy,
+    !>        (2) = Eyx, (3) = Ezx, (4) = Ezy
+    !> @param[in,out] vpml_bxyz split PML magnetic field in Fourier space: (1) = Bxy,
+    !>        (2) = Byx, (3) = Bzx, (4) = Bzy
+    !> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
+    !>        emulate an N-th order finite-difference (Yee) scheme
+    !> @param[in,out] vpml_exyz_corr special Fourier modes of the split PML electric
+    !>        field, vpml_exyz_corr(1:4,1:4)
+    !> @param[in,out] vpml_bxyz_corr special Fourier modes of the split PML magnetic
+    !>        field, vpml_bxyz_corr(1:4,1:4)
+    !> @param[in,out] sct sine/cosine table for the FFT
+    !> @param[in,out] exyz transverse electric field in Fourier space,
+    !>        exyz(1:3,nye,kxp)
+    !> @param[in,out] bxyz magnetic field in Fourier space, bxyz(1:3,nye,kxp)
+    !> @param[in] wescx time-integrated field energy escaping through the PML
+    !>        interfaces normal to x (\> 0 activates the PML along x)
+    !> @param[in] wescy time-integrated field energy escaping through the PML
+    !>        interfaces normal to y (\> 0 activates the PML along y)
+    !> @param[in,out] wfppml transverse electric field energy in the PML layers (this
+    !>        MPI process)
+    !> @param[in,out] wmppml magnetic field energy in the PML layers (this MPI
+    !>        process)
+    !> @param[in,out] wfpdump time-integrated electric energy absorbed in the PML
+    !>        layers (this MPI process)
+    !> @param[in,out] wmpdump time-integrated magnetic energy absorbed in the PML
+    !>        layers (this MPI process)
     subroutine mpmaxwel2pml_implicit(ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
 	                                 nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
 	                                 ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
@@ -532,6 +839,96 @@ module modmpfieldpml2
 		call mpupdatefields(exyz,bxyz,vpml_exyz,vpml_bxyz_np1,ny,nye,kxp,kstrt)
     end subroutine mpmaxwel2pml_implicit
     
+    !> @brief PML field update, Yee-like absorption scheme.
+    !>
+    !> @details Advances the split PML fields in Fourier space (B by a half step, E
+    !> by a full step, B by a half step), transforming them to real space after each
+    !> stage to apply the absorption (mpdumppml_*) and to update the energy in the
+    !> layers (update_energy), then rebuilds exyz and bxyz with mpupdatefields.
+    !>
+    !> @param[in] ndim number of field components (3)
+    !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+    !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+    !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+    !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+    !>        cells)
+    !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+    !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+    !> @param[in] nyp number of primary (complete) grid points in y in this particle
+    !>        partition
+    !> @param[in] nypmx maximum size of the particle partition in y, including guard
+    !>        cells
+    !> @param[in] nxhy max(nx/2, ny), size of the bit-reverse table mixup
+    !> @param[in] nxyh max(nx, ny)/2, size of the sine/cosine table sct
+    !> @param[in] nyh ny/2 (at least 1)
+    !> @param[in] kxp number of complex grid points in x in each Fourier-space
+    !>        partition, (nx/2 - 1)/nvp + 1
+    !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+    !>        - 1)/nvp + 1
+    !> @param[in] nvp number of MPI processes
+    !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+    !> @param[in] noff lowermost global grid point (in y) of this particle partition
+    !> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+    !>        (PML)
+    !> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+    !>        (PML)
+    !> @param[in] L_PML thickness of the PML layers (length units)
+    !> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+    !>        length)
+    !> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+    !>        length)
+    !> @param[in] affp normalization constant of the field solvers (cell area /
+    !>        (macro particles per cell * den_me))
+    !> @param[in] ci reciprocal of the speed of light, 1/c
+    !> @param[in] dt time step
+    !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+    !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+    !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+    !> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+    !>        partition
+    !> @param[in] delta delta(1), delta(2) = cell size in x and y
+    !> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+    !>        = sigma_y(yp(j))
+    !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+    !>        imaginary part = particle shape factor s(k)
+    !> @param[in] cut current density in Fourier space
+    !> @param[in,out] nterf number of shifts required by the field manager (0 =
+    !>        search)
+    !> @param[in,out] ierr error flag (0 = no error)
+    !> @param[in,out] mixup bit-reversed address table for the FFT
+    !> @param[in,out] wm magnetic field energy
+    !> @param[in,out] wf transverse electric field energy
+    !> @param[in,out] tfield accumulated time spent in the field solver
+    !> @param[in,out] tfmov accumulated time spent moving fields between partitions
+    !> @param[in,out] tguard accumulated time spent in guard-cell operations
+    !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
+    !>        transpose time
+    !> @param[in,out] vpml_exyz split PML electric field in Fourier space: (1) = Exy,
+    !>        (2) = Eyx, (3) = Ezx, (4) = Ezy
+    !> @param[in,out] vpml_bxyz split PML magnetic field in Fourier space: (1) = Bxy,
+    !>        (2) = Byx, (3) = Bzx, (4) = Bzy
+    !> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
+    !>        emulate an N-th order finite-difference (Yee) scheme
+    !> @param[in,out] vpml_exyz_corr special Fourier modes of the split PML electric
+    !>        field, vpml_exyz_corr(1:4,1:4)
+    !> @param[in,out] vpml_bxyz_corr special Fourier modes of the split PML magnetic
+    !>        field, vpml_bxyz_corr(1:4,1:4)
+    !> @param[in,out] sct sine/cosine table for the FFT
+    !> @param[in,out] exyz transverse electric field in Fourier space,
+    !>        exyz(1:3,nye,kxp)
+    !> @param[in,out] bxyz magnetic field in Fourier space, bxyz(1:3,nye,kxp)
+    !> @param[in] wescx time-integrated field energy escaping through the PML
+    !>        interfaces normal to x (\> 0 activates the PML along x)
+    !> @param[in] wescy time-integrated field energy escaping through the PML
+    !>        interfaces normal to y (\> 0 activates the PML along y)
+    !> @param[in,out] wfppml transverse electric field energy in the PML layers (this
+    !>        MPI process)
+    !> @param[in,out] wmppml magnetic field energy in the PML layers (this MPI
+    !>        process)
+    !> @param[in,out] wfpdump time-integrated electric energy absorbed in the PML
+    !>        layers (this MPI process)
+    !> @param[in,out] wmpdump time-integrated magnetic energy absorbed in the PML
+    !>        layers (this MPI process)
     subroutine mpmaxwel2pml_yee(ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
 	                            nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
 	                            ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
@@ -649,6 +1046,35 @@ module modmpfieldpml2
 		call mpupdatefields(exyz,bxyz,vpml_exyz,vpml_bxyz_np1,ny,nye,kxp,kstrt)
     end subroutine mpmaxwel2pml_yee
 
+	!> @brief Applies the PML absorption to a split field in real space (implicit
+	!> scheme).
+	!>
+	!> @details Divides the components that are damped in x (Eyx, Ezx) by 1 +
+	!> sigma_x*dt when wescx \> 0, and those damped in y (Exy, Ezy) by 1 + sigma_y*dt
+	!> when wescy \> 0, then refreshes the guard cells.
+	!>
+	!> @param[in,out] f split field in real space, f(1:4,nxe,nypmx)
+	!> @param[in] wescx time-integrated field energy escaping through the PML
+	!>        interfaces normal to x (\> 0 activates the PML along x)
+	!> @param[in] wescy time-integrated field energy escaping through the PML
+	!>        interfaces normal to y (\> 0 activates the PML along y)
+	!> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+	!>        = sigma_y(yp(j))
+	!> @param[in] dt time step
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+	!>        cells)
+	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+	!>        partition
+	!> @param[in] nypmx maximum size of the particle partition in y, including guard
+	!>        cells
+	!> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+	!> @param[in] nvp number of MPI processes
+	!> @param[in,out] tguard accumulated time spent in guard-cell operations
 	subroutine mpdumppml_implicit(f,wescx,wescy,sigma,dt,nx,nxe,nyp,nypmx,BCx,BCy,kstrt,nvp,tguard)
 		implicit none
 ! inputs
@@ -691,6 +1117,32 @@ module modmpfieldpml2
         call wmpncguard2(f,nyp,tguard,nx,kstrt,nvp)
 	end subroutine mpdumppml_implicit
 
+	!> @brief Applies the PML absorption to a split field in real space (Yee-like
+	!> scheme, uses a second field).
+	!>
+	!> @param[in,out] f split field to damp, f(1:4,nxe,nypmx)
+	!> @param[in,out] g other split field used in the update
+	!> @param[in] wescx time-integrated field energy escaping through the PML
+	!>        interfaces normal to x (\> 0 activates the PML along x)
+	!> @param[in] wescy time-integrated field energy escaping through the PML
+	!>        interfaces normal to y (\> 0 activates the PML along y)
+	!> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+	!>        = sigma_y(yp(j))
+	!> @param[in] dt time step
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+	!>        cells)
+	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+	!>        partition
+	!> @param[in] nypmx maximum size of the particle partition in y, including guard
+	!>        cells
+	!> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+	!> @param[in] nvp number of MPI processes
+	!> @param[in,out] tguard accumulated time spent in guard-cell operations
 	subroutine mpdumppml_yee(f,g,wescx,wescy,sigma,dt,nx,nxe,nyp,nypmx,BCx,BCy,kstrt,nvp,tguard)
 		implicit none
 ! inputs
@@ -739,6 +1191,31 @@ module modmpfieldpml2
         call wmpncguard2(g,nyp,tguard,nx,kstrt,nvp)
 	end subroutine mpdumppml_yee
 
+	!> @brief Applies the PML absorption to the magnetic field at step n+1 (Yee-like
+	!> scheme).
+	!>
+	!> @param[in,out] f split field to damp, f(1:4,nxe,nypmx)
+	!> @param[in] wescx time-integrated field energy escaping through the PML
+	!>        interfaces normal to x (\> 0 activates the PML along x)
+	!> @param[in] wescy time-integrated field energy escaping through the PML
+	!>        interfaces normal to y (\> 0 activates the PML along y)
+	!> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+	!>        = sigma_y(yp(j))
+	!> @param[in] dt time step
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+	!>        cells)
+	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+	!>        partition
+	!> @param[in] nypmx maximum size of the particle partition in y, including guard
+	!>        cells
+	!> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+	!> @param[in] nvp number of MPI processes
+	!> @param[in,out] tguard accumulated time spent in guard-cell operations
 	subroutine mpdumppml_yee2(f,wescx,wescy,sigma,dt,nx,nxe,nyp,nypmx,BCx,BCy,kstrt,nvp,tguard)
 		implicit none
 ! inputs
@@ -780,6 +1257,40 @@ module modmpfieldpml2
         call wmpncguard2(f,nyp,tguard,nx,kstrt,nvp)
 	end subroutine mpdumppml_yee2
 
+	!> @brief Updates the field energy in the PML layers and the energy absorbed
+	!> there.
+	!>
+	!> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+	!>        = sigma_y(yp(j))
+	!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+	!> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+	!>        partition
+	!> @param[in] vpml_fxyz split PML field in real space
+	!> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+	!>        (PML)
+	!> @param[in] L_PML thickness of the PML layers (length units)
+	!> @param[in] dt time step
+	!> @param[in] delta delta(1), delta(2) = cell size in x and y
+	!> @param[in] affp normalization constant of the field solvers (cell area /
+	!>        (macro particles per cell * den_me))
+	!> @param[in] ci reciprocal of the speed of light, 1/c
+	!> @param[in] wescx time-integrated field energy escaping through the PML
+	!>        interfaces normal to x (\> 0 activates the PML along x)
+	!> @param[in] wescy time-integrated field energy escaping through the PML
+	!>        interfaces normal to y (\> 0 activates the PML along y)
+	!> @param[in,out] wpml field energy in the layers at the new time (this process)
+	!> @param[in,out] wdump time-integrated field energy absorbed in the layers (this
+	!>        process)
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+	!>        partition
+	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+	!>        cells)
+	!> @param[in] nypmx maximum size of the particle partition in y, including guard
+	!>        cells
 	subroutine update_energy(sigma,x,yp,vpml_fxyz,BCx,BCy,L_PML,dt,delta,affp,ci,&
 		                     wescx,wescy,wpml,wdump,nx,ny,nyp,nxe,nypmx)
     	implicit none
@@ -846,6 +1357,14 @@ module modmpfieldpml2
 		!$OMP END PARALLEL DO
     end subroutine
 
+    !> @brief Copies a split PML field array (used to keep B at step n+1).
+    !>
+    !> @param[in] vpml_bxyz array to copy
+    !> @param[out] vpml_bxyz_np1 copy
+    !> @param[in] ndim number of split components (4)
+    !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+    !> @param[in] kxp number of complex grid points in x in each Fourier-space
+    !>        partition, (nx/2 - 1)/nvp + 1
     subroutine mpcopypml(vpml_bxyz,vpml_bxyz_np1,ndim,nye,kxp)
 		implicit none
 ! input
@@ -867,6 +1386,22 @@ module modmpfieldpml2
 	    !$OMP END PARALLEL DO
 	end subroutine mpcopypml
 
+	!> @brief Rebuilds the box fields from the split PML fields.
+	!>
+	!> @details Ex = Exy, Ey = Eyx, Ez = Ezx + Ezy and Bx = Bxy, By = Byx, Bz = Bzx +
+	!> Bzy, in Fourier space.
+	!>
+	!> @param[out] exyz transverse electric field in Fourier space, exyz(1:3,nye,kxp)
+	!> @param[out] bxyz magnetic field in Fourier space, bxyz(1:3,nye,kxp)
+	!> @param[in,out] vpml_exyz split PML electric field in Fourier space: (1) = Exy,
+	!>        (2) = Eyx, (3) = Ezx, (4) = Ezy
+	!> @param[in,out] vpml_bxyz split PML magnetic field in Fourier space: (1) = Bxy,
+	!>        (2) = Byx, (3) = Bzx, (4) = Bzy
+	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+	!> @param[in] kxp number of complex grid points in x in each Fourier-space
+	!>        partition, (nx/2 - 1)/nvp + 1
+	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
 	subroutine mpupdatefields(exyz,bxyz,vpml_exyz,vpml_bxyz,ny,nye,kxp,kstrt)
 		implicit none
 ! input
@@ -897,6 +1432,36 @@ module modmpfieldpml2
         !$OMP END PARALLEL DO
 	end subroutine mpupdatefields
 	
+	!> @brief Solves 2d maxwell's equation in fourier space for transverse magnetic
+	!> field for a half time step
+	!>
+	!> @param[in,out] exy transverse electric field in Fourier space, exy(1:3,ky,kx)
+	!> @param[in,out] bxy magnetic field, bxy(1:3,...) = x, y, z components
+	!> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
+	!>        emulate an N-th order finite-difference (Yee) scheme
+	!> @param[in,out] exy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+	!>        (pi/dx,pi/dy) of the transverse electric field, stored separately:
+	!>        exy_corr(1:4,1:3)
+	!> @param[in,out] bxy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+	!>        (pi/dx,pi/dy) of the magnetic field, stored separately: bxy_corr(1:4,1:3)
+	!> @param[in] cu current density, cu(1:3,...) = x, y, z components
+	!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+	!>        imaginary part = particle shape factor s(k)
+	!> @param[in] affp normalization constant of the field solvers (cell area /
+	!>        (macro particles per cell * den_me))
+	!> @param[in] ci reciprocal of the speed of light, 1/c
+	!> @param[in] dt time step
+	!> @param[in,out] wm magnetic field energy
+	!> @param[in,out] tfield accumulated time spent in the field solver
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+	!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+	!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+	!> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+	!>        length)
+	!> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+	!>        length)
 	subroutine mpmaxwelb2pml(exy,bxy,FDTD,exy_corr,bxy_corr,&
 	                         cu,ffc,affp,ci,dt,wm,tfield,nx,ny,&
      					     kstrt,kx,ky,ax,ay)
@@ -938,6 +1503,36 @@ module modmpfieldpml2
 		tfield = tfield + real(dtime)
 	end subroutine
 	
+	!> @brief Solves 2d maxwell's equation in fourier space for transverse magnetic
+	!> field for a half time step
+	!>
+	!> @param[in,out] exy transverse electric field in Fourier space, exy(1:3,ky,kx)
+	!> @param[in,out] bxy magnetic field, bxy(1:3,...) = x, y, z components
+	!> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
+	!>        emulate an N-th order finite-difference (Yee) scheme
+	!> @param[in,out] exy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+	!>        (pi/dx,pi/dy) of the transverse electric field, stored separately:
+	!>        exy_corr(1:4,1:3)
+	!> @param[in,out] bxy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+	!>        (pi/dx,pi/dy) of the magnetic field, stored separately: bxy_corr(1:4,1:3)
+	!> @param[in] cu current density, cu(1:3,...) = x, y, z components
+	!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+	!>        imaginary part = particle shape factor s(k)
+	!> @param[in] affp normalization constant of the field solvers (cell area /
+	!>        (macro particles per cell * den_me))
+	!> @param[in] ci reciprocal of the speed of light, 1/c
+	!> @param[in] dt time step
+	!> @param[in,out] wf transverse electric field energy
+	!> @param[in,out] tfield accumulated time spent in the field solver
+	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+	!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+	!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+	!> @param[in] ax half-width of the Gaussian particle shape in x (smoothing
+	!>        length)
+	!> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+	!>        length)
 	subroutine mpmaxwele2pml(exy,bxy,FDTD,exy_corr,bxy_corr,&
 	                         cu,ffc,affp,ci,dt,wf,tfield,nx,ny,&
      					     kstrt,kx,ky,ax,ay)

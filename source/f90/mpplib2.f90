@@ -1,3 +1,6 @@
+!> @file mpplib2.f90
+!> @brief Basic MPI communication library (module mpplib2) and Fortran 77-callable wrappers.
+
 !-----------------------------------------------------------------------
 ! Basic parallel PIC library for MPI communications with OpenMP
 ! pplib2.f90 contains basic communications procedures for 1d partitions:
@@ -32,6 +35,12 @@
 ! written by viktor k. decyk, ucla
 ! copyright 1995, regents of the university of california
 ! update: february 10, 2016
+      !> @brief Basic parallel PIC library for MPI communications with OpenMP.
+      !>
+      !> @details Initialization and termination of MPI, timers, global sums and
+      !> maxima, guard-cell exchange in y, field moves between uniform and non-uniform
+      !> partitions, transposes for the FFT, and particle moves between processes.  The
+      !> module variables hold the communicator and the MPI data types.
       module mpplib2
       use mpi
       implicit none
@@ -61,6 +70,10 @@
       contains
 !
 !-----------------------------------------------------------------------
+      !> @brief Initializes parallel processing lgrp communicator = MPI_COMM_WORLD
+      !>
+      !> @param[in,out] idproc MPI rank of this process
+      !> @param[in,out] nvp number of MPI processes
       subroutine PPINIT2(idproc,nvp)
 ! this subroutine initializes parallel processing
 ! lgrp communicator = MPI_COMM_WORLD
@@ -135,6 +148,7 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Terminates parallel processing
       subroutine PPEXIT()
 ! this subroutine terminates parallel processing
       implicit none
@@ -153,6 +167,7 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Aborts parallel processing
       subroutine PPABORT()
 ! this subroutine aborts parallel processing
       implicit none
@@ -170,6 +185,12 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Performs local wall clock timing
+      !>
+      !> @param[in] icntrl clock control: -1 = initialize, 0 = ignore, 1 = read elapsed
+      !>        time
+      !> @param[in,out] time elapsed time in seconds
+      !> @param[in,out] dtime elapsed time in seconds
       subroutine PWTIMERA(icntrl,time,dtime)
 ! this subroutine performs local wall clock timing
 ! input: icntrl, dtime
@@ -196,6 +217,11 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Performs a parallel sum of a vector, that is
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] nxp number of data values in vector
       subroutine PPSUM(f,g,nxp)
 ! this subroutine performs a parallel sum of a vector, that is:
 ! f(j,k) = sum over k of f(j,k)
@@ -220,6 +246,11 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Performs a parallel sum of a vector, that is
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] nxp number of data values in vector
       subroutine PPDSUM(f,g,nxp)
 ! this subroutine performs a parallel sum of a vector, that is:
 ! f(j,k) = sum over k of f(j,k)
@@ -244,6 +275,15 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Finds parallel maximum for each element of a vector that is, if(j,k) =
+      !> maximum as a function of k of if(j,k) at the end, all processors contain the
+      !> same maximum
+      !>
+      !> @details If = input and output integer data
+      !>
+      !> @param[in,out] if input and output integer data
+      !> @param[in,out] ig scratch integer array
+      !> @param[in] nxp number of data values in vector
       subroutine PPIMAX(if,ig,nxp)
 ! this subroutine finds parallel maximum for each element of a vector
 ! that is, if(j,k) = maximum as a function of k of if(j,k)
@@ -268,6 +308,13 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Finds parallel maximum for each element of a vector that is, f(j,k) =
+      !> maximum as a function of k of f(j,k) at the end, all processors contain the
+      !> same maximum
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] nxp number of data values in vector
       subroutine PPDMAX(f,g,nxp)
 ! this subroutine finds parallel maximum for each element of a vector
 ! that is, f(j,k) = maximum as a function of k of f(j,k)
@@ -292,6 +339,12 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Moves an integer array to the right with periodic boundary conditions
+      !> if = input and output integer data
+      !>
+      !> @param[in,out] if input and output integer data
+      !> @param[in,out] ig scratch integer array
+      !> @param[in] nxp number of data values in vector
       subroutine PPISHFTR(if,ig,nxp)
 ! this subroutine moves an integer array to the right
 ! with periodic boundary conditions
@@ -329,6 +382,16 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Copies data to guard cells in non-uniform partitions
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nypmx maximum size of the particle partition in y, including guard
+      !>        cells
       subroutine PPNCGUARD2L(f,nyp,kstrt,nvp,nxv,nypmx)
 ! this subroutine copies data to guard cells in non-uniform partitions
 ! f(j,k) = real data for grid j,k in particle partition.
@@ -372,6 +435,18 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Adds data from guard cells in non-uniform partitions
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] scr scr(j) = scratch array for particle partition
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nypmx maximum size of the particle partition in y, including guard
+      !>        cells
       subroutine PPNAGUARD2L(f,scr,nyp,nx,kstrt,nvp,nxv,nypmx)
 ! this subroutine adds data from guard cells in non-uniform partitions
 ! f(j,k) = real data for grid j,k in particle partition.
@@ -425,6 +500,20 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Adds data from guard cells in non-uniform partitions
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] scr scr(ndim,j) = scratch array for particle partition
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ndim number of vector components (leading dimension of the field
+      !>        arrays)
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nypmx maximum size of the particle partition in y, including guard
+      !>        cells
       subroutine PPNACGUARD2L(f,scr,nyp,nx,ndim,kstrt,nvp,nxv,nypmx)
 ! this subroutine adds data from guard cells in non-uniform partitions
 ! f(ndim,j,k) = real data for grid j,k in particle partition.
@@ -485,6 +574,33 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Moves fields into appropriate spatial regions, between non-uniform and
+      !> uniform partitions
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] noff lowermost global grid point (in y) of this particle partition
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in,out] noffs (noffs/nyps) source or scratch arrays for field partition
+      !> @param[in,out] nyps (noffs/nyps) source or scratch arrays for field partition
+      !> @param[in,out] noffd (noffd/nypd) destination or scratch arrays for field
+      !>        partition
+      !> @param[in,out] nypd (noffd/nypd) destination or scratch arrays for field
+      !>        partition
+      !> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+      !>        Fourier space to real space
+      !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+      !>        - 1)/nvp + 1
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nypmx maximum size of the particle partition in y, including guard
+      !>        cells
+      !> @param[in,out] mter number of shifts required by the field manager; if 0 on
+      !>        input, it is determined and returned
+      !> @param[in,out] ierr error flag (0 = no error)
       subroutine PPFMOVE2(f,g,noff,nyp,noffs,nyps,noffd,nypd,isign,kyp, &
      &ny,kstrt,nvp,nxv,nypmx,mter,ierr)
 ! this subroutine moves fields into appropriate spatial regions,
@@ -740,6 +856,30 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Performs a transpose of a matrix f, distributed in y, to a matrix g,
+      !> distributed in x, that is, g(k+kyp*(m-1),j,l) = f(j+kxp*(l-1),k,m), where 1
+      !> \<= j \<= kxp, 1 \<= k \<= kyp, 1 \<= l \<= nx/kxp, 1 \<= m \<= ny/kyp and
+      !> where indices l and m can be distributed across processors
+      !>
+      !> @details This subroutine sends and receives one message at a time, either
+      !> synchronously or asynchronously. it uses a minimum of system resources
+      !>
+      !> @param[in] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in,out] s (s, t) complex scratch arrays
+      !> @param[in,out] t (s, t) complex scratch arrays
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kxp number of complex grid points in x in each Fourier-space
+      !>        partition, (nx/2 - 1)/nvp + 1
+      !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+      !>        - 1)/nvp + 1
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nyv first dimension of Fourier-space field arrays, must be \>= ny
+      !> @param[in] kxpd third dimension of the transposed array, must be \>= kxp
+      !> @param[in] kypd second dimension of f, must be \>= kyp
       subroutine PPTPOSE(f,g,s,t,nx,ny,kxp,kyp,kstrt,nvp,nxv,nyv,kxpd,  &
      &kypd)
 ! this subroutine performs a transpose of a matrix f, distributed in y,
@@ -832,6 +972,33 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Performs a transpose of a matrix f, distributed in y, to a matrix g,
+      !> distributed in x, that is, g(1:ndim,k+kyp*(m-1),j,l) =
+      !> f(1:ndim,j+kxp*(l-1),k,m), where 1 \<= j \<= kxp, 1 \<= k \<= kyp, 1 \<= l \<=
+      !> nx/kxp, 1 \<= m \<= ny/kyp and where indices l and m can be distributed across
+      !> processors
+      !>
+      !> @details This subroutine sends and receives one message at a time, either
+      !> synchronously or asynchronously. it uses a minimum of system resources
+      !>
+      !> @param[in] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in,out] s (s, t) complex scratch arrays
+      !> @param[in,out] t (s, t) complex scratch arrays
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kxp number of complex grid points in x in each Fourier-space
+      !>        partition, (nx/2 - 1)/nvp + 1
+      !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+      !>        - 1)/nvp + 1
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] ndim number of vector components (leading dimension of the field
+      !>        arrays)
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nyv first dimension of Fourier-space field arrays, must be \>= ny
+      !> @param[in] kxpd third dimension of the transposed array, must be \>= kxp
+      !> @param[in] kypd second dimension of f, must be \>= kyp
       subroutine PPNTPOSE(f,g,s,t,nx,ny,kxp,kyp,kstrt,nvp,ndim,nxv,nyv, &
      &kxpd,kypd)
 ! this subroutine performs a transpose of a matrix f, distributed in y,
@@ -933,6 +1100,28 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Moves particles into appropriate spatial regions tiles are assumed to
+      !> be arranged in 2D linear memory
+      !>
+      !> @details For distributed data, with 1d domain decomposition in y
+      !>
+      !> @param[in] sbufr buffer for particles sent to the upper (next) MPI process
+      !> @param[in] sbufl buffer for particles sent to the lower (previous) MPI process
+      !> @param[in,out] rbufr buffer for particles received from the upper MPI process
+      !> @param[in,out] rbufl buffer for particles received from the lower MPI process
+      !> @param[in] ncll offsets and counts of particles sent to the lower MPI process,
+      !>        by tile
+      !> @param[in] nclr offsets and counts of particles sent to the upper MPI process,
+      !>        by tile
+      !> @param[in,out] mcll offsets and counts of particles received from the lower
+      !>        MPI process, by tile
+      !> @param[in,out] mclr offsets and counts of particles received from the upper
+      !>        MPI process, by tile
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] idimp size of phase space = 5 (x, y, vx, vy, vz)
+      !> @param[in] nbmax size of the buffers for passing particles between processors
+      !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
       subroutine PPPMOVE2(sbufr,sbufl,rbufr,rbufl,ncll,nclr,mcll,mclr,  &
      &kstrt,nvp,idimp,nbmax,mx1)
 ! this subroutine moves particles into appropriate spatial regions
@@ -1033,6 +1222,11 @@
 ! Make functions callable by Fortran77
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPINIT2, so that the F77
+      !> libraries can call it without the module.
+      !>
+      !> @param[in,out] idproc MPI rank of this process
+      !> @param[in,out] nvp number of MPI processes
       subroutine PPINIT2(idproc,nvp)
       use mpplib2, only: SUB => PPINIT2
       implicit none
@@ -1041,6 +1235,8 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPEXIT, so that the F77
+      !> libraries can call it without the module.
       subroutine PPEXIT
       use mpplib2, only: SUB => PPEXIT
       implicit none
@@ -1048,6 +1244,8 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPABORT, so that the F77
+      !> libraries can call it without the module.
       subroutine PPABORT
       use mpplib2, only: SUB => PPABORT
       implicit none
@@ -1055,6 +1253,13 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PWTIMERA, so that the F77
+      !> libraries can call it without the module.
+      !>
+      !> @param[in] icntrl clock control: -1 = initialize, 0 = ignore, 1 = read elapsed
+      !>        time
+      !> @param[in,out] time elapsed time in seconds
+      !> @param[in,out] dtime elapsed time in seconds
       subroutine PWTIMERA(icntrl,time,dtime)
       use mpplib2, only: SUB => PWTIMERA
       implicit none
@@ -1065,6 +1270,12 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPSUM, so that the F77
+      !> libraries can call it without the module.
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] nxp number of data values in vector
       subroutine PPSUM(f,g,nxp)
       use mpplib2, only: SUB => PPSUM
       implicit none
@@ -1074,6 +1285,12 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPDSUM, so that the F77
+      !> libraries can call it without the module.
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] nxp number of data values in vector
       subroutine PPDSUM(f,g,nxp)
       use mpplib2, only: SUB => PPDSUM
       implicit none
@@ -1083,6 +1300,12 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPIMAX, so that the F77
+      !> libraries can call it without the module.
+      !>
+      !> @param[in,out] if input and output integer data
+      !> @param[in,out] ig scratch integer array
+      !> @param[in] nxp number of data values in vector
       subroutine PPIMAX(if,ig,nxp)
       use mpplib2, only: SUB => PPIMAX
       implicit none
@@ -1092,6 +1315,12 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPDMAX, so that the F77
+      !> libraries can call it without the module.
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] nxp number of data values in vector
       subroutine PPDMAX(f,g,nxp)
       use mpplib2, only: SUB => PPDMAX
       implicit none
@@ -1101,6 +1330,12 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPISHFTR, so that the F77
+      !> libraries can call it without the module.
+      !>
+      !> @param[in,out] if input and output integer data
+      !> @param[in,out] ig scratch integer array
+      !> @param[in] nxp number of data values in vector
       subroutine PPISHFTR(if,ig,nxp)
       use mpplib2, only: SUB => PPISHFTR
       implicit none
@@ -1110,6 +1345,17 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPNCGUARD2L, so that the
+      !> F77 libraries can call it without the module.
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nypmx maximum size of the particle partition in y, including guard
+      !>        cells
       subroutine PPNCGUARD2L(f,nyp,kstrt,nvp,nxv,nypmx)
       use mpplib2, only: SUB => PPNCGUARD2L
       implicit none
@@ -1119,6 +1365,19 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPNAGUARD2L, so that the
+      !> F77 libraries can call it without the module.
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] scr scr(j) = scratch array for particle partition
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nypmx maximum size of the particle partition in y, including guard
+      !>        cells
       subroutine PPNAGUARD2L(f,scr,nyp,nx,kstrt,nvp,nxv,nypmx)
       use mpplib2, only: SUB => PPNAGUARD2L
       implicit none
@@ -1129,6 +1388,21 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPNACGUARD2L, so that the
+      !> F77 libraries can call it without the module.
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] scr scr(j) = scratch array for particle partition
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ndim number of vector components (leading dimension of the field
+      !>        arrays)
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nypmx maximum size of the particle partition in y, including guard
+      !>        cells
       subroutine PPNACGUARD2L(f,scr,nyp,nx,ndim,kstrt,nvp,nxv,nypmx)
       use mpplib2, only: SUB => PPNACGUARD2L
       implicit none
@@ -1139,6 +1413,33 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPFMOVE2, so that the F77
+      !> libraries can call it without the module.
+      !>
+      !> @param[in,out] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in] noff lowermost global grid point (in y) of this particle partition
+      !> @param[in] nyp number of primary (complete) grid points in y in this particle
+      !>        partition
+      !> @param[in,out] noffs (noffs/nyps) source or scratch arrays for field partition
+      !> @param[in,out] nyps (noffs/nyps) source or scratch arrays for field partition
+      !> @param[in,out] noffd (noffd/nypd) destination or scratch arrays for field
+      !>        partition
+      !> @param[in,out] nypd (noffd/nypd) destination or scratch arrays for field
+      !>        partition
+      !> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+      !>        Fourier space to real space
+      !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+      !>        - 1)/nvp + 1
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nypmx maximum size of the particle partition in y, including guard
+      !>        cells
+      !> @param[in,out] mter number of shifts required by the field manager; if 0 on
+      !>        input, it is determined and returned
+      !> @param[in,out] ierr error flag (0 = no error)
       subroutine PPFMOVE2(f,g,noff,nyp,noffs,nyps,noffd,nypd,isign,kyp, &
      &ny,kstrt,nvp,nxv,nypmx,mter,ierr)
       use mpplib2, only: SUB => PPFMOVE2
@@ -1153,6 +1454,25 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPTPOSE, so that the F77
+      !> libraries can call it without the module.
+      !>
+      !> @param[in] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in,out] s (s, t) complex scratch arrays
+      !> @param[in,out] t (s, t) complex scratch arrays
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kxp number of complex grid points in x in each Fourier-space
+      !>        partition, (nx/2 - 1)/nvp + 1
+      !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+      !>        - 1)/nvp + 1
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nyv first dimension of Fourier-space field arrays, must be \>= ny
+      !> @param[in] kxpd third dimension of the transposed array, must be \>= kxp
+      !> @param[in] kypd second dimension of f, must be \>= kyp
       subroutine PPTPOSE(f,g,s,t,nx,ny,kxp,kyp,kstrt,nvp,nxv,nyv,kxpd,  &
      &kypd)
       use mpplib2, only: SUB => PPTPOSE
@@ -1166,6 +1486,27 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPNTPOSE, so that the F77
+      !> libraries can call it without the module.
+      !>
+      !> @param[in] f field array (see the routine description for its layout)
+      !> @param[in,out] g second field array (see the routine description)
+      !> @param[in,out] s (s, t) complex scratch arrays
+      !> @param[in,out] t (s, t) complex scratch arrays
+      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] kxp number of complex grid points in x in each Fourier-space
+      !>        partition, (nx/2 - 1)/nvp + 1
+      !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+      !>        - 1)/nvp + 1
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] ndim number of vector components (leading dimension of the field
+      !>        arrays)
+      !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+      !> @param[in] nyv first dimension of Fourier-space field arrays, must be \>= ny
+      !> @param[in] kxpd third dimension of the transposed array, must be \>= kxp
+      !> @param[in] kypd second dimension of f, must be \>= kyp
       subroutine PPNTPOSE(f,g,s,t,nx,ny,kxp,kyp,kstrt,nvp,ndim,nxv,nyv, &
      &kxpd,kypd)
       use mpplib2, only: SUB => PPNTPOSE
@@ -1179,6 +1520,26 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
+      !> @brief Fortran 77-callable wrapper around mpplib2::PPPMOVE2, so that the F77
+      !> libraries can call it without the module.
+      !>
+      !> @param[in] sbufr buffer for particles sent to the upper (next) MPI process
+      !> @param[in] sbufl buffer for particles sent to the lower (previous) MPI process
+      !> @param[in,out] rbufr buffer for particles received from the upper MPI process
+      !> @param[in,out] rbufl buffer for particles received from the lower MPI process
+      !> @param[in] ncll offsets and counts of particles sent to the lower MPI process,
+      !>        by tile
+      !> @param[in] nclr offsets and counts of particles sent to the upper MPI process,
+      !>        by tile
+      !> @param[in,out] mcll offsets and counts of particles received from the lower
+      !>        MPI process, by tile
+      !> @param[in,out] mclr offsets and counts of particles received from the upper
+      !>        MPI process, by tile
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in] nvp number of MPI processes
+      !> @param[in] idimp size of phase space = 5 (x, y, vx, vy, vz)
+      !> @param[in] nbmax size of the buffers for passing particles between processors
+      !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
       subroutine PPPMOVE2(sbufr,sbufl,rbufr,rbufl,ncll,nclr,mcll,mclr,  &
      &kstrt,nvp,idimp,nbmax,mx1)
       use mpplib2, only: SUB => PPPMOVE2

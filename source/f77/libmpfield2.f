@@ -1,3 +1,10 @@
+!> @file libmpfield2.f
+!> @brief Field solvers in Fourier space (Fortran 77).
+!> @details Poisson solvers, transverse current projection, Darwin initial fields, spectral Maxwell
+!> solvers (leap-frog and PSATD), the finite-difference (Yee-like) variants used when FDTD > 0,
+!> field addition and copying, smoothing and mode extraction.  The UPIC-EMMA versions take the
+!> wavenumber arrays kx, ky so that non-square cells are supported.  Each routine keeps its original comment block (algorithm, equations and the meaning of every argument) at the start of its body; it is shown on the routine's source page.
+
 !-----------------------------------------------------------------------
 ! Fortran library for spectral field solvers
 ! 2D MPI/OpenMP PIC Code:
@@ -51,6 +58,31 @@
 !-----------------------------------------------------------------------
 !      subroutine MPPOIS22(q,fxy,isign,ffc,ax,ay,affp,we,nx,ny,kstrt,nyv,&
 !     &kxp,nyhd)                                                               ! M. Touati
+!> @brief Solves 2d poisson's equation in fourier space for force/charge (or
+!> convolution of electric field over particle shape) with periodic boundary
+!> conditions, for distributed data
+!>
+!> @param[in] q q(k,j) = complex charge density for fourier mode (jj-1,k-1)
+!> @param[out] fxy fxy(1,k,j) = x component of complex force/charge,; fxy(2,k,j)
+!>        = y component of complex force/charge, for fourier mode (jj-1,k-1), where jj =
+!>        j + kxp*(kstrt - 1)
+!> @param[in,out] isign transform direction: -1 = real space to Fourier space, +1
+!>        = Fourier space to real space
+!> @param[in,out] ffc form factor array: real part = potential Green's function
+!>        g(k), imaginary part = particle shape factor s(k)
+!> @param[in] ax half-width of particle in x direction
+!> @param[in] ay half-width of particle in y direction
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[out] we electrostatic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
+!> @param kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
       subroutine MPPOIS22(q,fxy,isign,ffc,ax,ay,affp,we,nx,ny,kstrt,nyv,&
      &kxp,nyhd,kx,ky)                                                          ! M. Touati
 ! this subroutine solves 2d poisson's equation in fourier space for
@@ -208,6 +240,32 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
 !-----------------------------------------------------------------------
 !      subroutine MPPOIS23(q,fxy,isign,ffc,ax,ay,affp,we,nx,ny,kstrt,nyv,&
 !     &kxp,nyhd)
+!> @brief Solves 2d poisson's equation in fourier space for force/charge (or
+!> convolution of electric field over particle shape) with periodic boundary
+!> conditions
+!>
+!> @details Zeros out z component. For distributed data
+!>
+!> @param[in] q q(k,j) = complex charge density for fourier mode (jj-1,k-1)
+!> @param[out] fxy fxy(1,k,j) = x component of complex force/charge,; fxy(2,k,j)
+!>        = y component of complex force/charge
+!> @param[in,out] isign transform direction: -1 = real space to Fourier space, +1
+!>        = Fourier space to real space
+!> @param[in,out] ffc form factor array: real part = potential Green's function
+!>        g(k), imaginary part = particle shape factor s(k)
+!> @param[in] ax half-width of particle in x direction
+!> @param[in] ay half-width of particle in y direction
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[out] we electrostatic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
+!> @param kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
       subroutine MPPOIS23(q,fxy,isign,ffc,ax,ay,affp,we,nx,ny,kstrt,nyv,&
      &kxp,nyhd,kx,ky)
 ! this subroutine solves 2d poisson's equation in fourier space for
@@ -360,6 +418,17 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       end
 !-----------------------------------------------------------------------
 !      subroutine MPPCUPERP2(cu,nx,ny,kstrt,nyv,kxp)                           ! M. Touati
+!> @brief Calculates the transverse current in fourier space
+!>
+!> @param[in,out] cu cu(i,k,j) = i-th component of complex current density and
+!>        for fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
       subroutine MPPCUPERP2(cu,nx,ny,kstrt,nyv,kxp,kx,ky)                      ! M. Touati
 ! this subroutine calculates the transverse current in fourier space
 ! input: all, output: cu
@@ -490,6 +559,17 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Calculates the transverse current in fourier space
+!>
+!> @param[in,out] cu cu(i,k,j) = i-th component of complex current density and
+!>        for fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
       subroutine MPPCUPERP2YEE(cu,nx,ny,kstrt,nyv,kxp,kx,ky)                   ! M. Touati
 ! this subroutine calculates the transverse current in fourier space
 ! input: all, output: cu
@@ -633,6 +713,24 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       end
 !-----------------------------------------------------------------------
 !      subroutine MIPPBPOISP23(cu,bxy,ffc,ci,wm,nx,ny,kstrt,nyv,kxp,nyhd)      ! M. Touati
+!> @brief Solves 2-1/2d poisson's equation in fourier space for magnetic field
+!> with periodic boundary conditions for distributed data
+!>
+!> @param[in] cu cu(i,k,j) = i-th component of complex current density and
+!> @param[out] bxy bxy(i,k,j) = i-th component of complex magnetic field, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] ci reciprical of velocity of light
+!> @param[out] wm magnetic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
+!> @param kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
       subroutine MIPPBPOISP23(cu,bxy,ffc,ci,wm,                         &
      &nx,ny,kstrt,nyv,kxp,nyhd,kx,ky)                                          ! M. Touati
 ! this subroutine solves 2-1/2d poisson's equation in fourier space for
@@ -775,6 +873,36 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2d maxwell's equation in fourier space for transverse electric
+!> and magnetic fields with periodic boundary conditions
+!>
+!> @param[in,out] exy exy(i,k,j) = i-th component of complex electric field
+!> @param[in,out] bxy bxy(i,k,j) = i-th component of complex magnetic field, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] exy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the transverse electric field, stored separately:
+!>        exy_corr(1:4,1:3)
+!> @param[in] bxy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the magnetic field, stored separately: bxy_corr(1:4,1:3)
+!> @param[in] cu cu(i,k,j) = i-th component of complex current density and
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] dt time interval between successive calculations
+!> @param[in,out] wf transverse electric field energy
+!> @param[in,out] wm magnetic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
+!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+!> @param[in] ax half-width of particle in x direction
+!> @param[in] ay half-width of particle in y direction
       subroutine MPPMAXWEL2(exy,bxy,exy_corr,bxy_corr,cu,ffc,           &
      &affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)                   
 ! this subroutine solves 2d maxwell's equation in fourier space for
@@ -1085,6 +1213,36 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
 !-----------------------------------------------------------------------
 !      subroutine MPPMAXWEL2_PSATD(exy,bxy,cu,ffc,affp,ci,dt,wf,wm,nx,ny,kstrt,&
 !     &nyv,kxp,nyhd)                                                           
+!> @brief Solves 2d maxwell's equation in fourier space for transverse electric
+!> and magnetic fields with periodic boundary conditions
+!>
+!> @param[in,out] exy exy(i,k,j) = i-th component of complex electric field
+!> @param[in,out] bxy bxy(i,k,j) = i-th component of complex magnetic field, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] exy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the transverse electric field, stored separately:
+!>        exy_corr(1:4,1:3)
+!> @param[in] bxy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the magnetic field, stored separately: bxy_corr(1:4,1:3)
+!> @param[in] cu cu(i,k,j) = i-th component of complex current density and
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] dt time interval between successive calculations
+!> @param[in,out] wf transverse electric field energy
+!> @param[in,out] wm magnetic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
+!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+!> @param[in] ax half-width of particle in x direction
+!> @param[in] ay half-width of particle in y direction
       subroutine MPPMAXWEL2_PSATD(exy,bxy,exy_corr,bxy_corr,cu,ffc,     &
      &affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)            
 ! this subroutine solves 2d maxwell's equation in fourier space for
@@ -1570,6 +1728,36 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2d maxwell's equation in fourier space for transverse electric
+!> and magnetic fields with periodic boundary conditions
+!>
+!> @param[in,out] exy exy(i,k,j) = i-th component of complex electric field
+!> @param[in,out] bxy bxy(i,k,j) = i-th component of complex magnetic field, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] exy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the transverse electric field, stored separately:
+!>        exy_corr(1:4,1:3)
+!> @param[in] bxy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the magnetic field, stored separately: bxy_corr(1:4,1:3)
+!> @param[in] cu cu(i,k,j) = i-th component of complex current density and
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] dt time interval between successive calculations
+!> @param[in,out] wf transverse electric field energy
+!> @param[in,out] wm magnetic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
+!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+!> @param[in] ax half-width of particle in x direction
+!> @param[in] ay half-width of particle in y direction
       subroutine MPPMAXWEL2YEE_PSATD(exy,bxy,exy_corr,bxy_corr,cu,ffc,  &
      &affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)               
 ! this subroutine solves 2d maxwell's equation in fourier space for
@@ -2102,6 +2290,36 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
 !-----------------------------------------------------------------------
 !      subroutine MPPMAXWEL2(exy,bxy,cu,ffc,affp,ci,dt,wf,wm,nx,ny,kstrt,&
 !     &nyv,kxp,nyhd)                                                           ! M. Touati
+!> @brief Solves 2d maxwell's equation in fourier space for transverse electric
+!> and magnetic fields with periodic boundary conditions
+!>
+!> @param[in,out] exy exy(i,k,j) = i-th component of complex electric field
+!> @param[in,out] bxy bxy(i,k,j) = i-th component of complex magnetic field, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] exy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the transverse electric field, stored separately:
+!>        exy_corr(1:4,1:3)
+!> @param[in] bxy_corr Fourier modes (kx,ky) = (0,0), (pi/dx,0), (0,pi/dy),
+!>        (pi/dx,pi/dy) of the magnetic field, stored separately: bxy_corr(1:4,1:3)
+!> @param[in] cu cu(i,k,j) = i-th component of complex current density and
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] dt time interval between successive calculations
+!> @param[in,out] wf transverse electric field energy
+!> @param[in,out] wm magnetic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
+!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+!> @param[in] ax half-width of particle in x direction
+!> @param[in] ay half-width of particle in y direction
       subroutine MPPMAXWEL2YEE(exy,bxy,exy_corr,bxy_corr,cu,ffc,        &
      &affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)                   ! M. Touati
 ! this subroutine solves 2d maxwell's equation in fourier space for
@@ -2586,6 +2804,23 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
 !-----------------------------------------------------------------------
 
 
+!> @brief Either adds complex vector fields if isign \> 0 or copies complex
+!> vector fields if isign \< 0 includes additional smoothing
+!>
+!> @param fxy fxy(1,k,j) = x component of complex force/charge,; fxy(2,k,j) = y
+!>        component of complex force/charge, for fourier mode (jj-1,k-1), where jj = j +
+!>        kxp*(kstrt - 1)
+!> @param exy exy(i,k,j) = i-th component of complex electric field
+!> @param ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param nx system length in x direction
+!> @param ny system length in y direction
+!> @param kstrt starting data block number
+!> @param nyv first dimension of field arrays, must be \>= ny
+!> @param kxp number of data values per block
+!> @param nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPEMFIELD2(fxy,exy,ffc,isign,nx,ny,kstrt,nyv,kxp,nyhd)
 ! this subroutine either adds complex vector fields if isign > 0
 ! or copies complex vector fields if isign < 0
@@ -2654,6 +2889,27 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Either adds complex vector fields if isign \> 0 or copies complex
+!> vector fields if isign \< 0 includes additional smoothing
+!>
+!> @param fxy fxy(1,k,j) = x component of complex force/charge,; fxy(2,k,j) = y
+!>        component of complex force/charge, for fourier mode (jj-1,k-1), where jj = j +
+!>        kxp*(kstrt - 1)
+!> @param exy exy(i,k,j) = i-th component of complex electric field
+!> @param ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param isign transform direction: -1 = real space to Fourier space, +1 =
+!>        Fourier space to real space
+!> @param kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+!> @param ax half-width of particle in x direction
+!> @param ay half-width of particle in y direction
+!> @param nx system length in x direction
+!> @param ny system length in y direction
+!> @param kstrt starting data block number
+!> @param nyv first dimension of field arrays, must be \>= ny
+!> @param kxp number of data values per block
+!> @param nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPEMFIELD2YEE(fxy,exy,ffc,isign,kx,ky,ax,ay,nx,ny,    &
      &kstrt,nyv,kxp,nyhd)
 ! this subroutine either adds complex vector fields if isign > 0
@@ -2832,6 +3088,17 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Adds complex vector fields if isign \> 0
+!>
+!> @param fxy fxy(1,k,j) = x component of complex force/charge,; fxy(2,k,j) = y
+!>        component of complex force/charge, for fourier mode (jj-1,k-1), where jj = j +
+!>        kxp*(kstrt - 1)
+!> @param exy exy(i,k,j) = i-th component of complex electric field
+!> @param nx system length in x direction
+!> @param ny system length in y direction
+!> @param kstrt starting data block number
+!> @param nyv first dimension of field arrays, must be \>= ny
+!> @param kxp number of data values per block
       subroutine MPPLSREMFIELD2(fxy,exy,nx,ny,kstrt,nyv,kxp)
 ! this subroutine adds complex vector fields if isign > 0
       implicit none
@@ -2870,6 +3137,16 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Adds constant to magnetic field for 2-1/2d code
+!>
+!> @param bxy magnetic field
+!> @param nyp number of primary (complete) gridpoints in particle partition
+!> @param omx magnetic field electron cyclotron frequency in x
+!> @param omy magnetic field electron cyclotron frequency in y
+!> @param omz magnetic field electron cyclotron frequency in z
+!> @param nx system length in x direction
+!> @param nxe first dimension of field array, must be \>= nx
+!> @param nypmx maximum size of particle partition, including guard cells
       subroutine PPBADDEXT2(bxy,nyp,omx,omy,omz,nx,nxe,nypmx)
 ! adds constant to magnetic field for 2-1/2d code
 ! bxy = magnetic field
@@ -2897,6 +3174,15 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Calculates a = b + c for distributed real vector field
+!>
+!> @param a result, a = b + c (real vector field with guard cells)
+!> @param b first real vector field
+!> @param c second real vector field
+!> @param ndim number of vector components (leading dimension of the field
+!>        arrays)
+!> @param nxe first dimension of field array, must be \>= nx
+!> @param nypmx maximum size of particle partition, including guard cells
       subroutine PPADDVRFIELD2(a,b,c,ndim,nxe,nypmx)
 ! this subroutine calculates a = b + c for distributed real vector field
       implicit none
@@ -2918,6 +3204,23 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2-1/2d poisson's equation in fourier space for magnetic field
+!> (or convolution of magnetic field over particle shape) with periodic boundary
+!> conditions for distributed data
+!>
+!> @param[in] cu cu(i,k,j) = i-th component of complex current density and
+!> @param[out] bxy bxy(i,k,j) = i-th component of complex magnetic field, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] ci reciprocal of velocity of light
+!> @param[out] wm magnetic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv second dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPBBPOISP23(cu,bxy,ffc,ci,wm,nx,ny,kstrt,nyv,kxp,nyhd)
 ! this subroutine solves 2-1/2d poisson's equation in fourier space for
 ! magnetic field (or convolution of magnetic field over particle shape)
@@ -3059,6 +3362,21 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       end
 !-----------------------------------------------------------------------
 !      subroutine MPPDCUPERP23(dcu,amu,nx,ny,kstrt,nyv,kxp)                    ! M. Touati
+!> @brief Calculates transverse part of the derivative of the current density
+!> from the momentum flux in 2-1/2d with periodic boundary conditions
+!>
+!> @param[in,out] dcu dcu(i,k,j) = i-th component of transverse part of complex
+!>        derivative
+!> @param[in] amu amu(1,k,j) = xx component of complex momentum flux; amu(2,k,j)
+!>        = xy component of complex momentum flux; amu(3,k,j) = zx component of complex
+!>        momentum flux; amu(4,k,j) = zy component of complex momentum flux
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv second dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
       subroutine MPPDCUPERP23(dcu,amu,nx,ny,kstrt,nyv,kxp,kx,ky)               ! M. Touati
 ! this subroutine calculates transverse part of the derivative of
 ! the current density from the momentum flux
@@ -3217,6 +3535,21 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Calculates transverse part of the derivative of the current density
+!> from the momentum flux and acceleration density in 2-1/2d with periodic
+!> boundary conditions
+!>
+!> @param[in,out] dcu dcu(i,j,k) = complex acceleration density for fourier mode
+!>        (jj-1,k-1); dcu(i,k,j) = i-th component of transverse part of complex
+!>        derivative
+!> @param[in] amu amu(1,k,j) = xx component of complex momentum flux; amu(2,k,j)
+!>        = xy component of complex momentum flux; amu(3,k,j) = zx component of complex
+!>        momentum flux; amu(4,k,j) = zy component of complex momentum flux
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv second dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
       subroutine MPPADCUPERP23(dcu,amu,nx,ny,kstrt,nyv,kxp)
 ! this subroutine calculates transverse part of the derivative of
 ! the current density from the momentum flux and acceleration density
@@ -3340,6 +3673,34 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2-1/2d poisson's equation in fourier space for transverse
+!> electric field (or convolution of transverse electric field over particle
+!> shape), with periodic boundary conditions
+!>
+!> @details Using algorithm described in J. Busnardo-Neto, P. L. Pritchett, A. T.
+!> Lin, and J. M. Dawson, J. Computational Phys. 23, 300 (1977)
+!>
+!> @param[in] dcu dcu(i,k,j) = i-th component of transverse part of complex
+!>        derivative
+!> @param[out] exy exy(i,k,j) = i-th component of complex transverse electric
+!>        field, for fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in,out] isign transform direction: -1 = real space to Fourier space, +1
+!>        = Fourier space to real space
+!> @param[in,out] ffe form factor array of the transverse electric field solver:
+!>        real part = Green's function g, imaginary part = shape factor s
+!> @param[in] ax half-width of particle in x direction
+!> @param[in] ay half-width of particle in y direction
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[in] wp0 normalized total plasma frequency squared
+!> @param[in] ci reciprical of velocity of light
+!> @param[out] wf transverse electric field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv second dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPEPOISP23(dcu,exy,isign,ffe,ax,ay,affp,wp0,ci,wf,nx, &
      &ny,kstrt,nyv,kxp,nyhd)
 ! this subroutine solves 2-1/2d poisson's equation in fourier space for
@@ -3578,6 +3939,20 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2d poisson's equation in fourier space for potential, with
+!> periodic boundary conditions for distributed data
+!>
+!> @param[in] q q(k,j) = complex charge density for fourier mode (jj-1,k-1)
+!> @param[out] pot pot(k,j) = x component of complex potential
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[out] we electrostatic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPOTP2(q,pot,ffc,we,nx,ny,kstrt,nyv,kxp,nyhd)
 ! this subroutine solves 2d poisson's equation in fourier space for
 ! potential, with periodic boundary conditions for distributed data.
@@ -3672,6 +4047,23 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2d poisson's equation in fourier space for unsmoothed
+!> longitudinal electric field, with periodic boundary conditions for distributed
+!> data
+!>
+!> @param[in] q q(k,j) = complex charge density for fourier mode (jj-1,k-1)
+!> @param[out] fxy fxy(1,k,j) = x component of complex electric field,;
+!>        fxy(2,k,j) = y component of complex electric field, for fourier mode
+!>        (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[out] we electrostatic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPELFIELD22(q,fxy,ffc,we,nx,ny,kstrt,nyv,kxp,nyhd)
 ! this subroutine solves 2d poisson's equation in fourier space for
 ! unsmoothed longitudinal electric field, with periodic boundary
@@ -3790,6 +4182,22 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2-1/2d poisson's equation in fourier space for unsmoothed
+!> longitudinal electric field, with periodic boundary conditions for distributed
+!> data
+!>
+!> @param[in] q q(k,j) = complex charge density for fourier mode (jj-1,k-1)
+!> @param[out] fxy fxy(1,k,j) = x component of complex electric field,;
+!>        fxy(2,k,j) = y component of complex electric field
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[out] we electrostatic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPELFIELD23(q,fxy,ffc,we,nx,ny,kstrt,nyv,kxp,nyhd)
 ! this subroutine solves 2-1/2d poisson's equation in fourier space for
 ! unsmoothed longitudinal electric field, with periodic boundary
@@ -3918,6 +4326,16 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Calculates the divergence in fourier space
+!>
+!> @param[in] f field array (see the routine description for its layout)
+!> @param[in,out] df divergence in Fourier space
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] ndim number of field arrays, must be \>= 2
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
       subroutine MPPDIVF2(f,df,nx,ny,kstrt,ndim,nyv,kxp)
 ! this subroutine calculates the divergence in fourier space
 ! input: all except df, output: df
@@ -3988,6 +4406,16 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Calculates the gradient in fourier space
+!>
+!> @param[in] df divergence in Fourier space
+!> @param[in,out] f field array (see the routine description for its layout)
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] ndim number of field arrays, must be \>= 2
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
       subroutine MPPGRADF2(df,f,nx,ny,kstrt,ndim,nyv,kxp)
 ! this subroutine calculates the gradient in fourier space
 ! input: all except f, output: f
@@ -4067,6 +4495,15 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Calculates the curl in fourier space
+!>
+!> @param[in] f field array (see the routine description for its layout)
+!> @param[in,out] g second field array (see the routine description)
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
       subroutine MPPCURLF2(f,g,nx,ny,kstrt,nyv,kxp)
 ! this subroutine calculates the curl in fourier space
 ! input: all except g, output: g
@@ -4162,6 +4599,19 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Calculates 2-1/2d vector potential from magnetic field in fourier space
+!> with periodic boundary conditions
+!>
+!> @details For distributed data
+!>
+!> @param[in] bxy bxy(i,k,j) = i-th component of complex magnetic field
+!> @param[out] axy axy(i,k,j) = i-th component of complex vector potential, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv second dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
       subroutine MPPAVPOT23(bxy,axy,nx,ny,kstrt,nyv,kxp)
 ! this subroutine calculates 2-1/2d vector potential from magnetic field
 ! in fourier space with periodic boundary conditions
@@ -4270,6 +4720,25 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2-1/2d poisson's equation in fourier space for the radiative
+!> part of the vector potential with periodic boundary conditions, for
+!> distributed data
+!>
+!> @param[in,out] axy axy(i,k,j) = on entry, i-th component of complex current
+!>        density cu,; axy(i,k,j) = on exit, i-th component of complex radiative vector
+!> @param[in] bxy bxy(i,k,j) = i-th component of complex magnetic field,
+!>        aimag(ffc(k,j)) = finite-size particle shape factor s
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[in] ci reciprical of velocity of light
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv second dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPAVRPOT23(axy,bxy,ffc,affp,ci,nx,ny,kstrt,nyv,kxp,   &
      &nyhd)
 ! this subroutine solves 2-1/2d poisson's equation in fourier space for
@@ -4399,6 +4868,24 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2-1/2d poisson's equation in fourier space for vector potential
+!> with periodic boundary conditions
+!>
+!> @details For distributed data
+!>
+!> @param[in] cu cu(i,k,j) = i-th component of complex current density and
+!> @param[out] axy axy(i,k,j) = i-th component of complex vector potential, for
+!>        fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] ci reciprocal of velocity of light
+!> @param[out] wm magnetic field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPAPOTP23(cu,axy,ffc,ci,wm,nx,ny,kstrt,nyv,kxp,nyhd)
 ! this subroutine solves 2-1/2d poisson's equation in fourier space for
 ! vector potential with periodic boundary conditions
@@ -4523,6 +5010,27 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Solves 2-1/2d poisson's equation in fourier space for unsmoothed
+!> transverse electric field, with periodic boundary conditions for distributed
+!> data using algorithm described in J. Busnardo-Neto, P. L. Pritchett, A. T.
+!> Lin, and J. M. Dawson, J. Computational Phys. 23, 300 (1977)
+!>
+!> @param[in] dcu dcu(i,k,j) = i-th component of transverse part of complex
+!>        derivative
+!> @param[out] exy exy(i,k,j) = i-th component of complex transverse electric
+!>        field, for fourier mode (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] ffe form factor array of the transverse electric field solver: real
+!>        part = Green's function g, imaginary part = shape factor s
+!> @param[in] affp normalization constant = nx*ny/np, where np=number of
+!>        particles
+!> @param[in] ci reciprical of velocity of light
+!> @param[out] wf transverse electric field energy
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv second dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPETFIELD23(dcu,exy,ffe,affp,ci,wf,nx,ny,kstrt,nyv,kxp&
      &,nyhd)
 ! this subroutine solves 2-1/2d poisson's equation in fourier space for
@@ -4654,6 +5162,22 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Provides a 2d scalar smoothing function in fourier space, with periodic
+!> boundary conditions
+!>
+!> @details For distributed data
+!>
+!> @param[in] q q(k,j) = complex charge density
+!> @param[out] qs qs(k,j) = complex smoothed charge density, for fourier mode
+!>        (jj-1,k-1), where jj = j + kxp*(kstrt - 1)
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPSMOOTH2(q,qs,ffc,nx,ny,kstrt,nyv,kxp,nyhd)
 ! this subroutine provides a 2d scalar smoothing function
 ! in fourier space, with periodic boundary conditions
@@ -4730,6 +5254,22 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Provides a 2d vector smoothing function in fourier space, with periodic
+!> boundary conditions
+!>
+!> @details For distributed data
+!>
+!> @param[in] cu cu(i,k,j) = i-th component of complex current density and
+!> @param[out] cus cus(i,k,j) = i-th component of complex smoothed current
+!>        density
+!> @param[in] ffc form factor array: real part = potential Green's function g(k),
+!>        imaginary part = particle shape factor s(k)
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] kstrt starting data block number
+!> @param[in] nyv first dimension of field arrays, must be \>= ny
+!> @param[in] kxp number of data values per block
+!> @param[in] nyhd first dimension of form factor array, must be \>= nyh
       subroutine MPPSMOOTH23(cu,cus,ffc,nx,ny,kstrt,nyv,kxp,nyhd)
 ! this subroutine provides a 2d vector smoothing function
 ! in fourier space, with periodic boundary conditions.
@@ -4827,6 +5367,26 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Extracts lowest order modes from packed complex array pot and stores
+!> them into a location in an unpacked complex array pott modes stored: kx =
+!> (kxp*(idproc)+(0,1,...kxp-1)) where idproc=kstrt-1, and
+!> ky=(0,+-1,+-2,...,+-(NY/2-1),NY/2) except kx = NX/2 is stored at location
+!> kxp+1 when idproc=0
+!>
+!> @param pot pot(k,j) = x component of complex potential
+!> @param pott array of the lowest Fourier modes of pot (unpacked)
+!> @param nx system length in x direction
+!> @param ny system length in y direction
+!> @param modesx number of modes to store in x direction, where modesx \<= nx+1,
+!>        modesy \<= ny+1
+!> @param modesy number of modes to store in y direction, where modesx \<= 2+1,
+!>        modesy \<= 2+1
+!> @param kstrt starting data block number
+!> @param nyv first dimension of input array pot, nyv \>= ny
+!> @param kxp number of data values per block
+!> @param modesxpd third dimension of array pott, modesxpd \>= min(modesx,kxp)
+!> @param modesyd second dimension of array pott, where modesyd \>=
+!>        min(2*modesy-1,ny)
       subroutine PPRDMODES2(pot,pott,nx,ny,modesx,modesy,kstrt,nyv,kxp, &
      &modesxpd,modesyd)
 ! this subroutine extracts lowest order modes from packed complex array
@@ -4911,6 +5471,26 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Extracts lowest order modes from a location in an unpacked complex
+!> array pott and stores them into a packed complex array pot modes stored: kx =
+!> (kxp*(idproc)+(0,1,...kxp-1)) where idproc=kstrt-1, and
+!> ky=(0,+-1,+-2,...,+-(NY/2-1),NY/2) except kx = NX/2 is stored at location
+!> kxp+1 when idproc=0
+!>
+!> @param pot pot(k,j) = x component of complex potential
+!> @param pott array of the lowest Fourier modes of pot (unpacked)
+!> @param nx system length in x direction
+!> @param ny system length in y direction
+!> @param modesx number of modes to store in x direction, where modesx \<= nx+1,
+!>        modesy \<= ny+1
+!> @param modesy number of modes to store in y direction, where modesx \<= 2+1,
+!>        modesy \<= 2+1
+!> @param kstrt starting data block number
+!> @param nyv first dimension of input array pot, nyv \>= ny
+!> @param kxp number of data values per block
+!> @param modesxpd third dimension of array pott, modesxpd \>= min(modesx,kxp)
+!> @param modesyd second dimension of array pott, where modesyd \>=
+!>        min(2*modesy-1,ny)
       subroutine PPWRMODES2(pot,pott,nx,ny,modesx,modesy,kstrt,nyv,kxp, &
      &modesxpd,modesyd)
 ! this subroutine extracts lowest order modes from a location in an
@@ -5022,6 +5602,28 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Extracts lowest order modes from packed complex vector array vpot and
+!> stores them into a location in an unpacked complex vector array vpott modes
+!> stored: kx = (kxp*(idproc)+(0,1,...kxp-1)) where idproc=kstrt-1, and
+!> ky=(0,+-1,+-2,...,+-(NY/2-1),NY/2) except kx = NX/2 is stored at location
+!> kxp+1 when idproc=0
+!>
+!> @param vpot complex vector array in Fourier space (packed)
+!> @param vpott array of the lowest Fourier modes of vpot (unpacked)
+!> @param nx system length in x direction
+!> @param ny system length in y direction
+!> @param modesx number of modes to store in x direction, where modesx \<= nx+1,
+!>        modesy \<= ny+1
+!> @param modesy number of modes to store in y direction, where modesx \<= 2+1,
+!>        modesy \<= 2+1
+!> @param ndim number of field arrays, must be \>= 1
+!> @param kstrt starting data block number
+!> @param nyv second dimension of input array vpot, nyv \>= ny
+!> @param kxp number of data values per block
+!> @param modesxpd fourth dimension of array vpott, modesxpd \>= min(modesx,kxp),
+!>        unless modesx = nx/2+1, in which case modesxpd = kxp+1
+!> @param modesyd third dimension of array vpott, where modesyd \>=
+!>        min(2*modesy-1,ny)
       subroutine PPRDVMODES2(vpot,vpott,nx,ny,modesx,modesy,ndim,kstrt, &
      &nyv,kxp,modesxpd,modesyd)
 ! this subroutine extracts lowest order modes from packed complex vector
@@ -5118,6 +5720,28 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Extracts lowest order modes from a location in an unpacked complex
+!> vector array vpott and stores them into a packed complex vector array vpot
+!> modes stored: kx = (kxp*(idproc)+(0,1,...kxp-1)) where idproc=kstrt-1, and
+!> ky=(0,+-1,+-2,...,+-(NY/2-1),NY/2) except kx = NX/2 is stored at location
+!> kxp+1 when idproc=0
+!>
+!> @param vpot complex vector array in Fourier space (packed)
+!> @param vpott array of the lowest Fourier modes of vpot (unpacked)
+!> @param nx system length in x direction
+!> @param ny system length in y direction
+!> @param modesx number of modes to store in x direction, where modesx \<= nx+1,
+!>        modesy \<= ny+1
+!> @param modesy number of modes to store in y direction, where modesx \<= 2+1,
+!>        modesy \<= 2+1
+!> @param ndim number of field arrays, must be \>= 1
+!> @param kstrt starting data block number
+!> @param nyv second dimension of input array vpot, nyv \>= ny
+!> @param kxp number of data values per block
+!> @param modesxpd fourth dimension of array vpott, modesxpd \>= min(modesx,kxp)
+!>        unless modesx = nx/2+1, in which case modesxpd = kxp+1
+!> @param modesyd third dimension of array vpott, where modesyd \>=
+!>        min(2*modesy-1,ny)
       subroutine PPWRVMODES2(vpot,vpott,nx,ny,modesx,modesy,ndim,kstrt, &
      &nyv,kxp,modesxpd,modesyd)
 ! this subroutine extracts lowest order modes from a location in an

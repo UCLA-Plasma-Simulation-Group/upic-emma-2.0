@@ -1,3 +1,8 @@
+## @file read_and_plot.py
+#  @brief Plotting helpers for the text diagnostics in results/ (imported by extract.py).
+#  @details Each function reads results/\<quantity\>\<rank\>.dat for all MPI ranks (rank = 1..Nf), rebuilds
+#  the 2D arrays and saves one PNG per output time (the file name is name followed by the
+#  output number).  Spatial files hold lines 't y x value'; Fourier files hold 't kx ky value'.
 import numpy as np
 import matplotlib
 import math
@@ -6,6 +11,15 @@ from matplotlib import cm
 from mpl_toolkits.mplot3d import Axes3D
 import os
 
+## @brief Plots a 1D cut of a real-space quantity at every output time.
+#  @param filename path of the data files without the rank and '.dat', e.g. 'results/Ex'
+#  @param Nf       number of MPI processes (files filename1.dat ... filenameNf.dat)
+#  @param Nx       number of grid points in x (2**indx)
+#  @param Ny       number of grid points in y (2**indy)
+#  @param log_scale 1 = plot log10 of the absolute value, 0 = linear
+#  @param axis     1 = cut along x at y = Ny/2, 2 = cut along y at x = Nx/2, 3 = along the diagonal x = y
+#  @param title    label of the quantity, used in the axis label
+#  @param name     prefix of the PNG files
 def read_file_and_plot_curve(filename,Nf,Nx,Ny,log_scale,axis,title,name):
     file0 = []
     Nyp   = []
@@ -176,6 +190,15 @@ def read_file_and_plot_curve(filename,Nf,Nx,Ny,log_scale,axis,title,name):
         file[n].close
     return;
 
+## @brief Plots a 1D cut of the modulus of a Fourier-space quantity at every output time.
+#  @param filename path of the data files without the rank and '.dat', e.g. 'results/Ex'
+#  @param Nf       number of MPI processes (files filename1.dat ... filenameNf.dat)
+#  @param Nx       number of grid points in x (2**indx)
+#  @param Ny       number of grid points in y (2**indy)
+#  @param log_scale 1 = plot log10, 0 = linear
+#  @param axis     1 = cut along kx, 2 = cut along ky
+#  @param title    label of the quantity
+#  @param name     prefix of the PNG files
 def read_file_and_plot_curve_Fourier(filename,Nf,Nx,Ny,log_scale,axis,title,name):
     kxp      = 1 + int( ( (Nx/2) - 1 ) / Nf )
     modesx   = Nx // 4
@@ -289,6 +312,15 @@ def read_file_and_plot_curve_Fourier(filename,Nf,Nx,Ny,log_scale,axis,title,name
         file[n].close
     return;
 
+## @brief Plots a real-space quantity as a 2D colour map at every output time.
+#  @param filename path of the data files without the rank and '.dat', e.g. 'results/Ex'
+#  @param Nf       number of MPI processes (files filename1.dat ... filenameNf.dat)
+#  @param Nx       number of grid points in x (2**indx)
+#  @param Ny       number of grid points in y (2**indy)
+#  @param log_scale 1 = plot log10 of the absolute value, 0 = linear
+#  @param cmap     matplotlib colour map
+#  @param title    label of the quantity
+#  @param name     prefix of the PNG files
 def TwoD_pcolormesh(filename,Nf,Nx,Ny,log_scale,cmap,title,name):
     file0 = []
     Nyp   = []
@@ -430,6 +462,14 @@ def TwoD_pcolormesh(filename,Nf,Nx,Ny,log_scale,cmap,title,name):
         file[n].close
     return;
 
+## @brief Plots the modulus of the stored Fourier modes (nx/4 x ny/4 lowest modes) as a 2D colour map.
+#  @param filename path of the data files without the rank and '.dat', e.g. 'results/Ex'
+#  @param Nf       number of MPI processes (files filename1.dat ... filenameNf.dat)
+#  @param Nx       number of grid points in x (2**indx)
+#  @param Ny       number of grid points in y (2**indy)
+#  @param cmap     matplotlib colour map
+#  @param title    label of the quantity
+#  @param name     prefix of the PNG files
 def TwoD_pcolormesh_Fourier_modulus(filename,Nf,Nx,Ny,cmap,title,name):
     kxp      = 1 + int( ( (Nx/2) - 1 ) / Nf )
     modesx   = Nx // 4
@@ -515,6 +555,14 @@ def TwoD_pcolormesh_Fourier_modulus(filename,Nf,Nx,Ny,cmap,title,name):
         file[n].close
     return;
     
+## @brief Plots the phase of the stored Fourier modes as a 2D colour map.
+#  @param filename path of the data files without the rank and '.dat', e.g. 'results/Ex'
+#  @param Nf       number of MPI processes (files filename1.dat ... filenameNf.dat)
+#  @param Nx       number of grid points in x (2**indx)
+#  @param Ny       number of grid points in y (2**indy)
+#  @param cmap     matplotlib colour map
+#  @param title    label of the quantity
+#  @param name     prefix of the PNG files
 def TwoD_pcolormesh_Fourier_argument(filename,Nf,Nx,Ny,cmap,title,name):
     kxp      = 1 + int( ( (Nx/2) - 1 ) / Nf )
     modesx   = Nx // 4
@@ -593,6 +641,11 @@ def TwoD_pcolormesh_Fourier_argument(filename,Nf,Nx,Ny,cmap,title,name):
         file[n].close
     return;
 
+## @brief Plots particle phase spaces (momentum component versus x and y) at every output time.
+#  @param dir      output folder (unused)
+#  @param filename path of the phase-space files without rank and '.dat', e.g. 'results/ele_px_vs_xy'
+#  @param Nf       number of MPI processes
+#  @param name     prefix of the PNG files
 def part_plot(dir,filename,Nf,name):
     print('plot '+filename+'.dat :')
     print('1) Find the number of time iterations to be plotted')
@@ -723,6 +776,9 @@ def part_plot(dir,filename,Nf,name):
         file3[n].close
     return;
 
+## @brief Appends the first column (time) of a two-column text file to a list.
+#  @param filename file to read, e.g. 'results/Uk.dat'
+#  @param time     list to which the values are appended
 def read_file_and_define_first_col(filename,time):
     file = open(filename, 'r')
     for line in file:
@@ -732,6 +788,9 @@ def read_file_and_define_first_col(filename,time):
     file.close()   
     return;
 
+## @brief Appends the second column of a two-column text file to a list (values below 1e-15 are replaced by 1e-15).
+#  @param filename file to read
+#  @param vector   list to which the values are appended
 def read_file_and_define_second_col(filename,vector):
     file = open(filename, 'r')
     for line in file:

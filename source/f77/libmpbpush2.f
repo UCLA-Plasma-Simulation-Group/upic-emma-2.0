@@ -1,3 +1,14 @@
+!> @file libmpbpush2.f
+!> @brief Particle push and charge deposit for the 2-1/2D electromagnetic PIC code (Fortran 77).
+!> @details Boris push of non-relativistic and relativistic particles with linear interpolation,
+!> charge deposit, and the routines that copy particles into (and check) the tiled array ppart.
+!> The "F" variants also build the list of particles leaving each tile (ncl, ihole) during the push.
+!> Part of the UPIC 2.0 MPI/OpenMP library by Viktor K. Decyk (UCLA), with the non-square-cell extensions by Michael J. Touati (UCLA, 2016): grid positions are passed in the arrays x, y (or yp) and the cell sizes in delta(1:2).
+!> Each routine keeps its original comment block (algorithm, equations and the meaning of every argument) at the start of its body; it is shown on the routine's source page.
+!> @warning In the four push routines the interpolation weight dxp, dyp of the upper grid point is not
+!> divided by the cell size, so the gathered fields are wrong whenever delta(1) or delta(2) is not 1
+!> (see examples/laser-uniform-plasma/upic-emma-plasma-fixes.patch).
+
 !-----------------------------------------------------------------------
 ! Fortran Library for pushing electromagnetic particles
 ! 2-1/2D MPI/OpenMP PIC Codes:
@@ -30,6 +41,24 @@
 !-----------------------------------------------------------------------
 !      subroutine PPPMOVIN2L(part,ppart,kpic,npp,noff,nppmx,idimp,npmax, &
 !     &mx,my,mx1,mxyp1,irc)                                                    ! M. Touati
+!> @brief Sorts particles by x,y grid in tiles of mx, my and copies to segmented
+!> array ppart linear interpolation, spatial decomposition in y direction
+!>
+!> @param[in] part input particle arrays; part(1,n) = position x of particle n in
+!>        partition; part(2,n) = position y of particle n in partition
+!> @param[in,out] ppart output particle arrays
+!> @param[in,out] kpic output number of particles per tile
+!> @param[in] npp number of particles in partition
+!> @param[in] noff backmost global gridpoint in particle partition
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] idimp size of phase space = 4
+!> @param[in] npmax maximum number of particles in each partition
+!> @param[in] mx (mx/my) number of grids in sorting cell in x and y
+!> @param[in] my (mx/my) number of grids in sorting cell in x and y
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
+!> @param[in] irc maximum overflow, returned only if error occurs, when irc \> 0
       subroutine PPPMOVIN2L(part,ppart,kpic,npp,noff,nppmx,idimp,npmax, &
      &mx,my,mx1,mxyp1,delta,irc)                                               ! M. Touati
 ! this subroutine sorts particles by x,y grid in tiles of
@@ -88,6 +117,20 @@
       return
       end
 !-----------------------------------------------------------------------
+!> @brief Copies segmented particle data ppart to the array part with original
+!> tiled layout spatial decomposition in y direction
+!>
+!> @param[in,out] part part(i,j) = i-th coordinate for particle j in partition
+!> @param[in] ppart ppart(i,j,k) = i-th coordinate for particle j in partition in
+!>        tile k
+!> @param[in] kpic number of particles per tile
+!> @param[in,out] npp number of particles in partition
+!> @param[in] npmax maximum number of particles in each partition
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] idimp size of phase space = 5
+!> @param[in] mxyp1 total number of tiles in partition
+!> @param[in,out] irc maximum overflow, returned only if error occurs, when irc
+!>        \> 0
       subroutine PPPCOPYOUT2(part,ppart,kpic,npp,npmax,nppmx,idimp,mxyp1&
      &,irc)
 ! for 2d code, this subroutine copies segmented particle data ppart to
@@ -134,6 +177,30 @@
 !-----------------------------------------------------------------------
 !      subroutine PPPCHECK2L(ppart,kpic,noff,nyp,idimp,nppmx,nx,mx,my,mx1&
 !     &,myp1,irc)                                                              ! M. Touati
+!> @brief Performs a sanity check to make sure particles sorted by x,y grid in
+!> tiles of mx, my, are all within bounds
+!>
+!> @details Tiles are assumed to be arranged in 2D linear memory
+!>
+!> @param[in] ppart ppart(1,n,k) = position x of particle n in tile k;
+!>        ppart(2,n,k) = position y of particle n in tile k
+!> @param[in] kpic kpic(k) = number of reordered output particles in tile k
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] nyp number of primary (complete) gridpoints in particle partition
+!> @param[in] idimp size of phase space = 4
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] nx system length in x direction
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] myp1 number of tiles in y in this partition, (nyp - 1)/my + 1
+!> @param[in] nypmx maximum size of the particle partition in y, including guard
+!>        cells
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+!>        partition
+!> @param[in,out] irc particle error, returned only if error occurs, when irc \>
+!>        0
       subroutine PPPCHECK2L(ppart,kpic,noff,nyp,idimp,nppmx,nx,mx,my,mx1&
      &,myp1,nypmx,x,yp,irc)                                                    ! M. Touati
 ! this subroutine performs a sanity check to make sure particles sorted
@@ -204,6 +271,31 @@
 !-----------------------------------------------------------------------
 !      subroutine PPGPPOST2L(ppart,q,kpic,noff,qm,idimp,nppmx,mx,my,nxv, &
 !     &nypmx,mx1,mxyp1)                                                        ! M. Touati
+!> @brief Calculates particle charge density using first-order linear
+!> interpolation, periodic boundaries
+!>
+!> @details OpenMP version using guard cells, for distributed data. Particles
+!> stored segmented array
+!>
+!> @param[in] ppart ppart(1,n,m) = position x of particle n in partition in tile
+!>        m; ppart(2,n,m) = position y of particle n in partition in tile m
+!> @param[in,out] q q(j,k) = charge density at grid point (j,kk), where kk = k +
+!>        noff - 1
+!> @param[in] kpic number of particles per tile
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] qm charge on particle, in units of e
+!> @param[in] idimp size of phase space = 4
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] nxv first dimension of charge array, must be \>= nx+1
+!> @param[in] nypmx maximum size of particle partition, including guard cells
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+!>        partition
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
       subroutine PPGPPOST2L(ppart,q,kpic,noff,qm,idimp,nppmx,mx,my,nxv, &
      &nypmx,mx1,mxyp1,x,yp,delta)                                              ! M. Touati
 ! for 2d code, this subroutine calculates particle charge density
@@ -349,6 +441,48 @@
 !-----------------------------------------------------------------------
 !      subroutine PPGBPPUSH23L(ppart,fxy,bxy,kpic,noff,nyp,qbm,dt,dtc,ek,&
 !     &idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ipbc)                       ! M. Touati
+!> @brief Updates particle co-ordinates and velocities using leap-frog scheme in
+!> time and first-order linear interpolation in space, with magnetic field
+!>
+!> @details Using the Boris Mover. OpenMP version using guard cells, for
+!> distributed data. Data read in tiles. Particles stored segmented array
+!>
+!> @param[in,out] ppart ppart(1,n,m) = position x of particle n in partition in
+!>        tile m; ppart(2,n,m) = position y of particle n in partition in tile m;
+!>        ppart(3,n,m) = velocity vx of particle n in partition in tile m; ppart(4,n,m)
+!>        = velocity vy of particle n in partition in tile m; ppart(5,n,m) = velocity vz
+!>        of particle n in partition in tile m
+!> @param[in] fxy fxy(1,j,k) = x component of force/charge at grid (j,kk);
+!>        fxy(2,j,k) = y component of force/charge at grid (j,kk); fxy(3,j,k) = z
+!>        component of force/charge at grid (j,kk)
+!> @param[in] bxy bxy(1,j,k) = x component of magnetic field at grid (j,kk);
+!>        bxy(2,j,k) = y component of magnetic field at grid (j,kk); bxy(3,j,k) = z
+!>        component of magnetic field at grid (j,kk)
+!> @param[in] kpic number of particles per tile
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] nyp number of primary (complete) gridpoints in particle partition
+!> @param[in] ci reciprocal of the speed of light, 1/c
+!> @param[in] qbm particle charge/mass ratio
+!> @param[in] dt time interval between successive calculations
+!> @param[in] dtc time interval between successive co-ordinate calculations
+!> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
+!>        out)
+!> @param[in] idimp size of phase space = 5
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] nxv first dimension of field arrays, must be \>= nx+1
+!> @param[in] nypmx maximum size of particle partition, including guard cells
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+!>        whole box (size ny+2)
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
+!> @param[in] ipbc particle boundary condition = (0,1,2,3) = (none,2d periodic,2d
+!>        reflecting,mixed reflecting/periodic)
       subroutine PPGBPPUSH23L(ppart,fxy,bxy,kpic,noff,nyp,ci,qbm,dt,dtc,&
      &ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,x,y,delta,ipbc)              ! M. Touati
 ! for 2-1/2d code, this subroutine updates particle co-ordinates and
@@ -630,6 +764,56 @@
 !-----------------------------------------------------------------------
 !      subroutine PPGBPPUSHF23L(ppart,fxy,bxy,kpic,ncl,ihole,noff,nyp,qbm&
 !     &,dt,dtc,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax,irc)       ! M. Touati
+!> @brief Updates particle co-ordinates and velocities using leap-frog scheme in
+!> time and first-order linear interpolation in space, with magnetic field
+!>
+!> @details Using the Boris Mover. with periodic boundary conditions. also
+!> determines list of particles which are leaving this tile. OpenMP version using
+!> guard cells, for distributed data. Data read in tiles. Particles stored
+!> segmented array
+!>
+!> @param[in,out] ppart ppart(1,n,m) = position x of particle n in partition in
+!>        tile m; ppart(2,n,m) = position y of particle n in partition in tile m;
+!>        ppart(3,n,m) = velocity vx of particle n in partition in tile m; ppart(4,n,m)
+!>        = velocity vy of particle n in partition in tile m; ppart(5,n,m) = velocity vz
+!>        of particle n in partition in tile m
+!> @param[in] fxy fxy(1,j,k) = x component of force/charge at grid (j,kk);
+!>        fxy(2,j,k) = y component of force/charge at grid (j,kk); fxy(3,j,k) = z
+!>        component of force/charge at grid (j,kk)
+!> @param[in] bxy bxy(1,j,k) = x component of magnetic field at grid (j,kk);
+!>        bxy(2,j,k) = y component of magnetic field at grid (j,kk); bxy(3,j,k) = z
+!>        component of magnetic field at grid (j,kk)
+!> @param[in] kpic kpic(k) = number of particles in tile k
+!> @param[in,out] ncl ncl(i,k) = number of particles going to destination i, tile
+!>        k
+!> @param[in,out] ihole ihole(1,:,k) = location of hole in array left by
+!>        departing particle; ihole(2,:,k) = destination of particle leaving hole;
+!>        ihole(1,1,k) = ih, number of holes left (error, if negative)
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] nyp number of primary (complete) gridpoints in particle partition
+!> @param[in] ci reciprocal of the speed of light, 1/c
+!> @param[in] qbm particle charge/mass ratio
+!> @param[in] dt time interval between successive calculations
+!> @param[in] dtc time interval between successive co-ordinate calculations
+!> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
+!>        out)
+!> @param[in] idimp size of phase space = 5
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] nxv first dimension of field arrays, must be \>= nx+1
+!> @param[in] nypmx maximum size of particle partition, including guard cells
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] ntmax size of hole array for particles leaving tiles
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+!>        whole box (size ny+2)
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
+!> @param[in,out] irc maximum overflow, returned only if error occurs, when irc
+!>        \> 0
       subroutine PPGBPPUSHF23L(ppart,fxy,bxy,kpic,ncl,ihole,noff,nyp,ci,&
      &qbm,dt,dtc,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax,  &
      &x,y,delta,irc)                                                           ! M. Touati
@@ -968,6 +1152,49 @@
 !-----------------------------------------------------------------------
 !      subroutine PPGRBPPUSH23L(ppart,fxy,bxy,kpic,noff,nyp,qbm,dt,dtc,ci&
 !     &,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ipbc)                   ! M. Touati
+!> @brief Updates particle co-ordinates and velocities using leap-frog scheme in
+!> time and first-order linear interpolation in space, for relativistic particles
+!> with magnetic field Using the Boris Mover
+!>
+!> @details OpenMP version using guard cells, for distributed data. Data read in
+!> tiles. Particles stored segmented array
+!>
+!> @param[in,out] ppart ppart(1,n,m) = position x of particle n in partition in
+!>        tile m; ppart(2,n,m) = position y of particle n in partition in tile m;
+!>        ppart(3,n,m) = momentum vx of particle n in partition in tile m; ppart(4,n,m)
+!>        = momentum vy of particle n in partition in tile m; ppart(5,n,m) = momentum vz
+!>        of particle n in partition in tile m
+!> @param[in] fxy fxy(1,j,k) = x component of force/charge at grid (j,kk);
+!>        fxy(2,j,k) = y component of force/charge at grid (j,kk); fxy(3,j,k) = z
+!>        component of force/charge at grid (j,kk)
+!> @param[in] bxy bxy(1,j,k) = x component of magnetic field at grid (j,kk);
+!>        bxy(2,j,k) = y component of magnetic field at grid (j,kk); bxy(3,j,k) = z
+!>        component of magnetic field at grid (j,kk)
+!> @param[in] kpic number of particles per tile
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] nyp number of primary (complete) gridpoints in particle partition
+!> @param[in] qbm particle charge/mass ratio
+!> @param[in] dt time interval between successive calculations
+!> @param[in] dtc time interval between successive co-ordinate calculations
+!> @param[in] ci reciprical of velocity of light
+!> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
+!>        out)
+!> @param[in] idimp size of phase space = 5
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] nxv first dimension of field arrays, must be \>= nx+1
+!> @param[in] nypmx maximum size of particle partition, including guard cells
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+!>        whole box (size ny+2)
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
+!> @param[in] ipbc particle boundary condition = (0,1,2,3) = (none,2d periodic,2d
+!>        reflecting,mixed reflecting/periodic)
       subroutine PPGRBPPUSH23L(ppart,fxy,bxy,kpic,noff,nyp,qbm,dt,dtc,ci&
      &,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,x,y,delta,ipbc)          ! M. Touati
 ! for 2-1/2d code, this subroutine updates particle co-ordinates and
@@ -1272,6 +1499,56 @@
 !      subroutine PPGRBPPUSHF23L(ppart,fxy,bxy,kpic,ncl,ihole,noff,nyp,  &
 !     &qbm,dt,dtc,ci,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax&
 !     &,irc)                                                                   ! M. Touati
+!> @brief Updates particle co-ordinates and velocities using leap-frog scheme in
+!> time and first-order linear interpolation in space, for relativistic particles
+!> with magnetic field Using the Boris Mover
+!>
+!> @details With periodic boundary conditions. also determines list of particles
+!> which are leaving this tile. OpenMP version using guard cells, for distributed
+!> data. Data read in tiles. Particles stored segmented array
+!>
+!> @param[in,out] ppart ppart(1,n,m) = position x of particle n in partition in
+!>        tile m; ppart(2,n,m) = position y of particle n in partition in tile m;
+!>        ppart(3,n,m) = momentum vx of particle n in partition in tile m; ppart(4,n,m)
+!>        = momentum vy of particle n in partition in tile m; ppart(5,n,m) = momentum vz
+!>        of particle n in partition in tile m
+!> @param[in] fxy fxy(1,j,k) = x component of force/charge at grid (j,kk);
+!>        fxy(2,j,k) = y component of force/charge at grid (j,kk); fxy(3,j,k) = z
+!>        component of force/charge at grid (j,kk)
+!> @param[in] bxy bxy(1,j,k) = x component of magnetic field at grid (j,kk);
+!>        bxy(2,j,k) = y component of magnetic field at grid (j,kk); bxy(3,j,k) = z
+!>        component of magnetic field at grid (j,kk)
+!> @param[in] kpic kpic(k) = number of particles in tile k
+!> @param[in,out] ncl ncl(i,k) = number of particles going to destination i, tile
+!>        k
+!> @param[in,out] ihole ihole(1,:,k) = location of hole in array left by
+!>        departing particle; ihole(2,:,k) = destination of particle leaving hole;
+!>        ihole(1,1,k) = ih, number of holes left (error, if negative)
+!> @param[in] noff lowermost global gridpoint in particle partition
+!> @param[in] nyp number of primary (complete) gridpoints in particle partition
+!> @param[in] qbm particle charge/mass ratio
+!> @param[in] dt time interval between successive calculations
+!> @param[in] dtc time interval between successive co-ordinate calculations
+!> @param[in] ci reciprical of velocity of light
+!> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
+!>        out)
+!> @param[in] idimp size of phase space = 5
+!> @param[in] nppmx maximum number of particles in tile
+!> @param[in] nx system length in x direction
+!> @param[in] ny system length in y direction
+!> @param[in] mx number of grids in sorting cell in x
+!> @param[in] my number of grids in sorting cell in y
+!> @param[in] nxv first dimension of field arrays, must be \>= nx+1
+!> @param[in] nypmx maximum size of particle partition, including guard cells
+!> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+!> @param[in] mxyp1 total number of tiles in this partition, mx1*myp1
+!> @param[in] ntmax size of hole array for particles leaving tiles
+!> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+!> @param[in] y y(j) = (j-1)*delta(2), position of grid point j in y over the
+!>        whole box (size ny+2)
+!> @param[in] delta delta(1), delta(2) = cell size in x and y
+!> @param[in,out] irc maximum overflow, returned only if error occurs, when irc
+!>        \> 0
       subroutine PPGRBPPUSHF23L(ppart,fxy,bxy,kpic,ncl,ihole,noff,nyp,  &
      &qbm,dt,dtc,ci,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,ntmax&
      &,x,y,delta,irc)                                                          ! M. Touati

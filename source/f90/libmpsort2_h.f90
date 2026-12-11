@@ -1,5 +1,9 @@
+!> @file libmpsort2_h.f90
+!> @brief Explicit Fortran 90 interfaces to the routines of libmpsort2.f.
+
 !-----------------------------------------------------------------------
 ! Interface file for libmpsort2.f
+      !> @brief Explicit interfaces to the F77 routines of libmpsort2.f.
       module libmpsort2_h
       implicit none
 !
@@ -7,6 +11,7 @@
 !         subroutine PPPORDER2LA(ppart,ppbuff,sbufl,sbufr,kpic,ncl,ihole,&  
 !     &ncll,nclr,noff,nyp,idimp,nppmx,nx,ny,mx,my,mx1,myp1,npbmx,ntmax,  &
 !     &nbmax,irc)                                                              ! M. Touati
+         !> @brief Explicit interface to PPPORDER2LA (source/f77/libmpsort2.f).
          subroutine PPPORDER2LA(ppart,ppbuff,sbufl,sbufr,kpic,ncl,ihole,&  
      &ncll,nclr,noff,nyp,idimp,nppmx,nx,ny,mx,my,mx1,myp1,npbmx,ntmax,  &
      &nbmax,x,y,irc)                                                           ! M. Touati
@@ -27,6 +32,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPPORDERF2LA (source/f77/libmpsort2.f).
          subroutine PPPORDERF2LA(ppart,ppbuff,sbufl,sbufr,ncl,ihole,ncll&
      &,nclr,idimp,nppmx,mx1,myp1,npbmx,ntmax,nbmax,irc)
          implicit none
@@ -43,6 +49,7 @@
       end interface
 !
       interface
+         !> @brief Explicit interface to PPPORDER2LB (source/f77/libmpsort2.f).
          subroutine PPPORDER2LB(ppart,ppbuff,rbufl,rbufr,kpic,ncl,ihole,&
      &mcll,mclr,idimp,nppmx,mx1,myp1,npbmx,ntmax,nbmax,irc)
          implicit none
