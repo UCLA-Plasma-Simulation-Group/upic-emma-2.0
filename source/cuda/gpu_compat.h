@@ -140,6 +140,15 @@ emu_launcher<K> make_emu_launcher(K k, dim3 g, dim3 b, size_t s) {
 #endif
 
 /*==================== shared by both builds =========================*/
+/* helpers used by the kernels translated from Fortran */
+HD static inline double sq(double x) { return x*x; }
+#ifndef __CUDACC__
+static inline int max(int a, int b) { return a > b ? a : b; }
+static inline int min(int a, int b) { return a < b ? a : b; }
+static inline double max(double a, double b) { return a > b ? a : b; }
+static inline double min(double a, double b) { return a < b ? a : b; }
+#endif
+
 /* double complex with the memory layout of Fortran complex(8) and    */
 /* cuDoubleComplex                                                    */
 struct cplx {

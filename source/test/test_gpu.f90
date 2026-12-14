@@ -19,6 +19,7 @@
       use gpulib2_c
       use gpplib2
       use test_util
+      use gpufield2_c
       implicit none
       integer, parameter :: ndim = 3, idimp = 5, idps = 2
       integer :: indx = 5, indy = 5
@@ -43,6 +44,15 @@
       integer, dimension(:,:,:), allocatable :: ihole
       type(c_ptr) :: g_f, g_g, g_fb, g_ppart, g_kpic, g_ek, g_cu
       real :: rnd(4)
+! field solver tests
+      complex, dimension(:,:), allocatable :: ffc, ec, bc, ec2, bc2
+      complex, dimension(:,:,:), allocatable :: ea, eb, ecu, ea2, eb2
+      complex, dimension(:,:,:), allocatable :: ecu2, e4, b4, e42, b42
+      complex, dimension(:,:,:), allocatable :: a4
+      real :: affp, ax, ay, wf, wm, we, wf2, wm2, we2, filter_k
+      integer :: nyhd, m, fdtd
+      type(c_ptr) :: g_kx, g_ky, g_ffc, g_ea, g_eb, g_ecu, g_ec, g_bc
+      type(c_ptr) :: g_e4, g_b4, g_a4
 !
       call PPINIT2(idproc,nvp)
       kstrt = idproc + 1
@@ -278,6 +288,201 @@
       call check_tiles(label('deposit + reorder',relativity),ppart,kpic,&
      &ppart2,kpic2,idimp,mxyp1)
       enddo
+
+! ------------------------------------------------------------------
+! 4. Fourier space field solvers (generated kernels)
+! ------------------------------------------------------------------
+      nyhd = nyh
+      affp = 0.37; ax = 0.912; ay = 0.712; ci = 0.9; dt = 0.3
+      allocate(ffc(nyhd,kxp))
+      call mppois2_init(ffc,ax,ay,affp,nx,ny,kstrt,kx,ky)
+      allocate(ea(ndim,nye,kxp),eb(ndim,nye,kxp),ecu(ndim,nye,kxp))
+      allocate(ea2(ndim,nye,kxp),eb2(ndim,nye,kxp),ecu2(ndim,nye,kxp))
+      allocate(e4(4,nye,kxp),b4(4,nye,kxp),e42(4,nye,kxp))
+      allocate(b42(4,nye,kxp),a4(4,nye,kxp))
+      allocate(ec(4,4),bc(4,4),ec2(4,4),bc2(4,4))
+      call gpu_malloc(g_kx,nbr(nxe),irc)
+      call gpu_malloc(g_ky,nbr(nye),irc)
+      call gpu_malloc(g_ffc,nbc(nyhd*kxp),irc)
+      call gpu_malloc(g_ea,nbc(4*nye*kxp),irc)
+      call gpu_malloc(g_eb,nbc(4*nye*kxp),irc)
+      call gpu_malloc(g_ecu,nbc(4*nye*kxp),irc)
+      call gpu_malloc(g_ec,nbc(16),irc)
+      call gpu_malloc(g_e4,nbc(4*nye*kxp),irc)
+      call gpu_malloc(g_b4,nbc(4*nye*kxp),irc)
+      call gpu_malloc(g_bc,nbc(16),irc)
+      call gpu_copyin(g_kx,kx,nbr(nxe))
+      call gpu_copyin(g_ky,ky,nbr(nye))
+      call gpu_copyin(g_ffc,ffc,nbc(nyhd*kxp))
+!
+! Poisson solver
+      call rand_c2(gs)
+      call gpu_copyin(g_g,gs,nbc(nye*kxp))
+      we = 0.; we2 = 0.
+      call MPPOIS23(gs,ea,-1,ffc,ax,ay,affp,we,nx,ny,kstrt,nye,kxp,nyhd,&
+     &kx,ky)
+      call cgpu_mppois23(g_g,g_ea,-1,g_ffc,ax,ay,affp,we2,nx,ny,kstrt,  &
+     &nye,kxp,nyhd,g_kx,g_ky)
+      call get3(ea2,g_ea)
+      call cmp3('MPPOIS23',ea,ea2)
+      call check_s('MPPOIS23 energy',we,we2)
+!
+! transverse current
+      do fdtd = 0, 1
+      call rand_c(ecu)
+      call put3(g_ecu,ecu)
+      if (fdtd==0) then
+         call MPPCUPERP2(ecu,nx,ny,kstrt,nye,kxp,kx,ky)
+         call cgpu_mppcuperp2(g_ecu,nx,ny,kstrt,nye,kxp,g_kx,g_ky)
+      else
+         call MPPCUPERP2YEE(ecu,nx,ny,kstrt,nye,kxp,kx,ky)
+         call cgpu_mppcuperp2yee(g_ecu,nx,ny,kstrt,nye,kxp,g_kx,g_ky)
+      endif
+      call get3(ecu2,g_ecu)
+      call cmp3(trim(merge('MPPCUPERP2YEE','MPPCUPERP2   ',fdtd==1)),   &
+     &ecu,ecu2)
+      enddo
+!
+! initial Darwin fields
+      call rand_c(ecu)
+      call put3(g_ecu,ecu)
+      call MIPPBPOISP23(ecu,eb,ffc,ci,wm,nx,ny,kstrt,nye,kxp,nyhd,kx,ky)
+      call cgpu_mippbpoisp23(g_ecu,g_eb,g_ffc,ci,wm2,nx,ny,kstrt,nye,kxp&
+     &,nyhd,g_kx,g_ky)
+      call get3(eb2,g_eb)
+      call cmp3('MIPPBPOISP23',eb,eb2)
+      call check_s('MIPPBPOISP23 energy',wm,wm2)
+      call rand_c(a4)
+      call put4(g_e4,a4)
+      call MPPDCUPERP23(ecu,a4,nx,ny,kstrt,nye,kxp,kx,ky)
+      call cgpu_mppdcuperp23(g_ecu,g_e4,nx,ny,kstrt,nye,kxp,g_kx,g_ky)
+      call get3(ecu2,g_ecu)
+      call cmp3('MPPDCUPERP23',ecu,ecu2)
+      call MPPETFIELD23(ecu,ea,ffc,affp,ci,wf,nx,ny,kstrt,nye,kxp,nyhd)
+      call cgpu_mppetfield23(g_ecu,g_ea,g_ffc,affp,ci,wf2,nx,ny,kstrt,  &
+     &nye,kxp,nyhd)
+      call get3(ea2,g_ea)
+      call cmp3('MPPETFIELD23',ea,ea2)
+      call check_s('MPPETFIELD23 energy',wf,wf2)
+!
+! Maxwell solvers: spectral, psatd, Yee (FDTD)
+      do m = 1, 3
+      call rand_c(ea); call rand_c(eb); call rand_c(ecu)
+      call rand_c2(ec); call rand_c2(bc)
+      call put3(g_ea,ea); call put3(g_eb,eb); call put3(g_ecu,ecu)
+      call gpu_copyin(g_ec,ec,nbc(12)); call gpu_copyin(g_bc,bc,nbc(12))
+      select case (m)
+      case (1)
+         call MPPMAXWEL2(ea,eb,ec(:,1:3),bc(:,1:3),ecu,ffc,affp,ci,dt,  &
+     &wf,wm,nx,ny,kstrt,nye,kxp,nyhd,kx,ky,ax,ay)
+         call cgpu_mppmaxwel2(g_ea,g_eb,g_ec,g_bc,g_ecu,g_ffc,affp,ci,dt&
+     &,wf2,wm2,nx,ny,kstrt,nye,kxp,nyhd,g_kx,g_ky,ax,ay)
+      case (2)
+         call MPPMAXWEL2_PSATD(ea,eb,ec(:,1:3),bc(:,1:3),ecu,ffc,affp,ci&
+     &,dt,wf,wm,nx,ny,kstrt,nye,kxp,nyhd,kx,ky,ax,ay)
+         call cgpu_mppmaxwel2_psatd(g_ea,g_eb,g_ec,g_bc,g_ecu,g_ffc,affp&
+     &,ci,dt,wf2,wm2,nx,ny,kstrt,nye,kxp,nyhd,g_kx,g_ky,ax,ay)
+      case (3)
+         call MPPMAXWEL2YEE(ea,eb,ec(:,1:3),bc(:,1:3),ecu,ffc,affp,ci,dt&
+     &,wf,wm,nx,ny,kstrt,nye,kxp,nyhd,kx,ky,ax,ay)
+         call cgpu_mppmaxwel2yee(g_ea,g_eb,g_ec,g_bc,g_ecu,g_ffc,affp,ci&
+     &,dt,wf2,wm2,nx,ny,kstrt,nye,kxp,nyhd,g_kx,g_ky,ax,ay)
+      end select
+      call get3(ea2,g_ea); call get3(eb2,g_eb)
+      call gpu_copyout(ec2,g_ec,nbc(12)); call gpu_copyout(bc2,g_bc,nbc(12))
+      call cmp3(trim(mname(m))//' E',ea,ea2)
+      call cmp3(trim(mname(m))//' B',eb,eb2)
+      call check_c2(trim(mname(m))//' corr modes',                      &
+     &reshape((/ec(:,1:3),bc(:,1:3)/),(/4,6/)),                         &
+     &reshape((/ec2(:,1:3),bc2(:,1:3)/),(/4,6/)))
+      call check_s(trim(mname(m))//' energy E',wf,wf2)
+      call check_s(trim(mname(m))//' energy B',wm,wm2)
+      enddo
+!
+! E + longitudinal field, B copy
+      do fdtd = 0, 1
+      do isign = -1, 1, 2
+      call rand_c(ea); call rand_c(ecu)
+      call put3(g_ea,ea); call put3(g_ecu,ecu)
+      if (fdtd==0) then
+         call MPPEMFIELD2(ecu,ea,ffc,isign,nx,ny,kstrt,nye,kxp,nyhd)
+         call cgpu_mppemfield2(g_ecu,g_ea,g_ffc,isign,nx,ny,kstrt,nye,  &
+     &kxp,nyhd)
+      else
+         call MPPEMFIELD2YEE(ecu,ea,ffc,isign,kx,ky,ax,ay,nx,ny,kstrt,  &
+     &nye,kxp,nyhd)
+         call cgpu_mppemfield2yee(g_ecu,g_ea,g_ffc,isign,g_kx,g_ky,ax,ay&
+     &,nx,ny,kstrt,nye,kxp,nyhd)
+      endif
+      call get3(ecu2,g_ecu)
+      call cmp3(trim(merge('MPPEMFIELD2YEE','MPPEMFIELD2   ',fdtd==1))//&
+     &merge(' +1',' -1',isign==1),ecu,ecu2)
+      enddo
+      enddo
+!
+! PML split field solvers
+      do m = 1, 4
+      call rand_c(e4); call rand_c(b4); call rand_c(ecu)
+      call rand_c2(ec); call rand_c2(bc)
+      call put4(g_e4,e4); call put4(g_b4,b4); call put3(g_ecu,ecu)
+      call gpu_copyin(g_ec,ec,nbc(16)); call gpu_copyin(g_bc,bc,nbc(16))
+      wf = 0.; wm = 0.; wf2 = 0.; wm2 = 0.
+      select case (m)
+      case (1)
+         call MPPMAXWELB2SPECTRALPML(e4,b4,ecu,ffc,affp,ci,dt,wm,nx,ny, &
+     &kstrt,nye,kxp,nyhd,kx,ky,ax,ay)
+         call cgpu_mppmaxwelb2spectralpml(g_e4,g_b4,g_ecu,g_ffc,affp,ci,&
+     &dt,wm2,nx,ny,kstrt,nye,kxp,nyhd,g_kx,g_ky,ax,ay)
+      case (2)
+         call MPPMAXWELE2SPECTRALPML(e4,b4,ecu,ffc,affp,ci,dt,wf,nx,ny, &
+     &kstrt,nye,kxp,nyhd,kx,ky,ax,ay)
+         call cgpu_mppmaxwele2spectralpml(g_e4,g_b4,g_ecu,g_ffc,affp,ci,&
+     &dt,wf2,nx,ny,kstrt,nye,kxp,nyhd,g_kx,g_ky,ax,ay)
+      case (3)
+         call MPPMAXWELB2YEEPML(e4,b4,ec,bc,ecu,ffc,affp,ci,dt,wm,nx,ny,&
+     &kstrt,nye,kxp,nyhd,kx,ky,ax,ay)
+         call cgpu_mppmaxwelb2yeepml(g_e4,g_b4,g_ec,g_bc,g_ecu,g_ffc,   &
+     &affp,ci,dt,wm2,nx,ny,kstrt,nye,kxp,nyhd,g_kx,g_ky,ax,ay)
+      case (4)
+         call MPPMAXWELE2YEEPML(e4,b4,ec,bc,ecu,ffc,affp,ci,dt,wf,nx,ny,&
+     &kstrt,nye,kxp,nyhd,kx,ky,ax,ay)
+         call cgpu_mppmaxwele2yeepml(g_e4,g_b4,g_ec,g_bc,g_ecu,g_ffc,   &
+     &affp,ci,dt,wf2,nx,ny,kstrt,nye,kxp,nyhd,g_kx,g_ky,ax,ay)
+      end select
+      call get4(e42,g_e4); call get4(b42,g_b4)
+      call gpu_copyout(ec2,g_ec,nbc(16)); call gpu_copyout(bc2,g_bc,nbc(16))
+      call cmp4(trim(pname(m))//' E',e4,e42)
+      call cmp4(trim(pname(m))//' B',b4,b42)
+      if (m >= 3) call check_c2(trim(pname(m))//' corr modes',          &
+     &reshape((/ec,bc/),(/4,8/)),reshape((/ec2,bc2/),(/4,8/)))
+      if (mod(m,2)==1) then
+         call check_s(trim(pname(m))//' energy',wm,wm2)
+      else
+         call check_s(trim(pname(m))//' energy',wf,wf2)
+      endif
+      enddo
+!
+! current and charge filters
+      filter_k = 0.5
+      call rand_c(ecu)
+      call put3(g_ecu,ecu)
+      call mpfilter2(ecu,filter_k,kx,ky,nx,ny,kstrt,tt)
+      call cgpu_mpfilter2(g_ecu,3,filter_k,g_kx,g_ky,nx,ny,kstrt,nye,kxp)
+      call get3(ecu2,g_ecu)
+      call cmp3('mpfilter2',ecu,ecu2)
+      call rand_c2(gs)
+      call gpu_copyin(g_g,gs,nbc(nye*kxp))
+      call mpfilter2s(gs,filter_k,kx,ky,nx,ny,kstrt,tt)
+      call cgpu_mpfilter2(g_g,1,filter_k,g_kx,g_ky,nx,ny,kstrt,nye,kxp)
+      call gpu_copyout(gs2,g_g,nbc(nye*kxp))
+      call check_c2('mpfilter2s',gs(1:ny,1:kxps),gs2(1:ny,1:kxps))
+! external magnetic field
+      call random_number(f)
+      call gpu_copyin(g_f,f,nbr(ndim*nxe*nypmx))
+      call mpbaddext2(f,nyp,tt,0.1,-0.2,0.3,nx)
+      call cgpu_ppbaddext2(g_f,nyp,0.1d0,-0.2d0,0.3d0,nx,nxe,nypmx)
+      call gpu_copyout(f2,g_f,nbr(ndim*nxe*nypmx))
+      call check_r3('mpbaddext2',f,f2)
 !
       call test_summary()
       call PPEXIT()
@@ -293,6 +498,73 @@
       else
          label = s
       endif
+      end function
+!
+      subroutine rand_c(a)
+      complex, dimension(:,:,:), intent(out) :: a
+      real, dimension(2,size(a,1),size(a,2),size(a,3)) :: r
+      call random_number(r)
+      a = cmplx(r(1,:,:,:)-0.5,r(2,:,:,:)-0.5)
+      end subroutine
+!
+      subroutine rand_c2(a)
+      complex, dimension(:,:), intent(out) :: a
+      real, dimension(2,size(a,1),size(a,2)) :: r
+      call random_number(r)
+      a = cmplx(r(1,:,:)-0.5,r(2,:,:)-0.5)
+      end subroutine
+!
+      subroutine put3(g,a)
+      type(c_ptr), intent(in) :: g
+      complex, dimension(:,:,:), intent(in) :: a
+      call gpu_copyin(g,a,nbc(size(a)))
+      end subroutine
+!
+      subroutine get3(a,g)
+      complex, dimension(:,:,:), intent(out) :: a
+      type(c_ptr), intent(in) :: g
+      call gpu_copyout(a,g,nbc(size(a)))
+      end subroutine
+!
+      subroutine put4(g,a)
+      type(c_ptr), intent(in) :: g
+      complex, dimension(:,:,:), intent(in) :: a
+      call gpu_copyin(g,a,nbc(size(a)))
+      end subroutine
+!
+      subroutine get4(a,g)
+      complex, dimension(:,:,:), intent(out) :: a
+      type(c_ptr), intent(in) :: g
+      call gpu_copyout(a,g,nbc(size(a)))
+      end subroutine
+!
+      subroutine cmp3(name,a,b)
+      character(len=*), intent(in) :: name
+      complex, dimension(:,:,:), intent(in) :: a, b
+      call check_c3(name,a(:,1:ny,1:kxps),b(:,1:ny,1:kxps))
+      end subroutine
+!
+      subroutine cmp4(name,a,b)
+      character(len=*), intent(in) :: name
+      complex, dimension(:,:,:), intent(in) :: a, b
+      call check_c3(name,a(:,1:ny,1:kxps),b(:,1:ny,1:kxps))
+      end subroutine
+!
+      function mname(m)
+      integer, intent(in) :: m
+      character(len=20) :: mname
+      character(len=20), dimension(3) :: names = (/'MPPMAXWEL2      ',  &
+     &'MPPMAXWEL2_PSATD','MPPMAXWEL2YEE   '/)
+      mname = names(m)
+      end function
+!
+      function pname(m)
+      integer, intent(in) :: m
+      character(len=24) :: pname
+      character(len=24), dimension(4) :: names = (/                     &
+     &'MPPMAXWELB2SPECTRALPML','MPPMAXWELE2SPECTRALPML',                &
+     &'MPPMAXWELB2YEEPML     ','MPPMAXWELE2YEEPML     '/)
+      pname = names(m)
       end function
 !
       end program
