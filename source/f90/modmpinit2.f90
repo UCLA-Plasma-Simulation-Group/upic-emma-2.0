@@ -163,8 +163,16 @@
 	  !> @param[in] densy density profile expression in y (variable x2), evaluated with
 	  !>        the m_rvm parser
 	  !> @param[in,out] ierr error flag (0 = no error)
+	  !> @param[in] x_flip optional; if present and \> 0, particles loaded at
+	  !>        x \>= x_flip get the drift -vdx instead of vdx (colliding flows)
+	  !>
+	  !> In the relativistic case vtx, vty, vtz are rest-frame thermal momenta
+	  !> (PDISTR2HR needs them equal, or all zero) and the drift is applied as
+	  !> a Lorentz boost of every particle, so a drifting plasma stays
+	  !> isotropic in its own frame.
 	  subroutine mpdistr2h(relativity, mass_real,ci, part, edges, npp, nps,&
-	 &vtx, vty, vtz, vdx, vdy, vdz, npx, npy, nx, ny, ipbc, x, y, densx, densy, ierr)     ! M. Touati
+	 &vtx, vty, vtz, vdx, vdy, vdz, npx, npy, nx, ny, ipbc, x, y, densx, densy, ierr,&
+	 &x_flip)                                                                         ! M. Touati
 ! calculates initial particle co-ordinates and velocities in 2d
 ! with uniform density and maxwellian velocity with drift
       implicit none
@@ -178,9 +186,14 @@
       real, dimension(nx+2), intent(in) :: x
       real, dimension(ny+2), intent(in) :: y
       character (len=*), intent(in)  :: densx, densy
+      real, intent(in), optional :: x_flip
 ! local data
       integer :: idimp, npmax, idps
       integer i
+      real :: xf, ud, gd, gp, upar
+      real, dimension(3) :: nd
+      xf = 0.
+      if (present(x_flip)) xf = x_flip
 ! extract dimensions
       idimp = size(part,1); npmax = size(part,2)
       idps = size(edges,1)
@@ -188,11 +201,24 @@
       if (relativity == 1) then
       	call PDISTR2HR(ci,mass_real,part,edges,npp,nps,vtx,vty,vtz,0.0,0.0,0.0,&
        &npx,npy,nx,ny,idimp,npmax,idps,ipbc,x,y,densx,densy,ierr)                          ! M. Touati
-        do i=nps,npp
-            part(3,i)=part(3,i)+vdx
-            part(4,i)=part(4,i)+vdy
-            part(5,i)=part(5,i)+vdz
-        enddo
+! the thermal momenta drawn above are those of the plasma REST frame;
+! boost each particle by the drift 4-velocity ud = (vdx,vdy,vdz):
+!   u = u' + n [ (gd - 1) (u'.n) + |ud| g' ],  n = ud/|ud|,
+!   gd = sqrt(1 + |ud|^2/ci^2),  g' = sqrt(1 + |u'|^2/ci^2)
+! (a cold plasma just gets u = ud; simply adding ud to u' would leave
+! the rest-frame distribution anisotropic and drive a spurious Weibel
+! instability for relativistic drifts)
+        ud = sqrt(vdx*vdx + vdy*vdy + vdz*vdz)
+        if (ud > 0.) then
+           gd = sqrt(1. + (ud/ci)**2)
+           do i=nps,npp
+              nd(1) = vdx/ud; nd(2) = vdy/ud; nd(3) = vdz/ud
+              if ((xf > 0.) .and. (part(1,i) >= xf)) nd(1) = -nd(1)
+              gp = sqrt(1. + (part(3,i)**2 + part(4,i)**2 + part(5,i)**2)/ci**2)
+              upar = part(3,i)*nd(1) + part(4,i)*nd(2) + part(5,i)*nd(3)
+              part(3:5,i) = part(3:5,i) + nd*((gd - 1.)*upar + ud*gp)
+           enddo
+        endif
       else
 !      call PDISTR2H(part,edges,npp,nps,vtx,vty,vtz,vdx,vdy,vdz,npx,npy, &
 !     &nx,ny,idimp,npmax,idps,ipbc,ierr)                                       ! M. Touati

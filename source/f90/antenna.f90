@@ -269,8 +269,9 @@ module antenna
 	!> @details For propdir = 1 the current is added at grid index ix =
 	!> L_PML/delta(1) + 5 when BCx = 0 (just
 	!> inside the PML) or ix = 2 when periodic, for every y:
-	!>   J(dim1) += env*a0*omega0*sqrt(|polardir|)*sin(omega0*(t - tlaunch)),
-	!>   J(dim2) += env*a0*omega0*sqrt(1 - |polardir|)*sin(omega0*(t - tlaunch)),
+	!>   J(dim1) += env*A*sqrt(|polardir|)*sin(omega0*(t - tlaunch)),
+	!>   J(dim2) += env*A*sqrt(1 - |polardir|)*sin(omega0*(t - tlaunch)),
+	!> with A = 2*a0*omega0/(delta(1)*affp),
 	!> with (dim1, dim2) = (y, z) and the envelope env = sin^2(pi*(t - tlaunch)/FWHMt) for
 	!> tlaunch \< t \< tlaunch + FWHMt.  The sheet radiates in both directions.
 	!> propdir = 2 is not
@@ -310,10 +311,10 @@ module antenna
 	!>        cells
 	!> @param[in,out] laserpulse set to .false. once phtime \>= tlaunch + 2*FWHMt
 	!>
-	!> @warning The envelope variable env is not initialized outside the launch
-	!> window, and the amplitude is not divided by affp, so the radiated field is
-	!> a0*omega0*delta(1)*affp/2 rather than a0*omega0.  Both are corrected by
-	!> examples/laser-uniform-plasma/upic-emma-plasma-fixes.patch.
+	!> @note The current amplitude is 2*a0*omega0/(delta(1)*affp): the field solver
+	!> multiplies the current by affp and a sheet one cell thick radiates
+	!> E = J*delta(1)/2 each way, so the launched wave has E0 = a0*omega0 (times the
+	!> particle smoothing factor).  env is 0 outside the launch window.
 	!>
 	!> @warning Both components use sin(phase), so polardir = +-0.5 does not give
 	!> circular polarization.
@@ -350,6 +351,7 @@ module antenna
 		alpha = sqrt(     abs(polardir) )
 		beta  = sqrt(1. - abs(polardir) )
         phase = omega0*(phtime-tlaunch)
+        env = 0.0
         if ((phtime .gt. tlaunch).and. (phtime .lt. (tlaunch + FWHMt))) then 
             env = sin(3.1415926*(phtime-tlaunch)/FWHMt)*sin(3.1415926*(phtime-tlaunch)/FWHMt)
         endif
@@ -365,9 +367,10 @@ module antenna
 			dim1 = 2
 			dim2 = 3
 			dim3 = 1
+		    a = 2.0 * a0 * omega0 / (delta(1) * affp)
 		    do jj = 1,nyp
-		    	fxyze(dim1,ix,jj) =    fxyze(dim1,ix,jj) + env * a0 * omega0 * alpha * sin_phase
-			fxyze(dim2,ix,jj) =    fxyze(dim2,ix,jj) + env * a0 * omega0 * beta  * sin_phase 
+		    	fxyze(dim1,ix,jj) =    fxyze(dim1,ix,jj) + env * a * alpha * sin_phase
+			fxyze(dim2,ix,jj) =    fxyze(dim2,ix,jj) + env * a * beta  * sin_phase 
 			! fxyze(dim3,ii,jj) =   0.
 		    end do
 		else if (propdir == 2) then

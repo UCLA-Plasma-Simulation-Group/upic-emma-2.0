@@ -9,6 +9,7 @@ solver, openPMD/HDF5 output and density profiles, and Han Wen wrote the expressi
 
 - @ref input_deck : every input keyword and its meaning
 - @ref example_laser : a laser launched into a uniform plasma, with the fixes it needs
+- @ref example_shock : a relativistic pair shock from colliding γ = 20 flows (psatd + current filter)
 - program upic_emma : the structure of a time step
 
 ## Building
@@ -71,10 +72,6 @@ are shown on the source pages linked from each routine.
 
 ## Known limitations of the current master branch
 
-- The driver is configured for a single test charge; plasma loading is commented out.
-  Apply `examples/laser-uniform-plasma/upic-emma-plasma-fixes.patch` to run a plasma.
-- In the particle push, the field interpolation is only correct when Δx = Δy = 1 (fixed by
-  the same patch).
 - The non-relativistic loader crashes: use `relativistic .true.`.
 - `units LPI` is not implemented in the driver.
 - The Gaussian laser antenna (`shape 1`) is not implemented.

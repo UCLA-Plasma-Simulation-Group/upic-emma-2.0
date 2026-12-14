@@ -100,6 +100,38 @@ module input
 ! density
         !> \#density_x, \#density_y: density shape in x (variable x1) and y (variable x2).
         character(len=2048), public :: density_x, density_y
+! Maxwell solver, current filter and counterstreaming load (December 2026)
+        !> \#psatd: .true. = spectral solver with exact vacuum dispersion
+        !> (MPPMAXWEL2_PSATD, needs FDTD 0 and periodic field boundaries);
+        !> .false. (default) = spectral leap-frog.
+        logical, public          :: psatd = .false.
+        !> \#filter_k: low-pass filter of the current and the charge in Fourier space,
+        !> f = exp(-(kx/(filter_k*kx_max))**8 - (ky/(filter_k*ky_max))**8);
+        !> 0 (default) = no filter.  Typical value for relativistic beams: 0.5.
+        real, public             :: filter_k = 0.
+        !> \#x_collide: particles loaded at x \>= x_collide get the drift
+        !> (-px0, py0, pz0) instead of (px0, py0, pz0), which sets up two
+        !> colliding flows; 0 (default) = the same drift everywhere.
+        real, public             :: x_collide = 0.
+        !> \#tile_density: capacity of the particle tile arrays, as a multiple of
+        !> the largest number of particles per tile at t = 0 (default 1.5).  Raise
+        !> it when the density grows (colliding flows, shocks, compression);
+        !> otherwise the run stops with "mporder2b error: nppmx".
+        real, public             :: tile_density = 1.5
+        !> \#phase_space: write the binned longitudinal phase space (x, px), summed
+        !> over y, of electrons and ions at every dump to
+        !> results/phase_x_px_\<ele|ion\>_\<iteration\>.bin (default .false.).
+        logical, public          :: phase_space = .false.
+        !> \#phase_pmax: px range of the phase space, -phase_pmax..phase_pmax in
+        !> m c (default 0 = 1.5 max(|px0|, 1)).
+        real, public             :: phase_pmax = 0.
+        !> \#phase_np: number of px bins of the phase space (default 400); x is
+        !> binned per cell.
+        integer, public          :: phase_np = 400
+        !> \#Ndiag: stride of the raw particle samples in results/ele_px_vs_xy\<rank\>.dat
+        !> and the like (every Ndiag-th particle slot of each tile); 0 (default) =
+        !> 4**indx - 1, which keeps about one particle per tile.
+        integer, public          :: Ndiag_in = 0
 ! test charge
         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
         real, public 			:: q_test,x1_test,x2_test
@@ -118,10 +150,9 @@ module input
 	!> (converted with get_integer, get_real, get_logical, get_char or get_line).
 	!> Unknown keywords are ignored.
 	!>
-	!> @warning With the makefile flag -std=legacy, gfortran ends the string read by
-	!> get_line at the first comma, so density expressions with commas (if(...),
-	!> min(...), max(...)) are truncated.  Use products of step() or apply the fix in
-	!> upic-emma-plasma-fixes.patch.
+	!> @note get_line copies the expression instead of reading it with a format:
+	!> under -std=legacy a formatted read stopped at the first comma and truncated
+	!> expressions such as if(...), min(...) or max(...).
 	subroutine read_input_deck()
 		implicit none
 		Character(len=80)         :: str
@@ -242,6 +273,23 @@ module input
 				density_x = get_line(str(istr+1:))
 			case ('#density_y')
 				density_y = get_line(str(istr+1:))
+! Maxwell solver, current filter, counterstreaming load (Dec. 2026):
+			case ('#psatd')
+				psatd = get_logical(str(istr+1:))
+			case ('#filter_k')
+				filter_k = get_real(str(istr+1:))
+			case ('#x_collide')
+				x_collide = get_real(str(istr+1:))
+			case ('#tile_density')
+				tile_density = get_real(str(istr+1:))
+			case ('#phase_space')
+				phase_space = get_logical(str(istr+1:))
+			case ('#phase_pmax')
+				phase_pmax = get_real(str(istr+1:))
+			case ('#phase_np')
+				phase_np = get_integer(str(istr+1:))
+			case ('#Ndiag')
+				Ndiag_in = get_integer(str(istr+1:))
 
 ! Test charge (Jan. 2019):
 			case ('#q_test')
@@ -329,7 +377,7 @@ module input
         function get_line(str)
                 character(len=*), intent(in) :: str
                 Character(len=2048) :: get_line
-                read (str, '(A/)') get_line
+                get_line = str
                 return
                 end function get_line
 end module input

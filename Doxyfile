@@ -744,7 +744,7 @@ WARN_LOGFILE           =
 # spaces.
 # Note: If this tag is empty the current directory is searched.
 
-INPUT                  = documentation/mainpage.md documentation/input_deck.md examples/laser-uniform-plasma/README.md source
+INPUT                  = documentation/mainpage.md documentation/input_deck.md examples/laser-uniform-plasma/README.md examples/relativistic-shock/README.md source
 # This tag can be used to specify the character encoding of the source files
 # that doxygen parses. Internally doxygen uses the UTF-8 encoding. Doxygen uses
 # libiconv (or the iconv built into libc) for the transcoding. See the libiconv

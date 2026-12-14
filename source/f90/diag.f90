@@ -1176,6 +1176,74 @@ module diag
       end subroutine
 !
 !-----------------------------------------------------------------------     
+      !> @brief Adds the macro-particles of one species to a binned longitudinal
+      !> phase space h(x, px), summed over y (no MPI: sum h over ranks afterwards).
+      !>
+      !> @param[in,out] h counts per bin, h(nx, nbp); x bins are the grid cells,
+      !>        px bins span -pmax..pmax
+      !> @param[in] ppart particle array, ppart(idimp, nppmx0, mxyp1); (1) = x,
+      !>        (3) = px
+      !> @param[in] kpic number of particles in each tile
+      !> @param[in] idimp, nppmx0, mxyp1 dimensions of ppart
+      !> @param[in] nx, nbp numbers of x and px bins
+      !> @param[in] dx cell size in x
+      !> @param[in] pmax px range
+      !> @param[in,out] tdiag accumulated diagnostic time
+      !> Added December 2026.
+      subroutine DIAG_PHASE_BIN(h, ppart, kpic, idimp, nppmx0, mxyp1, nx, nbp, &
+                                dx, pmax, tdiag)
+      implicit none
+      integer, intent(in) :: idimp, nppmx0, mxyp1, nx, nbp
+      double precision, dimension(nx,nbp), intent(inout) :: h
+      real, dimension(idimp,nppmx0,mxyp1), intent(in) :: ppart
+      integer, dimension(mxyp1), intent(in) :: kpic
+      real, intent(in) :: dx, pmax
+      real, intent(inout) :: tdiag
+      integer, dimension(4) :: itime
+      double precision :: dtime
+      integer :: tile, l, i, j
+      real :: dpi
+      call dtimer(dtime,itime,-1)
+      dpi = real(nbp) / (2.*pmax)
+      do tile = 1, mxyp1
+         do l = 1, kpic(tile)
+            i = int(ppart(1,l,tile)/dx) + 1
+            j = int((ppart(3,l,tile) + pmax)*dpi) + 1
+            if ((i >= 1) .and. (i <= nx) .and. (j >= 1) .and. (j <= nbp)) &
+               h(i,j) = h(i,j) + 1.d0
+         enddo
+      enddo
+      call dtimer(dtime,itime,1)
+      tdiag = tdiag + real(dtime)
+      end subroutine
+!
+!-----------------------------------------------------------------------
+      !> @brief Writes a binned phase space to a binary stream file:
+      !> int32 nx, nbp; float64 t, xmin, xmax, pmin, pmax; float64 h(nx, nbp)
+      !> (x fastest).  Read in Python with plot_shock.py or numpy.fromfile.
+      !>
+      !> @param[in] fname file name
+      !> @param[in] h counts, h(nx, nbp)
+      !> @param[in] nx, nbp numbers of bins
+      !> @param[in] t time
+      !> @param[in] xmax, pmax ranges (x from 0, px from -pmax)
+      !> Added December 2026.
+      subroutine DIAG_PHASE_WRITE(fname, h, nx, nbp, t, xmax, pmax)
+      implicit none
+      character(len=*), intent(in) :: fname
+      integer, intent(in) :: nx, nbp
+      double precision, dimension(nx,nbp), intent(in) :: h
+      real, intent(in) :: t, xmax, pmax
+      integer :: u
+      open(newunit=u, file=fname, access='stream', form='unformatted', &
+           status='replace')
+      write(u) int(nx,4), int(nbp,4)
+      write(u) dble(t), 0.d0, dble(xmax), dble(-pmax), dble(pmax)
+      write(u) h
+      close(u)
+      end subroutine
+!
+!-----------------------------------------------------------------------
       !> @brief Stores in the corresponding files the velocity components in the x and
       !> y-direction of macro-particles versus their position
       !>

@@ -384,8 +384,10 @@
       !>        length)
       !> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
       !>        length)
+      !> @param[in] psatd optional; .true. calls MPPMAXWEL2_PSATD (exact vacuum
+      !>        dispersion) instead of MPPMAXWEL2 when FDTD = 0
       subroutine mpmaxwel2(exy,bxy,FDTD,exy_corr,bxy_corr,cu,ffc,       &
-     &                  affp,ci,dt,wf,wm,tfield,nx,ny,kstrt,kx,ky,ax,ay)       ! M. Touati
+     &                  affp,ci,dt,wf,wm,tfield,nx,ny,kstrt,kx,ky,ax,ay,psatd) ! M. Touati
 ! solves 2-1/2d maxwell's equation for unsmoothed transverse electric
 ! and magnetic fields
       implicit none
@@ -397,8 +399,10 @@
       complex, dimension(:,:,:), intent(in)    :: cu
       complex, dimension(:,:), intent(in)      :: ffc
       real, dimension(:), intent(in)           :: kx, ky                       
+      logical, intent(in), optional            :: psatd
 ! local data
       integer :: nyv, kxp, nyhd
+      logical :: use_psatd
       integer, dimension(4) :: itime
       double precision :: dtime
 ! extract dimensions
@@ -409,16 +413,18 @@
 ! call low level procedure
 !      call MPPMAXWEL2(exy,bxy,cu,ffc,affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,   &
 !     &kxp,nyhd)                                                               
-	  if (FDTD == 0) then
+      use_psatd = .false.
+      if (present(psatd)) use_psatd = psatd
+	  if ((FDTD == 0) .and. (.not. use_psatd)) then
 ! old leap-frog
 !23456789*123456789*123456789*123456789*123456789*123456789*123456789*123456
        call MPPMAXWEL2(exy, bxy, exy_corr, bxy_corr, cu, ffc,             &
      &      affp,ci,                                                      &
       &     dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)      
-!23456
-! new PSATD
-!     call MPPMAXWEL2_PSATD(exy,bxy,exy_corr,bxy_corr,cu,ffc,             &
-!                   affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)     
+      else if (FDTD == 0) then
+! leap-frog with exact vacuum dispersion (PSATD-like)
+       call MPPMAXWEL2_PSATD(exy,bxy,exy_corr,bxy_corr,cu,ffc,            &
+     &      affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)
       else if (FDTD > 0) then
 ! old leap-frog in time, center difference in space
       call MPPMAXWEL2YEE(exy,bxy,exy_corr,bxy_corr,cu,ffc,               &
@@ -433,6 +439,123 @@
 ! record time
       call dtimer(dtime,itime,1)
       tfield = tfield + real(dtime)
+      end subroutine
+!
+!-----------------------------------------------------------------------
+      !> @brief Low-pass filter of a complex vector field in Fourier space, used on
+      !> the current (and, through mpfilter2s, on the charge) to damp the numerical
+      !> Cherenkov instability of relativistic beams.
+      !>
+      !> @details Multiplies every Fourier mode by
+      !> f(kx,ky) = exp(-(kx/kcx)**8) * exp(-(ky/kcy)**8), with
+      !> kcx = filter_k*kx(nx/2+1) and kcy = filter_k*ky(ny/2+1), so modes below
+      !> about 0.8*filter_k of the Nyquist wavenumber are kept to better than 1%
+      !> and the highest modes are removed.  The packed kx = 0 / kx = nx/2 column
+      !> (first column of MPI rank 1) is handled mode by mode.  Added December 2026.
+      !>
+      !> @param[in,out] cu complex field in Fourier space, cu(n,nye,kxp), any n
+      !> @param[in] filter_k cut-off as a fraction of the Nyquist wavenumber; \<= 0
+      !>        returns without filtering
+      !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+      !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      subroutine mpfilter2(cu,filter_k,kx,ky,nx,ny,kstrt,tfield)
+      implicit none
+      integer, intent(in) :: nx, ny, kstrt
+      real, intent(in) :: filter_k
+      real, intent(inout) :: tfield
+      complex, dimension(:,:,:), intent(inout) :: cu
+      real, dimension(:), intent(in) :: kx, ky
+! local data
+      integer :: kxp, nxh, nyh, ny2, joff, kxps, j, k, k1, i
+      real :: kcx, kcy, fx, fxn, fyk
+      integer, dimension(4) :: itime
+      double precision :: dtime
+      if (filter_k <= 0.) return
+      call dtimer(dtime,itime,-1)
+      kxp = size(cu,3)
+      nxh = nx/2
+      nyh = max(1,ny/2)
+      ny2 = ny + 2
+      joff = kxp*(kstrt - 1)
+      kxps = min(kxp,max(0,nxh-joff))
+      kcx = filter_k*kx(nxh+1)
+      kcy = filter_k*ky(nyh+1)
+      fxn = exp(-(kx(nxh+1)/kcx)**8)
+!$OMP PARALLEL DO PRIVATE(j,k,k1,i,fx,fyk)
+      do j = 1, kxps
+         if ((j+joff) > 1) then
+! ordinary column: kx = kx(j+joff), ky >= 0 in rows 1..nyh+1, ky < 0 in rows ny2-k
+            fx = exp(-(kx(j+joff)/kcx)**8)
+            do k = 1, nyh+1
+               fyk = fx*exp(-(ky(k)/kcy)**8)
+               cu(:,k,j) = fyk*cu(:,k,j)
+               if ((k > 1) .and. (k <= nyh)) then
+                  k1 = ny2 - k
+                  cu(:,k1,j) = fyk*cu(:,k1,j)
+               endif
+            enddo
+         else
+! packed column: rows 2..nyh hold kx = 0, rows ny2-k hold kx = nx/2;
+! rows 1 and nyh+1 hold kx = 0 in the real part and kx = nx/2 in the imaginary part
+            do k = 2, nyh
+               k1 = ny2 - k
+               fyk = exp(-(ky(k)/kcy)**8)
+               cu(:,k,j) = fyk*cu(:,k,j)
+               cu(:,k1,j) = fxn*fyk*cu(:,k1,j)
+            enddo
+            do i = 1, size(cu,1)
+               cu(i,1,j) = cmplx(real(cu(i,1,j)),fxn*aimag(cu(i,1,j)))
+            enddo
+            if (ny > 1) then
+               fyk = exp(-(ky(nyh+1)/kcy)**8)
+               do i = 1, size(cu,1)
+                  cu(i,nyh+1,j) = cmplx(fyk*real(cu(i,nyh+1,j)),           &
+     &                                  fxn*fyk*aimag(cu(i,nyh+1,j)))
+               enddo
+            endif
+         endif
+      enddo
+!$OMP END PARALLEL DO
+      call dtimer(dtime,itime,1)
+      tfield = tfield + real(dtime)
+      end subroutine
+!
+!-----------------------------------------------------------------------
+      !> @brief Same low-pass filter as mpfilter2, for a complex scalar field
+      !> (the charge density) in Fourier space, q(nye,kxp).
+      !>
+      !> @details The charge must be filtered with the same f(k) as the current:
+      !> the longitudinal field (from rho) and the magnetic and transverse
+      !> fields (from j) of a relativistic beam cancel to 1/gamma^2 in the
+      !> force, so filtering only j breaks that balance near the cut-off.
+      !> Added December 2026.
+      !>
+      !> @param[in,out] q complex scalar field in Fourier space, q(nye,kxp)
+      !> @param[in] filter_k cut-off as a fraction of the Nyquist wavenumber
+      !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+      !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
+      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+      !> @param[in,out] tfield accumulated time spent in the field solver
+      subroutine mpfilter2s(q,filter_k,kx,ky,nx,ny,kstrt,tfield)
+      implicit none
+      integer, intent(in) :: nx, ny, kstrt
+      real, intent(in) :: filter_k
+      real, intent(inout) :: tfield
+      complex, dimension(:,:), intent(inout) :: q
+      real, dimension(:), intent(in) :: kx, ky
+      complex, dimension(:,:,:), allocatable :: q3
+      if (filter_k <= 0.) return
+      allocate(q3(1,size(q,1),size(q,2)))
+      q3(1,:,:) = q
+      call mpfilter2(q3,filter_k,kx,ky,nx,ny,kstrt,tfield)
+      q = q3(1,:,:)
+      deallocate(q3)
       end subroutine
 !
 !-----------------------------------------------------------------------    

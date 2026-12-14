@@ -1,0 +1,730 @@
+diff -ruN final/source/f77/libmpfield2.f shock6/source/f77/libmpfield2.f
+--- a/source/f77/libmpfield2.f	2026-12-11 21:59:37.434176889 -0800
++++ b/source/f77/libmpfield2.f	2026-12-13 17:26:59.848284759 -0800
+@@ -479,7 +479,7 @@
+          k1 = ny2 - k
+ ! ky > 0
+ ! IDFT[jx](kpx(j),ky(k)) = cu(1,k,j) (kpx(j) = kx(j+joff+1))
+-         dky = ky(k1)
++         dky = ky(k)   ! was ky(k1): wrong |ky| for kx*ky /= 0
+          at1 = 1.0/(dky*dky + dkx2)
+          zt1 = at1*(dkx*cu(1,k,j) + dky*cu(2,k,j))
+          cu(1,k,j) = cu(1,k,j) - dkx*zt1
+@@ -620,7 +620,7 @@
+          k1 = ny2 - k
+ ! ky > 0
+ ! IDFT[jx](kpx(j),ky(k)) = cu(1,k,j) (kpx(j) = kx(j+joff+1))
+-         dky = ky(k1)
++         dky = ky(k)   ! was ky(k1): wrong |ky| for kx*ky /= 0
+          at1 = 1.0/(dky*dky + dkx2)
+          zt1 = at1*(dkx*cu(1,k,j) + dky*cu(2,k,j))
+          cu(1,k,j) = cu(1,k,j) - dkx*zt1
+@@ -666,7 +666,7 @@
+ ! kx = nx / 2
+ ! IDFT[jx](kx(nxh+1),-ky(k)) = cu(1,k1,1)
+ ! IDFT[jx](kx(nxh+1), ky(k)) = cu(exy(1,k1,1))
+-         dky = ky(k1)
++         dky = ky(k)   ! was ky(k1): wrong |ky| for kx*ky /= 0
+          at1 = 1.0/(dky*dky + dkx2)
+          zt1 = at1*(dkx*cu(1,k1,1) - dky*cu(2,k1,1))
+          cu(1,k1,1) = cu(1,k1,1) - dkx*zt1
+@@ -1157,12 +1157,14 @@
+ ! IDTF[Ex](kx(1)=0  ,-ky(1)=0) = cmplx(real(exy(1,1,1)),0.0)
+          afdt = adt
+          cu_temp = 0.0
+-!        exy_1_1(1) = zero
+-!        exy_1_1(2) = zero
+-!        exy_1_1(3) = zero
+-!        bxy_1_1(1) = zero
+-!        bxy_1_1(2) = zero
+-!        bxy_1_1(3) = zero
++! the uniform (kx = ky = 0) fields are kept at zero, as documented above
++! (the zeroing had been commented out, leaving exy_1_1, bxy_1_1 undefined)
++         exy_1_1(1) = zero
++         exy_1_1(2) = zero
++         exy_1_1(3) = zero
++         bxy_1_1(1) = zero
++         bxy_1_1(2) = zero
++         bxy_1_1(3) = zero
+ ! kx = nx/2 and ky = 0
+ ! IDFT[Ex](kx(nxh+1),-ky(1)=0)   = cmplx(aimag(exy(1,1,1)),0.0)
+          exy_j1_1(1) = zero
+@@ -1530,13 +1532,11 @@
+          cdt_corr =  s_h
+          cdth_corr = 0.5 * cdt_corr
+ 
+-         cu_temp(1:3) = cmplx(real(cu(1:3,1,1)), 0.0)
+-
+-         exy_corr(1,1:3) = exy_corr(1,1:3) + afdt * cu_temp(1:3)
+-         bxy_corr(1,1:3) = bxy_corr(1,1:3)
++! the uniform (kx = ky = 0) fields are kept at zero, as in MPPMAXWEL2
++! (this mode was driven with the wrong sign, E += dt*J, and grew without bound)
+          zt7 = zero
+          zt8 = zero
+-         zt9 = cmplx(real(exy_corr(1,3)),0.0)
++         zt9 = zero
+ 
+          exy_1_1(1) = zt7
+          exy_1_1(2) = zt8
+@@ -1545,7 +1545,7 @@
+      &                  + zt9*conjg(zt9))
+          zt4 = zero
+          zt5 = zero
+-         zt6 = cmplx( real(bxy_corr(1,3)), 0.0 )
++         zt6 = zero
+          bxy_1_1(1) = zt4
+          bxy_1_1(2) = zt5
+          bxy_1_1(3) = zt6
+diff -ruN final/source/f90/diag.f90 shock6/source/f90/diag.f90
+--- a/source/f90/diag.f90	2026-12-11 21:59:37.509943717 -0800
++++ b/source/f90/diag.f90	2026-12-13 17:26:59.853706468 -0800
+@@ -1176,6 +1176,74 @@
+       end subroutine
+ !
+ !-----------------------------------------------------------------------     
++      !> @brief Adds the macro-particles of one species to a binned longitudinal
++      !> phase space h(x, px), summed over y (no MPI: sum h over ranks afterwards).
++      !>
++      !> @param[in,out] h counts per bin, h(nx, nbp); x bins are the grid cells,
++      !>        px bins span -pmax..pmax
++      !> @param[in] ppart particle array, ppart(idimp, nppmx0, mxyp1); (1) = x,
++      !>        (3) = px
++      !> @param[in] kpic number of particles in each tile
++      !> @param[in] idimp, nppmx0, mxyp1 dimensions of ppart
++      !> @param[in] nx, nbp numbers of x and px bins
++      !> @param[in] dx cell size in x
++      !> @param[in] pmax px range
++      !> @param[in,out] tdiag accumulated diagnostic time
++      !> Added December 2026.
++      subroutine DIAG_PHASE_BIN(h, ppart, kpic, idimp, nppmx0, mxyp1, nx, nbp, &
++                                dx, pmax, tdiag)
++      implicit none
++      integer, intent(in) :: idimp, nppmx0, mxyp1, nx, nbp
++      double precision, dimension(nx,nbp), intent(inout) :: h
++      real, dimension(idimp,nppmx0,mxyp1), intent(in) :: ppart
++      integer, dimension(mxyp1), intent(in) :: kpic
++      real, intent(in) :: dx, pmax
++      real, intent(inout) :: tdiag
++      integer, dimension(4) :: itime
++      double precision :: dtime
++      integer :: tile, l, i, j
++      real :: dpi
++      call dtimer(dtime,itime,-1)
++      dpi = real(nbp) / (2.*pmax)
++      do tile = 1, mxyp1
++         do l = 1, kpic(tile)
++            i = int(ppart(1,l,tile)/dx) + 1
++            j = int((ppart(3,l,tile) + pmax)*dpi) + 1
++            if ((i >= 1) .and. (i <= nx) .and. (j >= 1) .and. (j <= nbp)) &
++               h(i,j) = h(i,j) + 1.d0
++         enddo
++      enddo
++      call dtimer(dtime,itime,1)
++      tdiag = tdiag + real(dtime)
++      end subroutine
++!
++!-----------------------------------------------------------------------
++      !> @brief Writes a binned phase space to a binary stream file:
++      !> int32 nx, nbp; float64 t, xmin, xmax, pmin, pmax; float64 h(nx, nbp)
++      !> (x fastest).  Read in Python with plot_shock.py or numpy.fromfile.
++      !>
++      !> @param[in] fname file name
++      !> @param[in] h counts, h(nx, nbp)
++      !> @param[in] nx, nbp numbers of bins
++      !> @param[in] t time
++      !> @param[in] xmax, pmax ranges (x from 0, px from -pmax)
++      !> Added December 2026.
++      subroutine DIAG_PHASE_WRITE(fname, h, nx, nbp, t, xmax, pmax)
++      implicit none
++      character(len=*), intent(in) :: fname
++      integer, intent(in) :: nx, nbp
++      double precision, dimension(nx,nbp), intent(in) :: h
++      real, intent(in) :: t, xmax, pmax
++      integer :: u
++      open(newunit=u, file=fname, access='stream', form='unformatted', &
++           status='replace')
++      write(u) int(nx,4), int(nbp,4)
++      write(u) dble(t), 0.d0, dble(xmax), dble(-pmax), dble(pmax)
++      write(u) h
++      close(u)
++      end subroutine
++!
++!-----------------------------------------------------------------------
+       !> @brief Stores in the corresponding files the velocity components in the x and
+       !> y-direction of macro-particles versus their position
+       !>
+diff -ruN final/source/f90/input.f90 shock6/source/f90/input.f90
+--- a/source/f90/input.f90	2026-12-11 21:59:55.642775780 -0800
++++ b/source/f90/input.f90	2026-12-13 17:26:59.853315136 -0800
+@@ -100,6 +100,38 @@
+ ! density
+         !> \#density_x, \#density_y: density shape in x (variable x1) and y (variable x2).
+         character(len=2048), public :: density_x, density_y
++! Maxwell solver, current filter and counterstreaming load (December 2026)
++        !> \#psatd: .true. = spectral solver with exact vacuum dispersion
++        !> (MPPMAXWEL2_PSATD, needs FDTD 0 and periodic field boundaries);
++        !> .false. (default) = spectral leap-frog.
++        logical, public          :: psatd = .false.
++        !> \#filter_k: low-pass filter of the current and the charge in Fourier space,
++        !> f = exp(-(kx/(filter_k*kx_max))**8 - (ky/(filter_k*ky_max))**8);
++        !> 0 (default) = no filter.  Typical value for relativistic beams: 0.5.
++        real, public             :: filter_k = 0.
++        !> \#x_collide: particles loaded at x \>= x_collide get the drift
++        !> (-px0, py0, pz0) instead of (px0, py0, pz0), which sets up two
++        !> colliding flows; 0 (default) = the same drift everywhere.
++        real, public             :: x_collide = 0.
++        !> \#tile_density: capacity of the particle tile arrays, as a multiple of
++        !> the largest number of particles per tile at t = 0 (default 1.5).  Raise
++        !> it when the density grows (colliding flows, shocks, compression);
++        !> otherwise the run stops with "mporder2b error: nppmx".
++        real, public             :: tile_density = 1.5
++        !> \#phase_space: write the binned longitudinal phase space (x, px), summed
++        !> over y, of electrons and ions at every dump to
++        !> results/phase_x_px_\<ele|ion\>_\<iteration\>.bin (default .false.).
++        logical, public          :: phase_space = .false.
++        !> \#phase_pmax: px range of the phase space, -phase_pmax..phase_pmax in
++        !> m c (default 0 = 1.5 max(|px0|, 1)).
++        real, public             :: phase_pmax = 0.
++        !> \#phase_np: number of px bins of the phase space (default 400); x is
++        !> binned per cell.
++        integer, public          :: phase_np = 400
++        !> \#Ndiag: stride of the raw particle samples in results/ele_px_vs_xy\<rank\>.dat
++        !> and the like (every Ndiag-th particle slot of each tile); 0 (default) =
++        !> 4**indx - 1, which keeps about one particle per tile.
++        integer, public          :: Ndiag_in = 0
+ ! test charge
+         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
+         real, public 			:: q_test,x1_test,x2_test
+@@ -241,6 +273,23 @@
+ 				density_x = get_line(str(istr+1:))
+ 			case ('#density_y')
+ 				density_y = get_line(str(istr+1:))
++! Maxwell solver, current filter, counterstreaming load (Dec. 2026):
++			case ('#psatd')
++				psatd = get_logical(str(istr+1:))
++			case ('#filter_k')
++				filter_k = get_real(str(istr+1:))
++			case ('#x_collide')
++				x_collide = get_real(str(istr+1:))
++			case ('#tile_density')
++				tile_density = get_real(str(istr+1:))
++			case ('#phase_space')
++				phase_space = get_logical(str(istr+1:))
++			case ('#phase_pmax')
++				phase_pmax = get_real(str(istr+1:))
++			case ('#phase_np')
++				phase_np = get_integer(str(istr+1:))
++			case ('#Ndiag')
++				Ndiag_in = get_integer(str(istr+1:))
+ 
+ ! Test charge (Jan. 2019):
+ 			case ('#q_test')
+diff -ruN final/source/f90/libmpfield2_h.f90 shock6/source/f90/libmpfield2_h.f90
+--- a/source/f90/libmpfield2_h.f90	2026-12-11 21:59:37.510280907 -0800
++++ b/source/f90/libmpfield2_h.f90	2026-12-13 17:26:59.843233283 -0800
+@@ -104,6 +104,24 @@
+ !
+ 	  interface
+          !> @brief Explicit interface to MPPMAXWEL2YEE (source/f77/libmpfield2.f).
++         !> @brief Explicit interface to MPPMAXWEL2_PSATD (source/f77/libmpfield2.f).
++         !> Spectral Maxwell solver with exact vacuum dispersion.
++         subroutine MPPMAXWEL2_PSATD(exy,bxy,exy_corr,bxy_corr,cu,ffc, &
++     &affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)
++         implicit none
++         integer, intent(in) :: nx, ny, kstrt, nyv, kxp, nyhd
++         real, intent(in) :: affp, ci, dt, ax, ay
++         real, intent(inout) :: wf, wm
++         complex, dimension(3,nyv,kxp), intent(inout) :: exy, bxy
++         complex, dimension(3,4) :: exy_corr, bxy_corr
++         complex, dimension(3,nyv,kxp), intent(in) :: cu
++         complex, dimension(nyhd,kxp), intent(in) :: ffc
++         real, dimension(nx+2), intent(in) :: kx
++         real, dimension(ny+2), intent(in) :: ky
++         end subroutine
++      end interface
++!
++      interface
+          subroutine MPPMAXWEL2YEE(exy,bxy,exy_corr,bxy_corr,cu,ffc,&
+      &affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)                   ! M. Touati
+          implicit none
+diff -ruN final/source/f90/modmpfield2.f90 shock6/source/f90/modmpfield2.f90
+--- a/source/f90/modmpfield2.f90	2026-12-11 21:59:37.511635008 -0800
++++ b/source/f90/modmpfield2.f90	2026-12-13 17:26:59.851668847 -0800
+@@ -384,8 +384,10 @@
+       !>        length)
+       !> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+       !>        length)
++      !> @param[in] psatd optional; .true. calls MPPMAXWEL2_PSATD (exact vacuum
++      !>        dispersion) instead of MPPMAXWEL2 when FDTD = 0
+       subroutine mpmaxwel2(exy,bxy,FDTD,exy_corr,bxy_corr,cu,ffc,       &
+-     &                  affp,ci,dt,wf,wm,tfield,nx,ny,kstrt,kx,ky,ax,ay)       ! M. Touati
++     &                  affp,ci,dt,wf,wm,tfield,nx,ny,kstrt,kx,ky,ax,ay,psatd) ! M. Touati
+ ! solves 2-1/2d maxwell's equation for unsmoothed transverse electric
+ ! and magnetic fields
+       implicit none
+@@ -397,8 +399,10 @@
+       complex, dimension(:,:,:), intent(in)    :: cu
+       complex, dimension(:,:), intent(in)      :: ffc
+       real, dimension(:), intent(in)           :: kx, ky                       
++      logical, intent(in), optional            :: psatd
+ ! local data
+       integer :: nyv, kxp, nyhd
++      logical :: use_psatd
+       integer, dimension(4) :: itime
+       double precision :: dtime
+ ! extract dimensions
+@@ -409,16 +413,18 @@
+ ! call low level procedure
+ !      call MPPMAXWEL2(exy,bxy,cu,ffc,affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,   &
+ !     &kxp,nyhd)                                                               
+-	  if (FDTD == 0) then
++      use_psatd = .false.
++      if (present(psatd)) use_psatd = psatd
++	  if ((FDTD == 0) .and. (.not. use_psatd)) then
+ ! old leap-frog
+ !23456789*123456789*123456789*123456789*123456789*123456789*123456789*123456
+        call MPPMAXWEL2(exy, bxy, exy_corr, bxy_corr, cu, ffc,             &
+      &      affp,ci,                                                      &
+       &     dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)      
+-!23456
+-! new PSATD
+-!     call MPPMAXWEL2_PSATD(exy,bxy,exy_corr,bxy_corr,cu,ffc,             &
+-!                   affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)     
++      else if (FDTD == 0) then
++! leap-frog with exact vacuum dispersion (PSATD-like)
++       call MPPMAXWEL2_PSATD(exy,bxy,exy_corr,bxy_corr,cu,ffc,            &
++     &      affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)
+       else if (FDTD > 0) then
+ ! old leap-frog in time, center difference in space
+       call MPPMAXWEL2YEE(exy,bxy,exy_corr,bxy_corr,cu,ffc,               &
+@@ -435,6 +441,123 @@
+       tfield = tfield + real(dtime)
+       end subroutine
+ !
++!-----------------------------------------------------------------------
++      !> @brief Low-pass filter of a complex vector field in Fourier space, used on
++      !> the current (and, through mpfilter2s, on the charge) to damp the numerical
++      !> Cherenkov instability of relativistic beams.
++      !>
++      !> @details Multiplies every Fourier mode by
++      !> f(kx,ky) = exp(-(kx/kcx)**8) * exp(-(ky/kcy)**8), with
++      !> kcx = filter_k*kx(nx/2+1) and kcy = filter_k*ky(ny/2+1), so modes below
++      !> about 0.8*filter_k of the Nyquist wavenumber are kept to better than 1%
++      !> and the highest modes are removed.  The packed kx = 0 / kx = nx/2 column
++      !> (first column of MPI rank 1) is handled mode by mode.  Added December 2026.
++      !>
++      !> @param[in,out] cu complex field in Fourier space, cu(n,nye,kxp), any n
++      !> @param[in] filter_k cut-off as a fraction of the Nyquist wavenumber; \<= 0
++      !>        returns without filtering
++      !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
++      !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
++      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
++      !> @param[in,out] tfield accumulated time spent in the field solver
++      subroutine mpfilter2(cu,filter_k,kx,ky,nx,ny,kstrt,tfield)
++      implicit none
++      integer, intent(in) :: nx, ny, kstrt
++      real, intent(in) :: filter_k
++      real, intent(inout) :: tfield
++      complex, dimension(:,:,:), intent(inout) :: cu
++      real, dimension(:), intent(in) :: kx, ky
++! local data
++      integer :: kxp, nxh, nyh, ny2, joff, kxps, j, k, k1, i
++      real :: kcx, kcy, fx, fxn, fyk
++      integer, dimension(4) :: itime
++      double precision :: dtime
++      if (filter_k <= 0.) return
++      call dtimer(dtime,itime,-1)
++      kxp = size(cu,3)
++      nxh = nx/2
++      nyh = max(1,ny/2)
++      ny2 = ny + 2
++      joff = kxp*(kstrt - 1)
++      kxps = min(kxp,max(0,nxh-joff))
++      kcx = filter_k*kx(nxh+1)
++      kcy = filter_k*ky(nyh+1)
++      fxn = exp(-(kx(nxh+1)/kcx)**8)
++!$OMP PARALLEL DO PRIVATE(j,k,k1,i,fx,fyk)
++      do j = 1, kxps
++         if ((j+joff) > 1) then
++! ordinary column: kx = kx(j+joff), ky >= 0 in rows 1..nyh+1, ky < 0 in rows ny2-k
++            fx = exp(-(kx(j+joff)/kcx)**8)
++            do k = 1, nyh+1
++               fyk = fx*exp(-(ky(k)/kcy)**8)
++               cu(:,k,j) = fyk*cu(:,k,j)
++               if ((k > 1) .and. (k <= nyh)) then
++                  k1 = ny2 - k
++                  cu(:,k1,j) = fyk*cu(:,k1,j)
++               endif
++            enddo
++         else
++! packed column: rows 2..nyh hold kx = 0, rows ny2-k hold kx = nx/2;
++! rows 1 and nyh+1 hold kx = 0 in the real part and kx = nx/2 in the imaginary part
++            do k = 2, nyh
++               k1 = ny2 - k
++               fyk = exp(-(ky(k)/kcy)**8)
++               cu(:,k,j) = fyk*cu(:,k,j)
++               cu(:,k1,j) = fxn*fyk*cu(:,k1,j)
++            enddo
++            do i = 1, size(cu,1)
++               cu(i,1,j) = cmplx(real(cu(i,1,j)),fxn*aimag(cu(i,1,j)))
++            enddo
++            if (ny > 1) then
++               fyk = exp(-(ky(nyh+1)/kcy)**8)
++               do i = 1, size(cu,1)
++                  cu(i,nyh+1,j) = cmplx(fyk*real(cu(i,nyh+1,j)),           &
++     &                                  fxn*fyk*aimag(cu(i,nyh+1,j)))
++               enddo
++            endif
++         endif
++      enddo
++!$OMP END PARALLEL DO
++      call dtimer(dtime,itime,1)
++      tfield = tfield + real(dtime)
++      end subroutine
++!
++!-----------------------------------------------------------------------
++      !> @brief Same low-pass filter as mpfilter2, for a complex scalar field
++      !> (the charge density) in Fourier space, q(nye,kxp).
++      !>
++      !> @details The charge must be filtered with the same f(k) as the current:
++      !> the longitudinal field (from rho) and the magnetic and transverse
++      !> fields (from j) of a relativistic beam cancel to 1/gamma^2 in the
++      !> force, so filtering only j breaks that balance near the cut-off.
++      !> Added December 2026.
++      !>
++      !> @param[in,out] q complex scalar field in Fourier space, q(nye,kxp)
++      !> @param[in] filter_k cut-off as a fraction of the Nyquist wavenumber
++      !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
++      !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
++      !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
++      !> @param[in,out] tfield accumulated time spent in the field solver
++      subroutine mpfilter2s(q,filter_k,kx,ky,nx,ny,kstrt,tfield)
++      implicit none
++      integer, intent(in) :: nx, ny, kstrt
++      real, intent(in) :: filter_k
++      real, intent(inout) :: tfield
++      complex, dimension(:,:), intent(inout) :: q
++      real, dimension(:), intent(in) :: kx, ky
++      complex, dimension(:,:,:), allocatable :: q3
++      if (filter_k <= 0.) return
++      allocate(q3(1,size(q,1),size(q,2)))
++      q3(1,:,:) = q
++      call mpfilter2(q3,filter_k,kx,ky,nx,ny,kstrt,tfield)
++      q = q3(1,:,:)
++      deallocate(q3)
++      end subroutine
++!
+ !-----------------------------------------------------------------------    
+       !> @brief Adds and smooths or copies and smooths complex vector fields in fourier
+       !> space
+diff -ruN final/source/f90/modmpinit2.f90 shock6/source/f90/modmpinit2.f90
+--- a/source/f90/modmpinit2.f90	2026-12-11 21:59:37.512726084 -0800
++++ b/source/f90/modmpinit2.f90	2026-12-13 17:26:59.845383564 -0800
+@@ -163,8 +163,16 @@
+ 	  !> @param[in] densy density profile expression in y (variable x2), evaluated with
+ 	  !>        the m_rvm parser
+ 	  !> @param[in,out] ierr error flag (0 = no error)
++	  !> @param[in] x_flip optional; if present and \> 0, particles loaded at
++	  !>        x \>= x_flip get the drift -vdx instead of vdx (colliding flows)
++	  !>
++	  !> In the relativistic case vtx, vty, vtz are rest-frame thermal momenta
++	  !> (PDISTR2HR needs them equal, or all zero) and the drift is applied as
++	  !> a Lorentz boost of every particle, so a drifting plasma stays
++	  !> isotropic in its own frame.
+ 	  subroutine mpdistr2h(relativity, mass_real,ci, part, edges, npp, nps,&
+-	 &vtx, vty, vtz, vdx, vdy, vdz, npx, npy, nx, ny, ipbc, x, y, densx, densy, ierr)     ! M. Touati
++	 &vtx, vty, vtz, vdx, vdy, vdz, npx, npy, nx, ny, ipbc, x, y, densx, densy, ierr,&
++	 &x_flip)                                                                         ! M. Touati
+ ! calculates initial particle co-ordinates and velocities in 2d
+ ! with uniform density and maxwellian velocity with drift
+       implicit none
+@@ -178,9 +186,14 @@
+       real, dimension(nx+2), intent(in) :: x
+       real, dimension(ny+2), intent(in) :: y
+       character (len=*), intent(in)  :: densx, densy
++      real, intent(in), optional :: x_flip
+ ! local data
+       integer :: idimp, npmax, idps
+       integer i
++      real :: xf, ud, gd, gp, upar
++      real, dimension(3) :: nd
++      xf = 0.
++      if (present(x_flip)) xf = x_flip
+ ! extract dimensions
+       idimp = size(part,1); npmax = size(part,2)
+       idps = size(edges,1)
+@@ -188,11 +201,24 @@
+       if (relativity == 1) then
+       	call PDISTR2HR(ci,mass_real,part,edges,npp,nps,vtx,vty,vtz,0.0,0.0,0.0,&
+        &npx,npy,nx,ny,idimp,npmax,idps,ipbc,x,y,densx,densy,ierr)                          ! M. Touati
+-        do i=nps,npp
+-            part(3,i)=part(3,i)+vdx
+-            part(4,i)=part(4,i)+vdy
+-            part(5,i)=part(5,i)+vdz
+-        enddo
++! the thermal momenta drawn above are those of the plasma REST frame;
++! boost each particle by the drift 4-velocity ud = (vdx,vdy,vdz):
++!   u = u' + n [ (gd - 1) (u'.n) + |ud| g' ],  n = ud/|ud|,
++!   gd = sqrt(1 + |ud|^2/ci^2),  g' = sqrt(1 + |u'|^2/ci^2)
++! (a cold plasma just gets u = ud; simply adding ud to u' would leave
++! the rest-frame distribution anisotropic and drive a spurious Weibel
++! instability for relativistic drifts)
++        ud = sqrt(vdx*vdx + vdy*vdy + vdz*vdz)
++        if (ud > 0.) then
++           gd = sqrt(1. + (ud/ci)**2)
++           do i=nps,npp
++              nd(1) = vdx/ud; nd(2) = vdy/ud; nd(3) = vdz/ud
++              if ((xf > 0.) .and. (part(1,i) >= xf)) nd(1) = -nd(1)
++              gp = sqrt(1. + (part(3,i)**2 + part(4,i)**2 + part(5,i)**2)/ci**2)
++              upar = part(3,i)*nd(1) + part(4,i)*nd(2) + part(5,i)*nd(3)
++              part(3:5,i) = part(3:5,i) + nd*((gd - 1.)*upar + ud*gp)
++           enddo
++        endif
+       else
+ !      call PDISTR2H(part,edges,npp,nps,vtx,vty,vtz,vdx,vdy,vdz,npx,npy, &
+ !     &nx,ny,idimp,npmax,idps,ipbc,ierr)                                       ! M. Touati
+diff -ruN final/source/f90/upic-emma.f90 shock6/source/f90/upic-emma.f90
+--- a/source/f90/upic-emma.f90	2026-12-11 21:59:55.642833433 -0800
++++ b/source/f90/upic-emma.f90	2026-12-13 17:26:59.854129063 -0800
+@@ -328,6 +328,10 @@
+       real    :: dphtime
+       integer :: Ndiag
+       logical :: store_cond
++! binned phase space work arrays (added December 2026)
++      double precision, dimension(:,:), allocatable :: hps, wps
++      real :: pmax_ps
++      character(len=8) :: cps
+       real, dimension(:,:), allocatable :: part_temp
+ ! data needed to diagnose physical quantities in Fourier space
+       integer :: modesx, modesy, modesxpd, modesyd
+@@ -400,6 +404,7 @@
+       		vz0 = pz0
+       end select
+       Ndiag = (4**indx) - 1
++      if (Ndiag_in > 0) Ndiag = Ndiag_in
+ ! initialize scalars for standard code
+ ! np = total number of particles in simulation
+       np =  dble(npx)*dble(npy)
+@@ -525,6 +530,9 @@
+       allocate(pixyze(ndim,nxe,nypmx))
+       allocate(exyz(ndim,nye,kxp),bxyz(ndim,nye,kxp))
+       allocate(exyz_corr(4,ndim), bxyz_corr(4,ndim) )
++! they were left unset; MPPMAXWEL2_PSATD reads them, so psatd runs blew up
++! on the first step wherever new memory was not already zero
++      exyz_corr = cmplx(0.,0.); bxyz_corr = cmplx(0.,0.)
+       allocate(qt(nye,kxp),fxyt(ndim,nye,kxp))
+       allocate(cut(ndim,nye,kxp),bxyt(ndim,nye,kxp))
+       allocate(ffc(nyh,kxp),mixup(nxhy),sct(nxyh))
+@@ -578,6 +586,9 @@
+ ! Initialize Diagnostics for HDF5/OpenPMD
+       call p%new()
+       pp => p
++! the openPMD writer's init_parallel calls omp_set_num_threads(1), which
++! silently ran every OpenMP loop on one thread: restore the count INIT_OMP chose
++      call SETNTHSIZE(GETNTHSIZE())
+ ! OpenPMD
+ !	
+ ! Variables needed to unpack array containing Fourier quantities ( M. Touati )
+@@ -599,6 +610,17 @@
+       dt = dt / sqrt(((1./delta(1)**2.)+(1./delta(2)**2.)))
+ ! Allocate pml arrays and set up coefficients needed to computed the PML equations and
+ ! modification of the CFL condition for solving the PML equations
++! check the solver options
++      if (psatd .and. ((FDTD /= 0) .or. (BCx == 0) .or. (BCy == 0))) then
++         if (kstrt == 1) write (*,*) 'psatd needs FDTD 0 and periodic fields (BCx = BCy = 1)'
++         call PPEXIT()
++         stop
++      endif
++      if (kstrt == 1) then
++         if (psatd) write (*,*) 'Maxwell solver: spectral with exact vacuum dispersion (psatd)'
++         if (filter_k > 0.) write (*,*) 'current filter: filter_k = ', filter_k
++         if (x_collide > 0.) write (*,*) 'colliding flows: drift reversed for x >= ', x_collide
++      endif
+ 	  if ((BCx == 0) .or. (BCy == 0)) then
+ 	  	  call setup_pml(sigma,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
+ 	  	                 ax,ay,dt,x,yp,delta,L_PML,n_cond_PML,ci,&
+@@ -633,7 +655,7 @@
+       ierr = 0
+       if (plasma) then
+       call mpdistr2h(relativity,me_real,ci,part,edges,npp,nps,vtx,vty,vtz,vx0,vy0,vz0,npx,npy,&
+-     		        &nx,ny,ipbc,x,y,density_x,density_y,ierr)
++     		        &nx,ny,ipbc,x,y,density_x,density_y,ierr,x_flip=x_collide)
+       end if
+       write(*,*)'initialize electrons -- done '
+ ! check for macro electrons initialization error
+@@ -649,7 +671,7 @@
+       	npsi = 1
+         nppi = 0
+       	call mpdistr2h(relativity,mi_real,ci,parti,edges,nppi,npsi,vtxi,vtyi,vtzi,vx0i,vy0i,vz0i,npx,npy,&
+-                      &nx,ny,ipbc,x,y,density_x,density_y,ierr)
++                      &nx,ny,ipbc,x,y,density_x,density_y,ierr,x_flip=x_collide)
+ ! check for macro ions initialization error
+      	if (ierr /= 0) then
+         	if (kstrt==1) then
+@@ -664,7 +686,7 @@
+       irc = 0
+       call mpdblkp2(part,kpic,npp,noff,nppmx,mx,my,mx1,delta,irc)
+ ! allocate vector macro electrons data
+-      nppmx0 = (1.0 + xtras)*nppmx + 10
++      nppmx0 = max(1.0 + xtras, tile_density)*nppmx + 10
+       ntmaxp = xtras*nppmx
+       npbmx = xtras*nppmx
+       nbmaxp = 0.25*mx1*npbmx
+@@ -687,7 +709,7 @@
+ 	  if (movion) then
+       	call mpdblkp2(parti,kpici,nppi,noff,nppmxi,mx,my,mx1,delta,irc)
+ ! allocate vector macro ions data
+-      	nppmx0i = (1.0 + xtras)*nppmxi + 10
++      	nppmx0i = max(1.0 + xtras, tile_density)*nppmxi + 10
+       	ntmaxpi = xtras*nppmxi
+       	npbmxi  = xtras*nppmxi
+       	nbmaxpi = 0.25*mx1*npbmxi
+@@ -862,6 +884,8 @@
+ !    &   gridGlobalOffset=(/0.0d0, 0.0d0/),&
+ !    &   position=(/0.0,0.0/))
+          call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
++! ion (positron) charge and current; jx, jy, jz used to be the transverse
++! part of the TOTAL current of the previous step (cu_diag), mislabelled
+       if (movion) then 
+          do ix=1,nx
+              do iy=1,nyp
+@@ -876,7 +900,7 @@
+          call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
+       do ix=1,nx
+              do iy=1,nyp
+-                 sfield(ix,iy) = cu_diag(1,ix,iy)
++                 sfield(ix,iy) = cui(1,ix,iy)
+               end do
+          end do
+          call file%new(iter=ntime, basePath='MS', axisLabels=(/'x','y'/), &
+@@ -888,7 +912,7 @@
+          call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
+       do ix=1,nx
+              do iy=1,nyp
+-                 sfield(ix,iy) = cu_diag(2,ix,iy)
++                 sfield(ix,iy) = cui(2,ix,iy)
+               end do
+          end do
+          call file%new(iter=ntime, basePath='MS', axisLabels=(/'x','y'/), &
+@@ -900,7 +924,7 @@
+          call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
+          do ix=1,nx
+              do iy=1,nyp
+-                 sfield(ix,iy) = cu_diag(3,ix,iy)
++                 sfield(ix,iy) = cui(3,ix,iy)
+               end do
+          end do
+          call file%new(iter=ntime, basePath='MS', axisLabels=(/'x','y'/), &
+@@ -973,6 +997,9 @@
+       isign = -1
+       call wmpfft2r(qtot,qt,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
+      &kstrt,nvp,kyp,ny,nterf,ierr)
++! filter the charge with the same f(k) as the current (keeps the electric
++! and magnetic forces on a relativistic beam consistent)
++      if (filter_k > 0.) call mpfilter2s(qt,filter_k,kx,ky,nx,ny,kstrt,tfield)
+ !
+ ! transform current to fourier space with OpenMP:
+ ! updates cut, nterf, and ierr, modifies cut
+@@ -994,6 +1021,8 @@
+ !
+ ! take transverse part of current with OpenMP: updates cut
+       call mpcuperp2(cut,FDTD,tfield,nx,ny,kstrt,kx,ky)
++! low-pass filter of the current (numerical Cherenkov mitigation)
++      if (filter_k > 0.) call mpfilter2(cut,filter_k,kx,ky,nx,ny,kstrt,tfield)
+ 
+       isign = 1
+       cut_diag = cut
+@@ -1043,7 +1072,7 @@
+        	 else
+ ! periodic boundary conditions case
+          	call mpmaxwel2(exyz,bxyz,FDTD,exyz_corr,bxyz_corr,cut,ffc,&
+-         	               affp,ci,dt,wf,wm,tfield,nx,ny,kstrt,kx,ky,ax,ay)
++         	               affp,ci,dt,wf,wm,tfield,nx,ny,kstrt,kx,ky,ax,ay,psatd=psatd)
+      	 endif
+       endif
+ !
+@@ -1264,6 +1293,29 @@
+         		call DIAG_PART(N_ion_px_vs_xy, N_ion_py_vs_xy, N_ion_pz_vs_xy, &
+                                nppi, idimp, nppmx0i, mxyp1, Ndiag, de, phtime, pparti, tdiag)
+         	end if
++! binned longitudinal phase space (x, px) of each species, summed over y
++! and over the MPI ranks; rank 1 writes it (added December 2026)
++            if (phase_space) then
++               pmax_ps = phase_pmax
++               if (pmax_ps <= 0.) pmax_ps = 1.5*max(abs(vx0), 1.)
++               allocate(hps(nx,phase_np), wps(nx,phase_np))
++               write(cps,'(i8.8)') ntime
++               hps = 0.d0
++               call DIAG_PHASE_BIN(hps, ppart, kpic, idimp, nppmx0, mxyp1, nx, &
++                                   phase_np, delta(1), pmax_ps, tdiag)
++               call PPDSUM(hps, wps, nx*phase_np)
++               if (kstrt == 1) call DIAG_PHASE_WRITE('results/phase_x_px_ele_'//cps//'.bin', &
++                                  hps, nx, phase_np, phtime, nx*delta(1), pmax_ps)
++               if (movion) then
++                  hps = 0.d0
++                  call DIAG_PHASE_BIN(hps, pparti, kpici, idimp, nppmx0i, mxyp1, nx, &
++                                      phase_np, delta(1), pmax_ps, tdiag)
++                  call PPDSUM(hps, wps, nx*phase_np)
++                  if (kstrt == 1) call DIAG_PHASE_WRITE('results/phase_x_px_ion_'//cps//'.bin', &
++                                     hps, nx, phase_np, phtime, nx*delta(1), pmax_ps)
++               end if
++               deallocate(hps, wps)
++            end if
+       	end if
+      end if
+ !
+diff -ruN final/documentation/input_deck.md shock6/documentation/input_deck.md
+--- a/documentation/input_deck.md	2026-12-11 22:00:11.487073998 -0800
++++ b/documentation/input_deck.md	2026-12-13 17:26:59.864827235 -0800
+@@ -15,6 +15,8 @@
+ |---|---|---|
+ | `N_threads` | integer | OpenMP threads per MPI process (0 = all available) |
+ | `FDTD` | integer | 0 = spectral Maxwell solver; N (even) = emulate an N-th order finite-difference (Yee) scheme |
++| `psatd` | logical | with `FDTD 0`: spectral solver with exact vacuum dispersion ω = ck (no light-speed error, no vacuum time-step limit); needs periodic fields (`BCx 1`, `BCy 1`).  Default `.false.` (spectral leap-frog).  It does not by itself remove the numerical Cherenkov instability: combine it with `filter_k` |
++| `filter_k` | real | low-pass filter of the current and the charge in Fourier space, f = exp(−(k<sub>x</sub>/k<sub>cx</sub>)<sup>8</sup> − (k<sub>y</sub>/k<sub>cy</sub>)<sup>8</sup>) with k<sub>c</sub> = `filter_k` × Nyquist; modes below ~0.8 k<sub>c</sub> are kept to 1%.  0 = off (default); 0.5 for relativistic beams |
+ | `cfl` | real | time step as a fraction of the stability limit, dt = cfl × (2/π or 1) × (1/c) / √(1/Δx² + 1/Δy²); further reduced when a PML is used |
+ | `relativistic` | logical | relativistic push and Maxwell-Juttner loading; must be `.true.` (the non-relativistic loader crashes) |
+ | `moving_ions` | logical | load and push one mobile ion species; otherwise the ions are a uniform neutralizing background |
+@@ -36,8 +38,14 @@
+ | `den_me` | real | real electrons per macro electron (scales the macro charge and mass, not the physics) |
+ | `NpicX`, `NpicY` | real | macro electrons per cell in x and y, averaged over the box |
+ | `param` | real | v<sub>Te</sub>/c, used only for `units ES` |
+-| `ptx`, `pty`, `ptz` | real | thermal momenta in m<sub>e</sub>c (relativistic); must be equal for the Maxwell-Juttner loader |
+-| `px0`, `py0`, `pz0` | real | drift momenta |
++| `ptx`, `pty`, `ptz` | real | thermal momenta in m<sub>e</sub>c (relativistic), in the rest frame of the drifting plasma; must be equal (or all 0) for the Maxwell-Juttner loader |
++| `px0`, `py0`, `pz0` | real | drift 4-velocity γv/c (relativistic); applied as a Lorentz boost of each particle, so a drifting plasma stays isotropic in its own frame |
++| `x_collide` | real | if \> 0, particles loaded at x ≥ `x_collide` get the drift (−px0, py0, pz0): two colliding flows.  0 = off (default) |
++| `tile_density` | real | capacity of the particle tile arrays as a multiple of the initial maximum per tile (default 1.5).  Raise it when the density grows (colliding flows, shocks); otherwise the run stops with `mporder2b error: nppmx` |
++| `phase_space` | logical | write the binned longitudinal phase space (x, p<sub>x</sub>), summed over y, of electrons and ions at every dump to `results/phase_x_px_<ele|ion>_<iteration>.bin` (int32 nx, n<sub>p</sub>; float64 t, x<sub>min</sub>, x<sub>max</sub>, p<sub>min</sub>, p<sub>max</sub>; float64 counts, x fastest).  Default `.false.` |
++| `phase_pmax` | real | p<sub>x</sub> range of the phase space, −phase_pmax … phase_pmax (m c); 0 (default) = 1.5 max(\|px0\|, 1) |
++| `phase_np` | integer | number of p<sub>x</sub> bins (default 400); x is binned per cell |
++| `Ndiag` | integer | stride of the raw particle samples in `results/ele_px_vs_xy<rank>.dat` and the like; 0 (default) = 4<sup>indx</sup> − 1, about one particle per tile |
+ 
+ ## Laser (antenna)
+ 
+diff -ruN final/documentation/mainpage.md shock6/documentation/mainpage.md
+--- a/documentation/mainpage.md	2026-12-11 21:59:55.643841575 -0800
++++ b/documentation/mainpage.md	2026-12-13 17:26:59.864886876 -0800
+@@ -9,6 +9,7 @@
+ 
+ - @ref input_deck : every input keyword and its meaning
+ - @ref example_laser : a laser launched into a uniform plasma, with the fixes it needs
++- @ref example_shock : a relativistic pair shock from colliding γ = 20 flows (psatd + current filter)
+ - program upic_emma : the structure of a time step
+ 
+ ## Building
+--- a/Doxyfile	2026-12-11 21:59:37.212503574 -0800
++++ b/Doxyfile	2026-12-13 17:26:59.866407817 -0800
+@@ -744,7 +744,7 @@
+ # spaces.
+ # Note: If this tag is empty the current directory is searched.
+ 
+-INPUT                  = documentation/mainpage.md documentation/input_deck.md examples/laser-uniform-plasma/README.md source
++INPUT                  = documentation/mainpage.md documentation/input_deck.md examples/laser-uniform-plasma/README.md examples/relativistic-shock/README.md source
+ # This tag can be used to specify the character encoding of the source files
+ # that doxygen parses. Internally doxygen uses the UTF-8 encoding. Doxygen uses
+ # libiconv (or the iconv built into libc) for the transcoding. See the libiconv

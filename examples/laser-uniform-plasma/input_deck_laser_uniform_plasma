@@ -23,8 +23,8 @@
 #      k = sqrt(omega0^2 - n) = sqrt(9 - 2) = 2.646 (vacuum: k = 3)
 #      v_group = k/omega0 = 0.882 c
 #
-# Requires the plasma-loading fixes in upic-emma-plasma-fixes.patch
-# (see README.md in this folder).
+# Requires the December 2026 source fixes (applied in this repository;
+# see upic-emma-plasma-fixes.patch and README.md in this folder).
 #
 # Only lines of the form "#keyword value" (no space after '#') are read.
 #
@@ -186,8 +186,8 @@
 #                          Density profile                            #
 #######################################################################
 #
-# x1 = x, x2 = y.  step(u) = 1 for u >= 0.  'if' with '&&' does not
-# parse; use products of step() instead.  Keep the shape in [0,1].
+# x1 = x, x2 = y.  step(u) = 1 for u >= 0; if(cond, a, b) also works.
+# Keep the shape in [0,1].
 #
 #density_x step(x1-20.0)*step(71.2-x1)
 #density_y 1.0

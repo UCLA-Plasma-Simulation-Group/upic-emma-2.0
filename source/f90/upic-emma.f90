@@ -69,11 +69,9 @@
       !>
       !> Output is written when mod(phtime, Delta_t_diag) \< dt and at the last step.
       !>
-      !> @warning The version on the master branch is configured for a single test
-      !> charge: the plasma loading call (mpdistr2h) is commented out, np = 1, qbme = 0
-      !> and the fields are set to 0 before the push.
-      !> examples/laser-uniform-plasma/upic-emma-plasma-fixes.patch restores plasma
-      !> loading (see @ref example_laser).
+      !> @note Plasma loading (mpdistr2h) runs when plasma = .true.; the single
+      !> test-charge set-up used during development (np = 1, qbme = 0, fields zeroed
+      !> before the push) was removed in December 2026 (see @ref example_laser).
       program upic_emma
       use upic_m_parameters
       use modmpinit2
@@ -330,6 +328,10 @@
       real    :: dphtime
       integer :: Ndiag
       logical :: store_cond
+! binned phase space work arrays (added December 2026)
+      double precision, dimension(:,:), allocatable :: hps, wps
+      real :: pmax_ps
+      character(len=8) :: cps
       real, dimension(:,:), allocatable :: part_temp
 ! data needed to diagnose physical quantities in Fourier space
       integer :: modesx, modesy, modesxpd, modesyd
@@ -402,21 +404,18 @@
       		vz0 = pz0
       end select
       Ndiag = (4**indx) - 1
+      if (Ndiag_in > 0) Ndiag = Ndiag_in
 ! initialize scalars for standard code
 ! np = total number of particles in simulation
       np =  dble(npx)*dble(npy)
-      if (test_charge) then
-          np = np + 1
-      endif
 ! nx/ny = number of grid points in x/y direction
       nx = 2**indx; ny = 2**indy; nxh = nx/2; nyh = max(1,ny/2)
       nxe = nx + 2; nye = ny + 2; nxeh = nxe/2; nnxe = ndim*nxe
       nxyh = max(nx,ny)/2; nxhy = max(nxh,ny)
 ! mx1 = number of tiles in x direction
       mx1 = (nx - 1)/mx + 1
-! test charge case
-      np = 1
-      affp = 1.0/(delta(1)*delta(2))
+! regular normalization (plasma): affp = (number of cells) / (number of macro electrons)
+      affp = dble(nx)*dble(ny)/np
 !     affp = dble(nx)*dble(ny)
 ! regular normalization
 !     affp = dble(nx)*dble(ny)/np
@@ -427,9 +426,7 @@
       volume = delta(1) * delta(2) * 1.
       affp = affp*volume
 ! Modification of affp for higher than 1 electron per macro electron ( M Touati )
-! original
-!	  affp = affp / den_me
-! test charge --> nothing
+	  affp = affp / den_me
 
 ! DEBUG
       write(*,*) 'after normalization'
@@ -444,15 +441,11 @@
 	  me_real  = 1.
 	  me       = den_me * me_real
 	  qbme     = qme / me
-	  qbme     = 0.0
 	  di       = den_me / Z_ion
 	  qmi_real = Z_ion
 	  qmi      = di * qmi_real
 	  mi_real  = A_ion * Atomic_mass_unit
 	  mi       = di * mi_real
-! test charge
-	  qme      = qme_real
-	  me       = me_real
       qbmi     = qmi / mi
       if (movion) then
         	vtxi = vtx / sqrt(mi_real) ! vtx,y,z are thermal velocities if relativity == 0
@@ -537,6 +530,9 @@
       allocate(pixyze(ndim,nxe,nypmx))
       allocate(exyz(ndim,nye,kxp),bxyz(ndim,nye,kxp))
       allocate(exyz_corr(4,ndim), bxyz_corr(4,ndim) )
+! they were left unset; MPPMAXWEL2_PSATD reads them, so psatd runs blew up
+! on the first step wherever new memory was not already zero
+      exyz_corr = cmplx(0.,0.); bxyz_corr = cmplx(0.,0.)
       allocate(qt(nye,kxp),fxyt(ndim,nye,kxp))
       allocate(cut(ndim,nye,kxp),bxyt(ndim,nye,kxp))
       allocate(ffc(nyh,kxp),mixup(nxhy),sct(nxyh))
@@ -590,6 +586,9 @@
 ! Initialize Diagnostics for HDF5/OpenPMD
       call p%new()
       pp => p
+! the openPMD writer's init_parallel calls omp_set_num_threads(1), which
+! silently ran every OpenMP loop on one thread: restore the count INIT_OMP chose
+      call SETNTHSIZE(GETNTHSIZE())
 ! OpenPMD
 !	
 ! Variables needed to unpack array containing Fourier quantities ( M. Touati )
@@ -611,6 +610,17 @@
       dt = dt / sqrt(((1./delta(1)**2.)+(1./delta(2)**2.)))
 ! Allocate pml arrays and set up coefficients needed to computed the PML equations and
 ! modification of the CFL condition for solving the PML equations
+! check the solver options
+      if (psatd .and. ((FDTD /= 0) .or. (BCx == 0) .or. (BCy == 0))) then
+         if (kstrt == 1) write (*,*) 'psatd needs FDTD 0 and periodic fields (BCx = BCy = 1)'
+         call PPEXIT()
+         stop
+      endif
+      if (kstrt == 1) then
+         if (psatd) write (*,*) 'Maxwell solver: spectral with exact vacuum dispersion (psatd)'
+         if (filter_k > 0.) write (*,*) 'current filter: filter_k = ', filter_k
+         if (x_collide > 0.) write (*,*) 'colliding flows: drift reversed for x >= ', x_collide
+      endif
 	  if ((BCx == 0) .or. (BCy == 0)) then
 	  	  call setup_pml(sigma,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
 	  	                 ax,ay,dt,x,yp,delta,L_PML,n_cond_PML,ci,&
@@ -642,23 +652,11 @@
 ! test charge
 ! 
       npp = 0
-! XX
-      p0 = 1000
-      gamma0 = sqrt(1 + p0*p0)
-      beta0 = sqrt(1 - 1.0/(gamma0*gamma0))
-      if(idproc .eq. 0) then
-          part(1,1) = delta(1) * nx /2.0
-          part(2,1) = delta(2) * nyp/32.0
-          part(3,1) = 0.0
-          part(4,1) = p0
-          part(5,1) = 0.0
-          npp = 1
-          ierr = 0
+      ierr = 0
+      if (plasma) then
+      call mpdistr2h(relativity,me_real,ci,part,edges,npp,nps,vtx,vty,vtz,vx0,vy0,vz0,npx,npy,&
+     		        &nx,ny,ipbc,x,y,density_x,density_y,ierr,x_flip=x_collide)
       end if
-! XX
-      write(*,*) part(1,1),part(2,1),part(3,1),part(4,1),part(5,1)
-      ! call mpdistr2h(relativity,me_real,ci,part,edges,npp,nps,vtx,vty,vtz,vx0,vy0,vz0,npx,npy,&
-      !		        &nx,ny,ipbc,x,y,density_x,density_y,ierr)
       write(*,*)'initialize electrons -- done '
 ! check for macro electrons initialization error
       if (ierr /= 0) then
@@ -672,17 +670,8 @@
       if (movion) then 
       	npsi = 1
         nppi = 0
-      !	call mpdistr2h(relativity,mi_real,ci,parti,edges,nppi,npsi,vtxi,vtyi,vtzi,vx0i,vy0i,vz0i,npx,npy,&
-      !                &nx,ny,ipbc,x,y,density_x,density_y,ierr)
-      if(idproc .eq. 0) then
-          parti(1,1) = delta(1) * nx /2.0
-          parti(2,1) = delta(2) * nyp/32.0
-          parti(3,1) = 0.0
-          parti(4,1) = 0.0
-          parti(5,1) = 0.0
-          nppi = 1
-          ierr = 0
-      end if
+      	call mpdistr2h(relativity,mi_real,ci,parti,edges,nppi,npsi,vtxi,vtyi,vtzi,vx0i,vy0i,vz0i,npx,npy,&
+                      &nx,ny,ipbc,x,y,density_x,density_y,ierr,x_flip=x_collide)
 ! check for macro ions initialization error
      	if (ierr /= 0) then
         	if (kstrt==1) then
@@ -697,7 +686,7 @@
       irc = 0
       call mpdblkp2(part,kpic,npp,noff,nppmx,mx,my,mx1,delta,irc)
 ! allocate vector macro electrons data
-      nppmx0 = (1.0 + xtras)*nppmx + 10
+      nppmx0 = max(1.0 + xtras, tile_density)*nppmx + 10
       ntmaxp = xtras*nppmx
       npbmx = xtras*nppmx
       nbmaxp = 0.25*mx1*npbmx
@@ -720,7 +709,7 @@
 	  if (movion) then
       	call mpdblkp2(parti,kpici,nppi,noff,nppmxi,mx,my,mx1,delta,irc)
 ! allocate vector macro ions data
-      	nppmx0i = (1.0 + xtras)*nppmxi + 10
+      	nppmx0i = max(1.0 + xtras, tile_density)*nppmxi + 10
       	ntmaxpi = xtras*nppmxi
       	npbmxi  = xtras*nppmxi
       	nbmaxpi = 0.25*mx1*npbmxi
@@ -895,6 +884,8 @@
 !    &   gridGlobalOffset=(/0.0d0, 0.0d0/),&
 !    &   position=(/0.0,0.0/))
          call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
+! ion (positron) charge and current; jx, jy, jz used to be the transverse
+! part of the TOTAL current of the previous step (cu_diag), mislabelled
       if (movion) then 
          do ix=1,nx
              do iy=1,nyp
@@ -909,7 +900,7 @@
          call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
       do ix=1,nx
              do iy=1,nyp
-                 sfield(ix,iy) = cu_diag(1,ix,iy)
+                 sfield(ix,iy) = cui(1,ix,iy)
               end do
          end do
          call file%new(iter=ntime, basePath='MS', axisLabels=(/'x','y'/), &
@@ -921,7 +912,7 @@
          call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
       do ix=1,nx
              do iy=1,nyp
-                 sfield(ix,iy) = cu_diag(2,ix,iy)
+                 sfield(ix,iy) = cui(2,ix,iy)
               end do
          end do
          call file%new(iter=ntime, basePath='MS', axisLabels=(/'x','y'/), &
@@ -933,7 +924,7 @@
          call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
          do ix=1,nx
              do iy=1,nyp
-                 sfield(ix,iy) = cu_diag(3,ix,iy)
+                 sfield(ix,iy) = cui(3,ix,iy)
               end do
          end do
          call file%new(iter=ntime, basePath='MS', axisLabels=(/'x','y'/), &
@@ -983,20 +974,19 @@
             call LaunchLaser(cutot,bxyze,wl,x,yp,affp,delta,ci,dt,phtime,L_PML,theta,polardir,tlaunch,FWHMt,&
                            FWHMs,xfocal,yfocal,omega0,a0,BCx,BCy,nx,nyp,nxe,nypmx,ntime,propdir,shape,laserpulse)
             ! copy guard cells with OpenMP: updates fxyze, bxyze
-            call wmpncguard2(fxyze,nyp,tguard,nx,kstrt,nvp)
-            call wmpncguard2(bxyze,nyp,tguard,nx,kstrt,nvp)
-            ! ! transform E-M fields to Fourier space with OpenMP:
-            ! isign = -1
-            call wmpfft2rn(fxyze,exyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
-                &indy,kstrt,nvp,kyp,ny,nterf,ierr)
-            call wmpfft2rn(bxyze,bxyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
-                &indy,kstrt,nvp,kyp,ny,nterf,ierr)
-    !       ! Filter laser fields and add it to the electromagnetic fields with OpenMP:
-         !  isign = 1
-            call mpemfield2(exyz,exyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
-            call mpemfield2(bxyz,bxyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
-            exyz = exyz + exyzl
-            bxyz = bxyz + bxyzl
+            ! The antenna is a current sheet added to cutot by LaunchLaser;
+            ! the field-injection path below is left disabled (as before the
+            ! test-charge work).
+    !       call wmpncguard2(fxyze,nyp,tguard,nx,kstrt,nvp)
+    !       call wmpncguard2(bxyze,nyp,tguard,nx,kstrt,nvp)
+    !       call wmpfft2rn(fxyze,exyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
+    !           &indy,kstrt,nvp,kyp,ny,nterf,ierr)
+    !       call wmpfft2rn(bxyze,bxyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
+    !           &indy,kstrt,nvp,kyp,ny,nterf,ierr)
+    !       call mpemfield2(exyz,exyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
+    !       call mpemfield2(bxyz,bxyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
+    !       exyz = exyz + exyzl
+    !       bxyz = bxyz + bxyzl
         end if
 
 
@@ -1007,6 +997,9 @@
       isign = -1
       call wmpfft2r(qtot,qt,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
      &kstrt,nvp,kyp,ny,nterf,ierr)
+! filter the charge with the same f(k) as the current (keeps the electric
+! and magnetic forces on a relativistic beam consistent)
+      if (filter_k > 0.) call mpfilter2s(qt,filter_k,kx,ky,nx,ny,kstrt,tfield)
 !
 ! transform current to fourier space with OpenMP:
 ! updates cut, nterf, and ierr, modifies cut
@@ -1028,7 +1021,8 @@
 !
 ! take transverse part of current with OpenMP: updates cut
       call mpcuperp2(cut,FDTD,tfield,nx,ny,kstrt,kx,ky)
-      write(*,*) 'DC Current=', cut(2,1,1)
+! low-pass filter of the current (numerical Cherenkov mitigation)
+      if (filter_k > 0.) call mpfilter2(cut,filter_k,kx,ky,nx,ny,kstrt,tfield)
 
       isign = 1
       cut_diag = cut
@@ -1078,7 +1072,7 @@
        	 else
 ! periodic boundary conditions case
          	call mpmaxwel2(exyz,bxyz,FDTD,exyz_corr,bxyz_corr,cut,ffc,&
-         	               affp,ci,dt,wf,wm,tfield,nx,ny,kstrt,kx,ky,ax,ay)
+         	               affp,ci,dt,wf,wm,tfield,nx,ny,kstrt,kx,ky,ax,ay,psatd=psatd)
      	 endif
       endif
 !
@@ -1086,7 +1080,6 @@
       we = we * volume
       wf = wf * volume
       wm = wm * volume
-      write(*,*)'TIME = ',n,we,wf,wm
 
 !
 ! calculate longitudinal force/charge in fourier space with OpenMP:
@@ -1262,8 +1255,6 @@
 ! updates ppart and wke, and possibly ncl, ihole, irc
     	wke = 0.0
 !	write(*,*)' BEFORE PUSH we, CHARGE, npp, test charge =', we, qbme, npp, ppart(:,1,265)
-        fxyze = 0.0
-        bxyze = 0.0
      	call wmpbpush2(ppart,fxyze,bxyze,kpic,ncl,ihole,noff,nyp,qbme,dt, &
     				  &dth,ci,wke,tpush,nx,ny,mx,my,mx1,ipbc,relativity,list,x,y,delta,  &
     				  &irc)   
@@ -1302,6 +1293,29 @@
         		call DIAG_PART(N_ion_px_vs_xy, N_ion_py_vs_xy, N_ion_pz_vs_xy, &
                                nppi, idimp, nppmx0i, mxyp1, Ndiag, de, phtime, pparti, tdiag)
         	end if
+! binned longitudinal phase space (x, px) of each species, summed over y
+! and over the MPI ranks; rank 1 writes it (added December 2026)
+            if (phase_space) then
+               pmax_ps = phase_pmax
+               if (pmax_ps <= 0.) pmax_ps = 1.5*max(abs(vx0), 1.)
+               allocate(hps(nx,phase_np), wps(nx,phase_np))
+               write(cps,'(i8.8)') ntime
+               hps = 0.d0
+               call DIAG_PHASE_BIN(hps, ppart, kpic, idimp, nppmx0, mxyp1, nx, &
+                                   phase_np, delta(1), pmax_ps, tdiag)
+               call PPDSUM(hps, wps, nx*phase_np)
+               if (kstrt == 1) call DIAG_PHASE_WRITE('results/phase_x_px_ele_'//cps//'.bin', &
+                                  hps, nx, phase_np, phtime, nx*delta(1), pmax_ps)
+               if (movion) then
+                  hps = 0.d0
+                  call DIAG_PHASE_BIN(hps, pparti, kpici, idimp, nppmx0i, mxyp1, nx, &
+                                      phase_np, delta(1), pmax_ps, tdiag)
+                  call PPDSUM(hps, wps, nx*phase_np)
+                  if (kstrt == 1) call DIAG_PHASE_WRITE('results/phase_x_px_ion_'//cps//'.bin', &
+                                     hps, nx, phase_np, phtime, nx*delta(1), pmax_ps)
+               end if
+               deallocate(hps, wps)
+            end if
       	end if
      end if
 !

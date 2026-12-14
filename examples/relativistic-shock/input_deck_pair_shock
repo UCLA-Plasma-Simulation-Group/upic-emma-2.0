@@ -1,0 +1,217 @@
+#######################################################################
+#######################################################################
+##                                                                   ##
+##   UPIC-EMMA EXAMPLE : RELATIVISTIC PAIR SHOCK (COLLIDING SLABS)    ##
+##                                                                   ##
+#######################################################################
+#######################################################################
+#
+# Two cold electron-positron plasmas stream toward each other with
+# Lorentz factor gamma0 = 20 each (simulation = center-of-momentum
+# frame).  Plasma left of x_collide drifts along +x, plasma right of
+# it along -x.  They interpenetrate at the middle of the box, the
+# Weibel (current filamentation) instability grows, saturates, and the
+# magnetic turbulence isotropizes the flows and forms two shocks that
+# move outward from the middle.
+#
+#   x = 0 .................... 512 .................... 1024
+#       |  pairs, u = +19.975  |  pairs, u = -19.975   |
+#       |    ------------>     |     <------------     |
+#                          x_collide
+#
+# Both slabs leave the periodic edge x = 0 = 1024 behind them, so a
+# vacuum gap opens there (it grows at ~2c); the flows meet only in
+# the middle.  The tail of each flow leaves the box edge at c and
+# reaches the shock (moving out at ~0.45 c) at t ~ 512/1.45 ~ 350;
+# after that there is no upstream plasma left, so t_end = 340.
+# For longer runs scale indx (box length) and x_collide together.
+#
+# Units (units = EM): length c/omega_p, time 1/omega_p, where omega_p
+# is the electron plasma frequency of the lab-frame density n0 of ONE
+# flow (the profile fills the box, so n0 = 1).
+#   relativistic skin depth  c/omega_p,rel = sqrt(gamma0) c/omega_p = 4.5
+#   Weibel growth rate       ~ omega_p/sqrt(gamma0)                  = 0.22
+#   dx = 0.5  ->  ~ 9 cells per relativistic skin depth
+#
+# Numerical Cherenkov instability (NCI): the beams move at
+# v = 0.99875 c and resonate with aliased light modes at high k.  The
+# deck uses
+#   psatd .true.  : spectral solver with exact vacuum dispersion
+#                   omega = c k (no numerical light-speed error)
+#   filter_k 0.5  : smooth low-pass filter of the current above half
+#                   the Nyquist wavenumber, which removes the aliased
+#                   resonances where NCI grows.
+# psatd alone does NOT suppress NCI: in a uniform drifting gamma = 20
+# pair plasma (no smoothing) the field energy grew to 2% of the beam
+# kinetic energy by t = 100 with psatd alone and stayed at noise level
+# (6e-6) with psatd + filter_k 0.5.  The filter cuts at
+# k = 0.5*pi/dx = 3.1, far above the Weibel wavenumbers (k ~ 0.2-1).
+#
+# Requires the December 2026 source changes (psatd, filter_k,
+# x_collide, Lorentz-boosted drift loading, and the transverse-current
+# fix); see README.md in this folder.
+#
+# Only lines of the form "#keyword value" (no space after '#') are read.
+#
+#######################################################################
+#                       Simulation  parameters                        #
+#######################################################################
+#
+# N_threads : OpenMP threads per MPI rank (0 = all available).  run.sh
+# starts one MPI rank per core, so use 1 thread per rank.
+#N_threads 8
+#
+# FDTD 0 (spectral) is required by psatd
+#FDTD 0
+#
+#psatd .true.
+#
+#filter_k 0.5
+#
+#cfl 0.9
+#
+#relativistic .true.
+#
+# Positrons are the "ion" species (see Plasma properties)
+#moving_ions .true.
+#
+#laserpulse .false.
+#
+#plasma .true.
+#
+# nx = 2^11 = 2048 cells (L = 1024), ny = 2^8 = 256 cells (128 = 28
+# relativistic skin depths)
+#Delta_x 0.5
+#
+#Delta_y 0.5
+#
+#indx 11
+#
+#indy 8
+#
+#t_end 340.
+#
+#units EM
+#
+#######################################################################
+#                         Plasma properties                           #
+#######################################################################
+#
+# Pair plasma: the ion species is a positron, A = me/mu = 1/1836.2
+# (the code's atomic mass unit is 1836.2 me), Z = 1.
+#atomic_weight 0.000544603
+#
+#atomic_number 1.
+#
+#ionization_state 1.
+#
+# No Gaussian particle smoothing (the k-space filter is used instead)
+#ax 0.
+#
+#ay 0.
+#
+#den_me 1.0
+#
+# Macro particles per cell per species (2 x 2 = 4)
+#NpicX 4.
+#
+#NpicY 4.
+#
+# Tile capacity relative to the initial density: the flows overlap
+# (density 2) and the shocked plasma is compressed further (~3 per
+# species, more in filaments).  About 1 GB of particle arrays in total
+# at this size; lower it to save memory, raise it if the run stops with
+# "mporder2b error: nppmx".
+#tile_density 6.
+#
+#param 1.
+#
+# Thermal momenta, in units of m c, in the REST FRAME of each flow
+# (they must be equal; the drift is applied as a Lorentz boost).
+# 0.1 -> T = 0.01 m c^2 (cold).
+#ptx 0.1
+#
+#pty 0.1
+#
+#ptz 0.1
+#
+# Drift 4-velocity u = gamma v / c = sqrt(gamma0^2 - 1) for gamma0 = 20.
+# Particles loaded at x >= x_collide get -px0 instead of +px0.
+#px0 19.975
+#
+#py0 0.
+#
+#pz0 0.
+#
+#x_collide 512.
+#
+#######################################################################
+#                Laser pulse (off; keywords still read)               #
+#######################################################################
+#
+#propdir 1
+#
+#theta 0.
+#
+#polardir 0.
+#
+#shape 0
+#
+#tlaunch 0.
+#
+#FWHMt 20.
+#
+#xfocal 0.
+#
+#yfocal 0.
+#
+#FWHMs 1.
+#
+#omega0 3.0
+#
+#a0 0.
+#
+#######################################################################
+#                       Boundary conditions                           #
+#######################################################################
+#
+# psatd needs periodic fields in both directions (no PML).  Particles
+# are always periodic.
+#BCx 1
+#
+#BCy 1
+#
+#PML_scheme 0
+#
+#L_PML 0.
+#
+#n_cond_PML 3.5
+#
+#######################################################################
+#                            Diagnostics                              #
+#######################################################################
+#
+#Delta_t_diag 25.
+#
+#######################################################################
+#                          Density profile                            #
+#######################################################################
+#
+# Uniform: both flows have lab-frame density n0 = 1
+#density_x 1.0
+#density_y 1.0
+#
+#######################################################################
+#              Longitudinal phase space (x, px) diagnostic            #
+#######################################################################
+#
+# At every dump, bin all electrons and positrons in (x, px), summed over
+# y, into results/phase_x_px_<ele|ion>_<iteration>.bin (about 6.5 MB per
+# species per dump); plot_shock.py draws them in shock_phase.png.
+#phase_space .true.
+#
+# px range -phase_pmax..phase_pmax (m c): the shocked plasma reaches
+# |px| ~ 40-50 at gamma0 = 20
+#phase_pmax 60.
+#
+#phase_np 400

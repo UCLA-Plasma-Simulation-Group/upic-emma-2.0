@@ -15,6 +15,8 @@ every keyword below in the deck.
 |---|---|---|
 | `N_threads` | integer | OpenMP threads per MPI process (0 = all available) |
 | `FDTD` | integer | 0 = spectral Maxwell solver; N (even) = emulate an N-th order finite-difference (Yee) scheme |
+| `psatd` | logical | with `FDTD 0`: spectral solver with exact vacuum dispersion ω = ck (no light-speed error, no vacuum time-step limit); needs periodic fields (`BCx 1`, `BCy 1`).  Default `.false.` (spectral leap-frog).  It does not by itself remove the numerical Cherenkov instability: combine it with `filter_k` |
+| `filter_k` | real | low-pass filter of the current and the charge in Fourier space, f = exp(−(k<sub>x</sub>/k<sub>cx</sub>)<sup>8</sup> − (k<sub>y</sub>/k<sub>cy</sub>)<sup>8</sup>) with k<sub>c</sub> = `filter_k` × Nyquist; modes below ~0.8 k<sub>c</sub> are kept to 1%.  0 = off (default); 0.5 for relativistic beams |
 | `cfl` | real | time step as a fraction of the stability limit, dt = cfl × (2/π or 1) × (1/c) / √(1/Δx² + 1/Δy²); further reduced when a PML is used |
 | `relativistic` | logical | relativistic push and Maxwell-Juttner loading; must be `.true.` (the non-relativistic loader crashes) |
 | `moving_ions` | logical | load and push one mobile ion species; otherwise the ions are a uniform neutralizing background |
@@ -36,8 +38,14 @@ every keyword below in the deck.
 | `den_me` | real | real electrons per macro electron (scales the macro charge and mass, not the physics) |
 | `NpicX`, `NpicY` | real | macro electrons per cell in x and y, averaged over the box |
 | `param` | real | v<sub>Te</sub>/c, used only for `units ES` |
-| `ptx`, `pty`, `ptz` | real | thermal momenta in m<sub>e</sub>c (relativistic); must be equal for the Maxwell-Juttner loader |
-| `px0`, `py0`, `pz0` | real | drift momenta |
+| `ptx`, `pty`, `ptz` | real | thermal momenta in m<sub>e</sub>c (relativistic), in the rest frame of the drifting plasma; must be equal (or all 0) for the Maxwell-Juttner loader |
+| `px0`, `py0`, `pz0` | real | drift 4-velocity γv/c (relativistic); applied as a Lorentz boost of each particle, so a drifting plasma stays isotropic in its own frame |
+| `x_collide` | real | if \> 0, particles loaded at x ≥ `x_collide` get the drift (−px0, py0, pz0): two colliding flows.  0 = off (default) |
+| `tile_density` | real | capacity of the particle tile arrays as a multiple of the initial maximum per tile (default 1.5).  Raise it when the density grows (colliding flows, shocks); otherwise the run stops with `mporder2b error: nppmx` |
+| `phase_space` | logical | write the binned longitudinal phase space (x, p<sub>x</sub>), summed over y, of electrons and ions at every dump to `results/phase_x_px_<ele|ion>_<iteration>.bin` (int32 nx, n<sub>p</sub>; float64 t, x<sub>min</sub>, x<sub>max</sub>, p<sub>min</sub>, p<sub>max</sub>; float64 counts, x fastest).  Default `.false.` |
+| `phase_pmax` | real | p<sub>x</sub> range of the phase space, −phase_pmax … phase_pmax (m c); 0 (default) = 1.5 max(\|px0\|, 1) |
+| `phase_np` | integer | number of p<sub>x</sub> bins (default 400); x is binned per cell |
+| `Ndiag` | integer | stride of the raw particle samples in `results/ele_px_vs_xy<rank>.dat` and the like; 0 (default) = 4<sup>indx</sup> − 1, about one particle per tile |
 
 ## Laser (antenna)
 
@@ -50,7 +58,7 @@ every keyword below in the deck.
 | `tlaunch` | real | antenna switch-on time |
 | `FWHMt` | real | total duration of the sin² envelope (the field FWHM is FWHMt/2) |
 | `omega0` | real | laser frequency in units of ω<sub>p</sub> |
-| `a0` | real | normalized vector potential, E<sub>0</sub> = a<sub>0</sub> ω<sub>0</sub> (true only with the antenna fix of @ref example_laser) |
+| `a0` | real | normalized vector potential, E<sub>0</sub> = a<sub>0</sub> ω<sub>0</sub> (reduced by the particle smoothing factor exp(−(k<sub>0</sub>a<sub>x</sub>)²)) |
 
 The antenna is a sheet of current one cell thick at x = `L_PML` + 5 cells (PML in x) or at
 the second grid point (periodic in x).  It radiates in both directions.
@@ -75,6 +83,5 @@ the second grid point (periodic in x).  It radiates in both directions.
 
 The density expressions are evaluated by module m_rvm (functions such as `step`, `exp`,
 `sin`, `if(cond, a, b)`, `min`, `max`; constants `pi`, `e`).  They set only the shape: the
-box-averaged density is always the reference density.  With the makefile flag
-`-std=legacy`, an expression is cut at its first comma unless the input fix of
-@ref example_laser is applied; `step(x1-20.0)*step(71.2-x1)` works either way.
+box-averaged density is always the reference density.  A slab can be written
+`step(x1-20.0)*step(71.2-x1)` or `if((x1>20.0)&&(x1<71.2),1.0,0.0)`.

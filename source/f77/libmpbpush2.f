@@ -5,9 +5,9 @@
 !> The "F" variants also build the list of particles leaving each tile (ncl, ihole) during the push.
 !> Part of the UPIC 2.0 MPI/OpenMP library by Viktor K. Decyk (UCLA), with the non-square-cell extensions by Michael J. Touati (UCLA, 2016): grid positions are passed in the arrays x, y (or yp) and the cell sizes in delta(1:2).
 !> Each routine keeps its original comment block (algorithm, equations and the meaning of every argument) at the start of its body; it is shown on the routine's source page.
-!> @warning In the four push routines the interpolation weight dxp, dyp of the upper grid point is not
-!> divided by the cell size, so the gathered fields are wrong whenever delta(1) or delta(2) is not 1
-!> (see examples/laser-uniform-plasma/upic-emma-plasma-fixes.patch).
+!> @note In the four push routines the interpolation weights dxp, dyp of the upper grid point are
+!> divided by the cell size (fixed December 2026), so the gathered fields are correct for any
+!> delta(1), delta(2); before the fix they were only correct when the cell size was 1.
 
 !-----------------------------------------------------------------------
 ! Fortran Library for pushing electromagnetic particles
@@ -662,6 +662,8 @@
       mm = mm - mnoff - 1                                                      ! M. Touati
       amx = (delta(1) - dxp) / delta(1)                                        ! M. Touati
       amy = (delta(2) - dyp) / delta(2)                                        ! M. Touati
+      dxp = dxp / delta(1)
+      dyp = dyp / delta(2)
 ! find electric field
       dx = amx*sfxy(1,nn,mm)
       dy = amx*sfxy(2,nn,mm)
@@ -1013,6 +1015,8 @@
       mm = mm - mnoff - 1                                                      ! M. Touati
       amx = (delta(1) - dxp) / delta(1)                                        ! M. Touati
       amy = (delta(2) - dyp) / delta(2)                                        ! M. Touati
+      dxp = dxp / delta(1)
+      dyp = dyp / delta(2)
 ! find electric field
       dx = amx*sfxy(1,nn,mm)
       dy = amx*sfxy(2,nn,mm)
@@ -1388,6 +1392,8 @@
       mm = mm - mnoff - 1                                                      ! M. Touati
       amx = (delta(1) - dxp) / delta(1)                                        ! M. Touati
       amy = (delta(2) - dyp) / delta(2)                                        ! M. Touati
+      dxp = dxp / delta(1)
+      dyp = dyp / delta(2)
 ! find electric field
       dx = amx*sfxy(1,nn,mm)
       dy = amx*sfxy(2,nn,mm)
@@ -1755,6 +1761,8 @@
       mm = mm - mnoff - 1                                                      ! M. Touati
       amx = (delta(1) - dxp) / delta(1)                                        ! M. Touati
       amy = (delta(2) - dyp) / delta(2)                                        ! M. Touati
+      dxp = dxp / delta(1)
+      dyp = dyp / delta(2)
 ! find electric field
       dx = amx*sfxy(1,nn,mm)
       dy = amx*sfxy(2,nn,mm)

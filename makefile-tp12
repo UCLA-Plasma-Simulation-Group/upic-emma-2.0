@@ -14,10 +14,12 @@
 # Needs (Ubuntu packages):
 #   gfortran libopenmpi-dev openmpi-bin libhdf5-openmpi-dev git
 #
-# The openPMD writer (Fortran-OpenPMD-File-Writers) is used from
-# ../../Fortran-OpenPMD-File-Writers if it exists there (the location
-# the other makefiles assume); otherwise it is cloned from GitHub into
-# external/ on the first build.  Its two objects are compiled with the
+# The openPMD writer (Fortran-OpenPMD-File-Writers) is used from the
+# first of these that holds its source: ../Fortran-OpenPMD-File-Writers
+# (next to this repository, as on tp12), ../../Fortran-OpenPMD-File-Writers
+# (the location the other makefiles assume).  Otherwise it is cloned from
+# GitHub into external/ on the first build.  Override with
+# make -f makefile-tp12 OPENPMD_SRC=/path/to/Fortran-OpenPMD-File-Writers  Its two objects are compiled with the
 # same compiler (without the double-precision default, which it does
 # not support).
 #
@@ -38,7 +40,7 @@ HDF5_LIBS = -L$(HDF5_DIR)/lib -Wl,-rpath,$(HDF5_DIR)/lib -lhdf5_fortran -lhdf5_h
 
 # Double precision everywhere, legacy F77 argument checking.
 # Use OPT="-O0 -g -fbacktrace -fcheck=all" for debugging.
-OPT     ?= -O3 -march=native
+OPT     = -O2 
 FFLAGS   = $(OPT) -fopenmp -fdefault-real-8 -fdefault-double-8 -std=legacy
 CFLAGS   = $(OPT) -fopenmp -std=c99
 # the openPMD writer has separate single/double routines: no -fdefault-real-8
@@ -56,7 +58,10 @@ B       = build
 EXE     = upic-emma
 
 OPENPMD_URL ?= https://github.com/UCLA-Plasma-Simulation-Group/Fortran-OpenPMD-File-Writers.git
-OPENPMD_SRC ?= $(firstword $(wildcard ../../Fortran-OpenPMD-File-Writers) external/Fortran-OpenPMD-File-Writers)
+OPENPMD_SRC ?= $(patsubst %/,%,$(dir $(firstword \
+                 $(wildcard ../Fortran-OpenPMD-File-Writers/hdf5io_class.f \
+                            ../../Fortran-OpenPMD-File-Writers/hdf5io_class.f) \
+                 external/Fortran-OpenPMD-File-Writers/hdf5io_class.f)))
 
 MODFLAGS = -J$(B) -I$(B) $(HDF5_INC)
 

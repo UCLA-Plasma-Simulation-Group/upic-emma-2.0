@@ -479,7 +479,7 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
          k1 = ny2 - k
 ! ky > 0
 ! IDFT[jx](kpx(j),ky(k)) = cu(1,k,j) (kpx(j) = kx(j+joff+1))
-         dky = ky(k1)
+         dky = ky(k)   ! was ky(k1): wrong |ky| for kx*ky /= 0
          at1 = 1.0/(dky*dky + dkx2)
          zt1 = at1*(dkx*cu(1,k,j) + dky*cu(2,k,j))
          cu(1,k,j) = cu(1,k,j) - dkx*zt1
@@ -620,7 +620,7 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
          k1 = ny2 - k
 ! ky > 0
 ! IDFT[jx](kpx(j),ky(k)) = cu(1,k,j) (kpx(j) = kx(j+joff+1))
-         dky = ky(k1)
+         dky = ky(k)   ! was ky(k1): wrong |ky| for kx*ky /= 0
          at1 = 1.0/(dky*dky + dkx2)
          zt1 = at1*(dkx*cu(1,k,j) + dky*cu(2,k,j))
          cu(1,k,j) = cu(1,k,j) - dkx*zt1
@@ -666,7 +666,7 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
 ! kx = nx / 2
 ! IDFT[jx](kx(nxh+1),-ky(k)) = cu(1,k1,1)
 ! IDFT[jx](kx(nxh+1), ky(k)) = cu(exy(1,k1,1))
-         dky = ky(k1)
+         dky = ky(k)   ! was ky(k1): wrong |ky| for kx*ky /= 0
          at1 = 1.0/(dky*dky + dkx2)
          zt1 = at1*(dkx*cu(1,k1,1) - dky*cu(2,k1,1))
          cu(1,k1,1) = cu(1,k1,1) - dkx*zt1
@@ -1157,12 +1157,14 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
 ! IDTF[Ex](kx(1)=0  ,-ky(1)=0) = cmplx(real(exy(1,1,1)),0.0)
          afdt = adt
          cu_temp = 0.0
-!        exy_1_1(1) = zero
-!        exy_1_1(2) = zero
-!        exy_1_1(3) = zero
-!        bxy_1_1(1) = zero
-!        bxy_1_1(2) = zero
-!        bxy_1_1(3) = zero
+! the uniform (kx = ky = 0) fields are kept at zero, as documented above
+! (the zeroing had been commented out, leaving exy_1_1, bxy_1_1 undefined)
+         exy_1_1(1) = zero
+         exy_1_1(2) = zero
+         exy_1_1(3) = zero
+         bxy_1_1(1) = zero
+         bxy_1_1(2) = zero
+         bxy_1_1(3) = zero
 ! kx = nx/2 and ky = 0
 ! IDFT[Ex](kx(nxh+1),-ky(1)=0)   = cmplx(aimag(exy(1,1,1)),0.0)
          exy_j1_1(1) = zero
@@ -1530,13 +1532,11 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
          cdt_corr =  s_h
          cdth_corr = 0.5 * cdt_corr
 
-         cu_temp(1:3) = cmplx(real(cu(1:3,1,1)), 0.0)
-
-         exy_corr(1,1:3) = exy_corr(1,1:3) + afdt * cu_temp(1:3)
-         bxy_corr(1,1:3) = bxy_corr(1,1:3)
+! the uniform (kx = ky = 0) fields are kept at zero, as in MPPMAXWEL2
+! (this mode was driven with the wrong sign, E += dt*J, and grew without bound)
          zt7 = zero
          zt8 = zero
-         zt9 = cmplx(real(exy_corr(1,3)),0.0)
+         zt9 = zero
 
          exy_1_1(1) = zt7
          exy_1_1(2) = zt8
@@ -1545,7 +1545,7 @@ C        wp = wp + at1*(q(k1,j)*conjg(q(k1,j)))
      &                  + zt9*conjg(zt9))
          zt4 = zero
          zt5 = zero
-         zt6 = cmplx( real(bxy_corr(1,3)), 0.0 )
+         zt6 = zero
          bxy_1_1(1) = zt4
          bxy_1_1(2) = zt5
          bxy_1_1(3) = zt6

@@ -104,6 +104,24 @@
 !
 	  interface
          !> @brief Explicit interface to MPPMAXWEL2YEE (source/f77/libmpfield2.f).
+         !> @brief Explicit interface to MPPMAXWEL2_PSATD (source/f77/libmpfield2.f).
+         !> Spectral Maxwell solver with exact vacuum dispersion.
+         subroutine MPPMAXWEL2_PSATD(exy,bxy,exy_corr,bxy_corr,cu,ffc, &
+     &affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)
+         implicit none
+         integer, intent(in) :: nx, ny, kstrt, nyv, kxp, nyhd
+         real, intent(in) :: affp, ci, dt, ax, ay
+         real, intent(inout) :: wf, wm
+         complex, dimension(3,nyv,kxp), intent(inout) :: exy, bxy
+         complex, dimension(3,4) :: exy_corr, bxy_corr
+         complex, dimension(3,nyv,kxp), intent(in) :: cu
+         complex, dimension(nyhd,kxp), intent(in) :: ffc
+         real, dimension(nx+2), intent(in) :: kx
+         real, dimension(ny+2), intent(in) :: ky
+         end subroutine
+      end interface
+!
+      interface
          subroutine MPPMAXWEL2YEE(exy,bxy,exy_corr,bxy_corr,cu,ffc,&
      &affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay)                   ! M. Touati
          implicit none

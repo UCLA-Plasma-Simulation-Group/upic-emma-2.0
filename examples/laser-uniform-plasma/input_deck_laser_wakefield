@@ -1,0 +1,194 @@
+#######################################################################
+#######################################################################
+##                                                                   ##
+##      UPIC-EMMA EXAMPLE : LASER WAKEFIELD IN A UNIFORM PLASMA      ##
+##                                                                   ##
+#######################################################################
+#######################################################################
+#
+# Variant of input_deck_laser_uniform_plasma tuned to drive a visible
+# plasma wake: a short, stronger pulse (a0 = 0.5, sin^2 envelope of
+# total length 6, intensity FWHM ~ 0.4 plasma wavelength) at
+# omega0 = 5 omega_p into a uniform hydrogen slab.
+#
+#   x = 0 ..... 5 ...... 12 ........................... 114 ....... 128
+#       | PML | antenna vac |        uniform plasma        |  vac | PML |
+#
+# The slab fills 102/128 = 0.797 of the box, so its density is
+# n = 1.255 (omega_pe = 1.120, plasma wavelength 2 pi c/omega_pe = 5.61).
+# Laser: n/n_c = 0.050, 20 cells per vacuum wavelength (1.257).
+# Expected wake: wavelength 2 pi v_g/omega_pe = 5.47 behind the pulse.
+#
+# The cell size 0.0625 is exact in binary, so L_PML = 5 is exactly 80
+# cells.  The PML only switches on when a grid point falls exactly on
+# its inner edge (x(i) == L_PML); with Delta_x = 0.06 it never does and
+# the backward half of the antenna pulse wraps round the box.
+#
+# Requires the December 2026 source fixes (applied in this repository;
+# see upic-emma-plasma-fixes.patch and README.md in this folder).
+#
+# Only lines of the form "#keyword value" (no space after '#') are read.
+#
+#######################################################################
+#                       Simulation  parameters                        #
+#######################################################################
+#
+# N_threads : OpenMP threads per MPI rank (0 = all available)
+# FDTD      : 0 = spectral (pseudo-spectral) Maxwell solver,
+#             N = emulate an N-th order finite-difference Yee scheme
+#             (N even)
+# cfl       : time step as a fraction of the stability limit.  With
+#             absorbing (PML) boundaries the code reduces dt further.
+#
+#N_threads 4
+#
+#FDTD 0
+#
+#cfl 0.9
+#
+# relativistic must be .true. (the non-relativistic loader is broken)
+#relativistic .true.
+#
+# Mobile ions are required for a slab: an immobile background is
+# uniform over the WHOLE box, so a slab of electrons alone would not be
+# neutral.  Ions are loaded with the same profile as the electrons.
+#moving_ions .true.
+#
+#laserpulse .true.
+#
+#plasma .true.
+#
+# Cell size and box : nx = 2^indx, ny = 2^indy cells.
+# 20 cells per vacuum wavelength (2 pi / 5 = 1.257).
+#Delta_x 0.0625
+#
+#Delta_y 0.0625
+#
+#indx 11
+#
+#indy 4
+#
+#t_end 120.
+#
+# units : ES or EM (LPI is not implemented in the driver)
+#units EM
+#
+#######################################################################
+#                         Plasma properties                           #
+#######################################################################
+#
+# Hydrogen (A = 1, Z = 1, fully ionized)
+#atomic_weight 1.0
+#
+#atomic_number 1.
+#
+#ionization_state 1.
+#
+# Gaussian particle-shape half-widths (smoothing), in units of length.
+# Smoothing also lowers the launched field by exp(-(k0*ax)^2) ~ 0.91.
+#ax 0.0625
+#
+#ay 0.0625
+#
+# Real electrons per macro-electron (any value; physics does not
+# depend on it, it only scales the macro charge).
+#den_me 1.0
+#
+# Macro electrons per cell along x and y, averaged over the box
+# (the keyword Npic is NOT read).
+#NpicX 4.
+#
+#NpicY 4.
+#
+#param 1.
+#
+# Thermal momenta (cold plasma) and drift
+#ptx 0.
+#
+#pty 0.
+#
+#ptz 0.
+#
+#px0 0.
+#
+#py0 0.
+#
+#pz0 0.
+#
+#######################################################################
+#                      Laser pulse (antenna)                          #
+#######################################################################
+#
+# propdir  : 1 = propagate along x.  The antenna is a sheet of current
+#            one cell thick at x = L_PML + 5 cells (PML in x) or at the
+#            second cell (periodic in x).  It radiates in both
+#            directions; the backward half is absorbed by the left PML.
+# polardir : 0 -> E along z (for propdir = 1)
+# shape    : 0 = plane wave (shape = 1, Gaussian, is not implemented:
+#            nothing is launched)
+# tlaunch  : antenna switch-on time
+# FWHMt    : TOTAL duration of the sin^2 envelope (the intensity FWHM
+#            of the field envelope is FWHMt/2)
+# omega0   : laser frequency in units of omega_p
+# a0       : peak normalized vector potential of the vacuum wave
+#            (E0 = a0 * omega0), with the antenna fix in the patch
+#
+#propdir 1
+#
+#theta 0.
+#
+#polardir 0.
+#
+#shape 0
+#
+#tlaunch 0.
+#
+#FWHMt 6.
+#
+#xfocal 0.
+#
+#yfocal 0.
+#
+#FWHMs 1.
+#
+#omega0 5.0
+#
+#a0 0.5
+#
+#######################################################################
+#                       Boundary conditions                           #
+#######################################################################
+#
+# Fields: PML along x (BCx = 0), periodic along y (BCy = 1).
+# Particles are always periodic, so keep the plasma out of the PMLs.
+# L_PML is the PML thickness in units of length (5 = 50 cells).
+#
+#BCx 0
+#
+#BCy 1
+#
+#PML_scheme 0
+#
+#L_PML 5.
+#
+#n_cond_PML 3.5
+#
+#######################################################################
+#                            Diagnostics                              #
+#######################################################################
+#
+# Fields (EMF/), currents and densities (e-CURRENT/, i-CURRENT/) are
+# written as openPMD HDF5 files every Delta_t_diag; energies are
+# written every step in results/.
+#
+#Delta_t_diag 5.
+#
+#######################################################################
+#                          Density profile                            #
+#######################################################################
+#
+# x1 = x, x2 = y.  step(u) = 1 for u >= 0; if(cond, a, b) also works.
+# Keep the shape in [0,1].
+#
+#density_x step(x1-12.0)*step(114.0-x1)
+#density_y 1.0

@@ -29,11 +29,9 @@ contains
 !> @param[in] sr number of sampling points per cell
 !> @param[in,out] x particle positions
 !>
-!> @warning The returned positions are in units of cells, not physical length:
-!> they are only correct when the cell size is 1 (fixed in
-!> upic-emma-plasma-fixes.patch).  An expression that is exactly zero next to a
-!> decreasing edge can divide by zero; a step profile with a tiny floor avoids
-!> it.
+!> @warning An expression that is exactly zero next to a decreasing edge can
+!> divide by zero; a step profile with a tiny floor avoids it.  (Positions are
+!> returned in physical units, edges + dx*(cell coordinate).)
 subroutine getdensity1d(expr, varname, edges, dx, nx, npx, sr, x)
     character (len=*), intent(in) :: expr, varname
     double precision, intent(in) :: edges
@@ -94,9 +92,9 @@ subroutine getdensity1d(expr, varname, edges, dx, nx, npx, sr, x)
             ! here pvol is used as tmp storing the density gradient.
             pvol = pcharge(i)-pcharge(i-1) 
             if (pvol <= epslon) then  ! piece-wise constant
-                x(part_nx) = dxp_2 * 2.0 * (i - qlow/pcharge(i) - 1)
+                x(part_nx) = edges + dx * dxp_2 * 2.0 * (i - qlow/pcharge(i) - 1)
             else  ! assuming linear gradient within this piece
-                x(part_nx) = dxp_2 * 2.0 * (i - (sqrt(pcharge(i)**2 + &
+                x(part_nx) = edges + dx * dxp_2 * 2.0 * (i - (sqrt(pcharge(i)**2 + &
                         & 2*qlow*pvol) - pcharge(i))/pvol - 1)
             endif
         endif
