@@ -10,3 +10,9 @@ untitled.txt
 input_deck
 *.swp
 *.png
+build-gpu/
+upic-emma-gpu
+upic-emma-gpu-emu
+test_gpu
+test_gpu_emu
+__pycache__/

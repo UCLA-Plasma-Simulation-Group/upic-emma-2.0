@@ -20,7 +20,7 @@ thread_local emu_uint3 threadIdx;
 thread_local emu_uint3 blockIdx;
 dim3 blockDim;
 dim3 gridDim;
-std::barrier<> *emu_barrier = 0;
+thread_local std::barrier<> *emu_barrier = 0;
 char *emu_shmem = 0;
 #endif
 

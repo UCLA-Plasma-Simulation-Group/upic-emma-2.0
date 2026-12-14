@@ -65,6 +65,7 @@ static __device__ inline int gpu_atomic_add(int *a, int v) {
 #include <barrier>
 #include <thread>
 #include <vector>
+#include <memory>
 #include <string.h>
 
 struct dim3 {
@@ -78,7 +79,7 @@ extern thread_local emu_uint3 threadIdx;
 extern thread_local emu_uint3 blockIdx;
 extern dim3 blockDim;
 extern dim3 gridDim;
-extern std::barrier<> *emu_barrier;
+extern thread_local std::barrier<> *emu_barrier;
 extern char *emu_shmem;
 
 #define HD
@@ -106,29 +107,36 @@ struct emu_launcher {
    template <class... A> void operator()(A... args) {
       gridDim = g; blockDim = b;
       int nt = b.x*b.y*b.z;
+      long nblk = (long) g.x*g.y*g.z;
       std::vector<double> smem(shm/sizeof(double) + 2);
       emu_shmem = (char *) smem.data();
-      for (unsigned int bz = 0; bz < g.z; bz++) {
-      for (unsigned int by = 0; by < g.y; by++) {
-      for (unsigned int bx = 0; bx < g.x; bx++) {
-         std::barrier<> bar(nt);
-         emu_barrier = &bar;
-         memset(emu_shmem,0x7f,shm);   /* shared memory is not zeroed */
-         std::vector<std::thread> th;
-         th.reserve(nt);
-         for (int t = 0; t < nt; t++) {
-            th.emplace_back([&,t]() {
-               threadIdx.x = t % b.x;
-               threadIdx.y = (t/b.x) % b.y;
-               threadIdx.z = t/(b.x*b.y);
-               blockIdx.x = bx; blockIdx.y = by; blockIdx.z = bz;
+      memset(emu_shmem,0x7f,shm);   /* shared memory is not zeroed */
+/* one barrier per block for __syncthreads; the same nt threads run  */
+/* the blocks one after another, separated by the barrier "between"  */
+      std::vector<std::unique_ptr<std::barrier<>>> bars;
+      for (long i = 0; i < nblk; i++)
+         bars.emplace_back(new std::barrier<>(nt));
+      std::barrier<> between(nt);
+      std::vector<std::thread> th;
+      th.reserve(nt);
+      for (int t = 0; t < nt; t++) {
+         th.emplace_back([&,t]() {
+            threadIdx.x = t % b.x;
+            threadIdx.y = (t/b.x) % b.y;
+            threadIdx.z = t/(b.x*b.y);
+            for (long i = 0; i < nblk; i++) {
+               blockIdx.x = i % g.x;
+               blockIdx.y = (i/g.x) % g.y;
+               blockIdx.z = i/((long) g.x*g.y);
+               emu_barrier = bars[i].get();
                kern(args...);
-               /* an exited thread no longer takes part in barriers */
-               bar.arrive_and_drop();
-            });
-         }
-         for (auto &x : th) x.join();
-      }}}
+/* an exited thread no longer takes part in barriers */
+               bars[i]->arrive_and_drop();
+               between.arrive_and_wait();
+            }
+         });
+      }
+      for (auto &x : th) x.join();
    }
 };
 template <class K>
