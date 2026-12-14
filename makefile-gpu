@@ -1,0 +1,165 @@
+#####################################################################
+##                                                                 ##
+##          Makefile for 2D MPI/GPU UPIC-EMMA (CUDA + Fortran)     ##
+##                                                                 ##
+##  make -f makefile-gpu               builds upic-emma-gpu (CUDA)  ##
+##  make -f makefile-gpu emu           builds upic-emma-gpu-emu,    ##
+##                                     the same code with the CUDA  ##
+##                                     kernels emulated on the CPU  ##
+##                                     (for testing, no GPU needed) ##
+##  make -f makefile-gpu test          builds and runs the kernel   ##
+##                                     tests (CPU emulation)        ##
+##  make -f makefile-gpu test-cuda     builds test_gpu for the GPU  ##
+##                                                                 ##
+#####################################################################
+
+#################
+# GNU compilers #
+#################
+MPIFC = mpif90 -fopenmp
+MPICC = mpicc -fopenmp
+CC = mpicc
+
+OPTSF90 = -O3 -fdefault-real-8 -fdefault-double-8 -std=legacy
+OPTSF77 = -O3 -fdefault-real-8 -fdefault-double-8 -std=legacy
+OPTSCC = -O3 -std=c99
+
+########
+# CUDA #
+########
+# GPUARCH: compute capability of the target GPU, e.g. sm_70 (V100),
+# sm_80 (A100), sm_90 (H100).  Double precision atomics need sm_60+.
+CUDA_PATH ?= /usr/local/cuda
+GPUARCH ?= sm_80
+NVCC = nvcc
+NVOPTS = -O3 -arch=$(GPUARCH) -std=c++17
+CUDALIBS = -L$(CUDA_PATH)/lib64 -lcufft -lcudart -lstdc++
+
+# CPU emulation of the CUDA kernels (testing only)
+EMUCXX = g++
+EMUOPTS = -O2 -std=c++20 -x c++ -DGPU_EMULATE -pthread
+EMULIBS = -lfftw3 -lstdc++ -pthread
+
+###############
+# Directories #
+###############
+SRC_PATH_F90 = source/f90/
+SRC_PATH_F77 = source/f77/
+SRC_PATH_C   = source/c/
+SRC_PATH_CU  = source/cuda/
+SRC_PATH_TST = source/test/
+OBJ_DIR = build-gpu/
+
+OPENPMD_PATH = ../Fortran-OpenPMD-File-Writers/
+HDF_LIBPATH = -L/usr/local/lib -lhdf5_fortran -lhdf5_hl -lhdf5
+OPENPMD_MODS = $(OPENPMD_PATH)/parallel_class.o $(OPENPMD_PATH)/hdf5io_class.o
+
+#############
+# shortcuts #
+#############
+F77SRC = libmpinit2 libmpsort2 libmpgard2 libmpfft2 libmpfield2 \
+         libmpfieldpml2 libmpbpush2 libmpcurd2
+F77OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F77SRC)))
+
+# Fortran 90 sources in dependency order
+F90SRC = upic-params mpplib2 mppmod2 omplib libmpinit2_h libmpbpush2_h \
+         libmpcurd2_h libmpsort2_h libmpgard2_h libmpfft2_h libmpfield2_h \
+         libmpfieldpml2_h parser modprofile2 modmpinit2 modmpbpush2 \
+         modmpcurd2 modmpsort2 modmpgard2 modmpfft2 modmpfield2 ompplib2 \
+         modmpfieldpml2 diag antenna input gpulib2_c gpplib2 gpufield2_c \
+         gpupml2
+F90OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F90SRC)))
+
+CUSRC = gpulib2 gpupush2 gpufft2 gpufield2 gpupml2
+CUOBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(CUSRC)))
+EMUOBJS = $(addprefix $(OBJ_DIR),$(addsuffix _emu.o,$(CUSRC)))
+CUHDRS = $(SRC_PATH_CU)gpu_compat.h
+
+#####################
+# Compilation rules #
+#####################
+all : upic-emma-gpu
+
+upic-emma-gpu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(CUOBJS) $(OBJ_DIR)dtimer.o
+	$(MPIFC) $(OPTSF90) -o upic-emma-gpu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(CUDALIBS)
+
+emu : upic-emma-gpu-emu
+
+upic-emma-gpu-emu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(EMUOBJS) $(OBJ_DIR)dtimer.o
+	$(MPIFC) $(OPTSF90) -o upic-emma-gpu-emu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(EMULIBS)
+
+$(OBJ_DIR) :
+	mkdir -p $(OBJ_DIR)
+
+$(OBJ_DIR)%.o : $(SRC_PATH_F77)%.f | $(OBJ_DIR)
+	$(MPIFC) $(OPTSF77) -J$(OBJ_DIR) -o $@ -c $<
+
+$(OBJ_DIR)parser.o : $(SRC_PATH_F90)parser.f90 | $(OBJ_DIR)
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -o $@ -c $<
+
+$(OBJ_DIR)%.o : $(SRC_PATH_F90)%.f90 | $(OBJ_DIR)
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) -o $@ -c $<
+
+$(OBJ_DIR)upic-emma-gpu.o : $(SRC_PATH_F90)upic-emma-gpu.f90 $(F90OBJS)
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) -o $@ -c $<
+
+# Fortran modules must be built in order
+$(F90OBJS) : | $(OBJ_DIR)
+$(OBJ_DIR)mppmod2.o : $(OBJ_DIR)mpplib2.o
+$(OBJ_DIR)modprofile2.o : $(OBJ_DIR)parser.o
+$(OBJ_DIR)modmpinit2.o : $(OBJ_DIR)libmpinit2_h.o $(OBJ_DIR)modprofile2.o
+$(OBJ_DIR)modmpbpush2.o : $(OBJ_DIR)libmpbpush2_h.o
+$(OBJ_DIR)modmpcurd2.o : $(OBJ_DIR)libmpcurd2_h.o
+$(OBJ_DIR)modmpsort2.o : $(OBJ_DIR)libmpsort2_h.o
+$(OBJ_DIR)modmpgard2.o : $(OBJ_DIR)libmpgard2_h.o
+$(OBJ_DIR)modmpfft2.o : $(OBJ_DIR)libmpfft2_h.o
+$(OBJ_DIR)modmpfield2.o : $(OBJ_DIR)libmpfield2_h.o
+$(OBJ_DIR)ompplib2.o : $(OBJ_DIR)upic-params.o $(OBJ_DIR)modmpsort2.o \
+	$(OBJ_DIR)modmpfft2.o $(OBJ_DIR)modmpgard2.o $(OBJ_DIR)mppmod2.o $(OBJ_DIR)omplib.o
+$(OBJ_DIR)modmpfieldpml2.o : $(OBJ_DIR)libmpfieldpml2_h.o $(OBJ_DIR)ompplib2.o \
+	$(OBJ_DIR)modmpfield2.o
+$(OBJ_DIR)diag.o : $(OBJ_DIR)upic-params.o
+$(OBJ_DIR)antenna.o : $(OBJ_DIR)upic-params.o
+$(OBJ_DIR)input.o : $(OBJ_DIR)parser.o
+$(OBJ_DIR)gpplib2.o : $(OBJ_DIR)gpulib2_c.o $(OBJ_DIR)mpplib2.o
+$(OBJ_DIR)gpufield2_c.o : $(OBJ_DIR)gpulib2_c.o
+$(OBJ_DIR)gpupml2.o : $(OBJ_DIR)gpplib2.o $(OBJ_DIR)gpufield2_c.o
+
+# CUDA
+$(OBJ_DIR)%.o : $(SRC_PATH_CU)%.cu $(CUHDRS) | $(OBJ_DIR)
+	$(NVCC) $(NVOPTS) -o $@ -c $<
+
+# CPU emulation of the CUDA kernels
+$(OBJ_DIR)%_emu.o : $(SRC_PATH_CU)%.cu $(CUHDRS) | $(OBJ_DIR)
+	$(EMUCXX) $(EMUOPTS) -o $@ -c $<
+
+$(OBJ_DIR)dtimer.o : $(SRC_PATH_C)dtimer.c | $(OBJ_DIR)
+	$(CC) $(OPTSCC) -o $@ -c $<
+
+#########
+# tests #
+#########
+# test_gpu compares every GPU routine with the CPU routine it replaces
+TESTOBJS = $(OBJ_DIR)test_util.o $(OBJ_DIR)test_gpu.o $(F90OBJS) $(F77OBJS) $(OBJ_DIR)dtimer.o
+
+$(OBJ_DIR)test_util.o : $(SRC_PATH_TST)test_util.f90 | $(OBJ_DIR)
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -o $@ -c $<
+
+$(OBJ_DIR)test_gpu.o : $(SRC_PATH_TST)test_gpu.f90 $(OBJ_DIR)test_util.o $(F90OBJS)
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -o $@ -c $<
+
+test_gpu_emu : $(TESTOBJS) $(EMUOBJS)
+	$(MPIFC) $(OPTSF90) -o $@ $^ $(EMULIBS)
+
+test_gpu : $(TESTOBJS) $(CUOBJS)
+	$(MPIFC) $(OPTSF90) -o $@ $^ $(CUDALIBS)
+
+test : test_gpu_emu
+	mpirun -np 1 ./test_gpu_emu
+	mpirun -np 2 --oversubscribe ./test_gpu_emu
+
+test-cuda : test_gpu
+	mpirun -np 1 ./test_gpu
+
+clean :
+	rm -rf $(OBJ_DIR) upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu

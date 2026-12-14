@@ -1,0 +1,298 @@
+!> @file test_gpu.f90
+!> @brief Compares every routine of the UPIC-EMMA GPU library with the CPU
+!> routine it replaces, on random data, with MPI (run with 1 or more ranks).
+!> @details Built by "make -f makefile-gpu test" against the CPU emulation of
+!> the CUDA kernels, or "make -f makefile-gpu test-cuda" on a GPU machine.
+!> Each check prints the largest difference relative to the largest value
+!> and PASS or FAIL.  Differences come only from the order of floating
+!> point sums (atomics, FFT algorithm), so the tolerance is 1e-10.
+      program test_gpu
+      use iso_c_binding
+      use upic_m_parameters
+      use modmpinit2
+      use modmpbpush2
+      use modmpcurd2
+      use modmpfield2
+      use mppmod2
+      use omplib
+      use ompplib2
+      use gpulib2_c
+      use gpplib2
+      use test_util
+      implicit none
+      integer, parameter :: ndim = 3, idimp = 5, idps = 2
+      integer :: indx = 5, indy = 5
+      integer :: nx, ny, nxh, nyh, nxe, nye, nxeh, nxhy, nxyh
+      integer :: nvp, idproc, kstrt, kxp, kyp, nyp, noff, nypmx, nypmn
+      integer :: mx = 8, my = 8, mx1, myp1, mxyp1, npp, nppmx, nppmx0
+      integer :: ntmaxp, npbmx, nbmaxp, irc, ierr, nterf, i, j, k, n
+      integer :: relativity, isign, ndev, idev, kxps
+      real :: qbm, dt, dth, ci, qm, wke, wkeg, tt
+      real, dimension(2) :: delta, tfft
+      real :: tguard = 0., tdpost = 0., tpush = 0., tsort = 0., tmov = 0.
+      real :: tfmov = 0.
+      real, dimension(:), allocatable :: edges, x, y, kx, ky, yp, kpx
+      real, dimension(:,:), allocatable :: part, q, q2
+      real, dimension(:,:,:), allocatable :: ppart, ppart2, f, f2, fb
+      real, dimension(:,:,:), allocatable :: cu, cu2, amu, amu2
+      complex, dimension(:,:,:), allocatable :: g, g2
+      complex, dimension(:,:), allocatable :: gs, gs2
+      complex, dimension(:), allocatable :: sct
+      integer, dimension(:), allocatable :: mixup, kpic, kpic2
+      integer, dimension(:,:), allocatable :: ncl
+      integer, dimension(:,:,:), allocatable :: ihole
+      type(c_ptr) :: g_f, g_g, g_fb, g_ppart, g_kpic, g_ek, g_cu
+      real :: rnd(4)
+!
+      call PPINIT2(idproc,nvp)
+      kstrt = idproc + 1
+      call INIT_OMP(kstrt,nvp,1)
+      call gpu_init(idproc,ndev,idev,irc)
+! the CPU emulation runs one thread per CUDA thread: keep blocks small
+      if (gpu_is_emulated()==1) then
+         call gpu_setgbsize(32)
+      else
+         call gpu_setgbsize(128)
+      endif
+      call test_init(kstrt)
+!
+      nx = 2**indx; ny = 2**indy; nxh = nx/2; nyh = max(1,ny/2)
+      nxe = nx + 2; nye = ny + 2; nxeh = nxe/2
+      nxyh = max(nx,ny)/2; nxhy = max(nxh,ny)
+      delta = (/0.7, 1.3/)
+      allocate(edges(idps))
+      call mpdcomp2(edges,nyp,noff,nypmx,nypmn,ny,kstrt,nvp,delta)
+      kxp = (nxh - 1)/nvp + 1
+      kyp = (ny - 1)/nvp + 1
+      kxps = min(kxp,max(0,nxh-kxp*(kstrt-1)))
+      nterf = 0; ierr = 0
+      allocate(x(nxe),y(nye),kx(nxe),ky(nye),yp(nypmx),kpx(kxp))
+      call GRID(x,y,kx,ky,yp,kpx,nxe,nye,nypmx,kxp,noff,kxp*(kstrt-1),  &
+     &nx,ny,delta)
+      allocate(mixup(nxhy),sct(nxyh))
+      call mpfft2_init(mixup,sct,indx,indy)
+      call gpufft2_init(indx,indy,kstrt,nvp,kxp,kyp,nxeh,nye,4,irc)
+      if (kstrt==1) write (*,*) 'nx, ny, nvp, nyp, kxp, kyp = ', nx, ny,&
+     & nvp, nyp, kxp, kyp
+!
+! ------------------------------------------------------------------
+! 1. FFT
+! ------------------------------------------------------------------
+      allocate(f(ndim,nxe,nypmx),f2(ndim,nxe,nypmx))
+      allocate(g(ndim,nye,kxp),g2(ndim,nye,kxp))
+      allocate(q(nxe,nypmx),q2(nxe,nypmx),gs(nye,kxp),gs2(nye,kxp))
+      call random_seed_rank(kstrt)
+      call random_number(f)
+      f = f - 0.5
+      call gpu_malloc(g_f,nbr(ndim*nxe*nypmx),irc)
+      call gpu_malloc(g_g,nbc(ndim*nye*kxp),irc)
+      call gpu_copyin(g_f,f,nbr(ndim*nxe*nypmx))
+      f2 = f
+      isign = -1
+      call wmpfft2rn(f2,g,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
+     &kstrt,nvp,kyp,ny,nterf,ierr)
+      tfft = 0.
+      call GPU_WFFT2RN(g_f,g_g,isign,ndim,nxe,nxh,ny,nye,kxp,kyp,kstrt, &
+     &nvp,tfft)
+      call gpu_copyout(g2,g_g,nbc(ndim*nye*kxp))
+      call check_c3('fft forward, 3 components',g(:,1:ny,1:kxps),       &
+     &g2(:,1:ny,1:kxps))
+! inverse of a valid spectrum: the CPU forward result
+      g2 = g
+      call gpu_copyin(g_g,g,nbc(ndim*nye*kxp))
+      f2 = f
+      isign = 1
+      call wmpfft2rn(f2,g2,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,    &
+     &indy,kstrt,nvp,kyp,ny,nterf,ierr)
+      call GPU_WFFT2RN(g_f,g_g,isign,ndim,nxe,nxh,ny,nye,kxp,kyp,kstrt, &
+     &nvp,tfft)
+      call gpu_copyout(f,g_f,nbr(ndim*nxe*nypmx))
+      call check_r3('fft inverse, 3 components',f2(:,1:nx,1:nyp),       &
+     &f(:,1:nx,1:nyp))
+! scalar transform (wmpfft2r)
+      call random_number(q)
+      q = q - 0.5
+      call gpu_copyin(g_f,q,nbr(nxe*nypmx))
+      q2 = q
+      isign = -1
+      call wmpfft2r(q2,gs,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
+     &kstrt,nvp,kyp,ny,nterf,ierr)
+      call GPU_WFFT2RN(g_f,g_g,isign,1,nxe,nxh,ny,nye,kxp,kyp,kstrt,nvp,&
+     &tfft)
+      call gpu_copyout(gs2,g_g,nbc(nye*kxp))
+      call check_c2('fft forward, scalar',gs(1:ny,1:kxps),              &
+     &gs2(1:ny,1:kxps))
+      isign = 1
+      call gpu_copyin(g_g,gs,nbc(nye*kxp))
+      q2 = q
+      call wmpfft2r(q2,gs,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
+     &kstrt,nvp,kyp,ny,nterf,ierr)
+      call GPU_WFFT2RN(g_f,g_g,isign,1,nxe,nxh,ny,nye,kxp,kyp,kstrt,nvp,&
+     &tfft)
+      call gpu_copyout(q,g_f,nbr(nxe*nypmx))
+      call check_r2('fft inverse, scalar',q2(1:nx,1:nyp),q(1:nx,1:nyp))
+!
+! ------------------------------------------------------------------
+! 2. guard cells
+! ------------------------------------------------------------------
+      call random_number(f)
+      call gpu_copyin(g_f,f,nbr(ndim*nxe*nypmx))
+      call wmpnacguard2(f,nyp,tguard,nx,kstrt,nvp)
+      call GPU_WNACGUARD2(g_f,nyp,nx,ndim,nxe,kstrt,nvp,tguard)
+      call gpu_copyout(f2,g_f,nbr(ndim*nxe*nypmx))
+      call check_r3('add guard cells, vector',f(:,:,1:nyp+1),           &
+     &f2(:,:,1:nyp+1))
+      call random_number(q)
+      call gpu_copyin(g_f,q,nbr(nxe*nypmx))
+      call wmpaguard2(q,nyp,tguard,nx,kstrt,nvp)
+      call GPU_WNACGUARD2(g_f,nyp,nx,1,nxe,kstrt,nvp,tguard)
+      call gpu_copyout(q2,g_f,nbr(nxe*nypmx))
+      call check_r2('add guard cells, scalar',q(:,1:nyp+1),             &
+     &q2(:,1:nyp+1))
+      call random_number(f)
+      call gpu_copyin(g_f,f,nbr(ndim*nxe*nypmx))
+      call wmpncguard2(f,nyp,tguard,nx,kstrt,nvp)
+      call GPU_WNCGUARD2(g_f,nyp,nx,ndim,nxe,kstrt,nvp,tguard)
+      call gpu_copyout(f2,g_f,nbr(ndim*nxe*nypmx))
+      call check_r3('copy guard cells',f(:,:,1:nyp+1),f2(:,:,1:nyp+1))
+!
+! ------------------------------------------------------------------
+! 3. particles: push, reorder, deposits
+! ------------------------------------------------------------------
+      mx1 = (nx - 1)/mx + 1
+      myp1 = (nyp - 1)/my + 1; mxyp1 = mx1*myp1
+      npp = 3000
+      allocate(part(idimp,npp+100))
+      do j = 1, npp
+         call random_number(rnd)
+         part(1,j) = rnd(1)*nx*delta(1)
+         part(2,j) = edges(1) + rnd(2)*(edges(2) - edges(1))
+         call random_number(rnd)
+         part(3,j) = 0.9*(rnd(1) - 0.5)
+         part(4,j) = 0.9*(rnd(2) - 0.5)
+         part(5,j) = 0.9*(rnd(3) - 0.5)
+      enddo
+      allocate(kpic(mxyp1),kpic2(mxyp1))
+      irc = 0
+      call mpdblkp2(part,kpic,npp,noff,nppmx,mx,my,mx1,delta,irc)
+      nppmx0 = 3*nppmx + 10
+      ntmaxp = nppmx
+      npbmx = nppmx
+      nbmaxp = mx1*npbmx
+      allocate(ppart(idimp,nppmx0,mxyp1),ppart2(idimp,nppmx0,mxyp1))
+      allocate(ncl(8,mxyp1),ihole(2,ntmaxp+1,mxyp1))
+      call mpmovin2(part,ppart,kpic,npp,noff,mx,my,mx1,delta,irc)
+      call mpcheck2(ppart,kpic,noff,nyp,nx,mx,my,mx1,nypmx,x,yp,irc)
+      if (irc /= 0) write (*,*) 'mpcheck2 error, irc = ', irc
+!
+      allocate(fb(ndim,nxe,nypmx))
+      call gpu_malloc(g_fb,nbr(ndim*nxe*nypmx),irc)
+      call gpu_malloc(g_cu,nbr(4*nxe*nypmx),irc)
+      call gpu_malloc(g_ppart,nbr(idimp*nppmx0*mxyp1),irc)
+      call gpu_malloc(g_kpic,nbi(mxyp1),irc)
+      call gpu_malloc(g_ek,nbr(mxyp1),irc)
+      allocate(cu(ndim,nxe,nypmx),cu2(ndim,nxe,nypmx))
+      allocate(amu(4,nxe,nypmx),amu2(4,nxe,nypmx))
+      ci = 0.8
+      qbm = -1.0
+      qm = -0.37
+      dt = 0.2
+      dth = 0.5*dt
+!
+      do relativity = 0, 1
+! random fields, with guard cells
+      call random_number(f)
+      f = f - 0.5
+      call random_number(fb)
+      fb = 2.0*(fb - 0.5)
+      call wmpncguard2(f,nyp,tguard,nx,kstrt,nvp)
+      call wmpncguard2(fb,nyp,tguard,nx,kstrt,nvp)
+      call gpu_copyin(g_f,f,nbr(ndim*nxe*nypmx))
+      call gpu_copyin(g_fb,fb,nbr(ndim*nxe*nypmx))
+      call gpu_ppart_copyin(ppart,g_ppart,idimp,nppmx0,mxyp1)
+      call gpu_copyin(g_kpic,kpic,nbi(mxyp1))
+! push
+      wke = 0.0
+      call wmpbpush2(ppart,f,fb,kpic,ncl,ihole,noff,nyp,qbm,dt,dth,ci,  &
+     &wke,tpush,nx,ny,mx,my,mx1,1,relativity,.true.,x,y,delta,irc)
+      call cgpuppgbppush23l(g_ppart,g_f,g_fb,g_kpic,noff,nyp,qbm,dt,dth,&
+     &ci,g_ek,idimp,nppmx0,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),    &
+     &delta(2),1,relativity)
+      wkeg = gpu_dsum(g_ek,int(mxyp1,c_long))
+      call check_s(label('push energy',relativity),wke,wkeg)
+! reorder
+      call ompmove2(ppart,kpic,ncl,ihole,noff,nyp,tsort,tmov,kstrt,nvp, &
+     &nx,ny,mx,my,npbmx,nbmaxp,mx1,.true.,x,y,irc)
+      call GPU_PORDER2L(g_ppart,g_kpic,noff,nyp,kstrt,nvp,idimp,nppmx0, &
+     &nx,ny,mx,my,mx1,myp1,npbmx,ntmaxp,nbmaxp,delta,tsort,tmov)
+      call gpu_copyout(kpic2,g_kpic,nbi(mxyp1))
+      call gpu_ppart_copyout(ppart2,g_ppart,idimp,nppmx0,mxyp1)
+      call check_tiles(label('push + reorder',relativity),ppart,kpic,   &
+     &ppart2,kpic2,idimp,mxyp1)
+      call mpcheck2(ppart2,kpic2,noff,nyp,nx,mx,my,mx1,nypmx,x,yp,irc)
+      call check_i(label('GPU particles in their tiles',relativity),irc,&
+     &0)
+! charge deposit
+      q = 0.0
+      call mppost2(ppart,q,kpic,noff,qm,tdpost,mx,my,mx1,x,yp,delta)
+      call wmpaguard2(q,nyp,tguard,nx,kstrt,nvp)
+      call gpu_zero(g_cu,nbr(nxe*nypmx))
+      call cgpu2ppdeposit2l(g_ppart,g_cu,g_kpic,noff,qm,0.0d0,ci,nppmx0,&
+     &idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),1,0)
+      call GPU_WNACGUARD2(g_cu,nyp,nx,1,nxe,kstrt,nvp,tguard)
+      call gpu_copyout(q2,g_cu,nbr(nxe*nypmx))
+      call check_r2(label('charge deposit',relativity),q(:,1:nyp+1),    &
+     &q2(:,1:nyp+1))
+! Darwin momentum flux deposit
+      amu = 0.0
+      call wmpgmjpost2(ppart,amu,kpic,noff,qm,ci,tt,mx,my,mx1,          &
+     &relativity,x,yp,delta)
+      call wmpnacguard2(amu,nyp,tguard,nx,kstrt,nvp)
+      call gpu_zero(g_cu,nbr(4*nxe*nypmx))
+      call cgpu2ppdeposit2l(g_ppart,g_cu,g_kpic,noff,qm,0.0d0,ci,nppmx0,&
+     &idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),1,        &
+     &3+relativity)
+      call GPU_WNACGUARD2(g_cu,nyp,nx,4,nxe,kstrt,nvp,tguard)
+      call gpu_copyout(amu2,g_cu,nbr(4*nxe*nypmx))
+      call check_r3(label('Darwin momentum flux deposit',relativity),   &
+     &amu(:,:,1:nyp+1),amu2(:,:,1:nyp+1))
+! current deposit, advancing positions by dth
+      cu = 0.0
+      call wmpdjpost2(ppart,cu,kpic,ncl,ihole,noff,nyp,qm,dth,ci,tt,nx, &
+     &ny,mx,my,mx1,1,relativity,.true.,x,y,delta,irc)
+      call wmpnacguard2(cu,nyp,tguard,nx,kstrt,nvp)
+      call gpu_zero(g_cu,nbr(ndim*nxe*nypmx))
+      call cgpu2ppdeposit2l(g_ppart,g_cu,g_kpic,noff,qm,dth,ci,nppmx0,  &
+     &idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),1,        &
+     &1+relativity)
+      call GPU_WNACGUARD2(g_cu,nyp,nx,ndim,nxe,kstrt,nvp,tguard)
+      call gpu_copyout(cu2,g_cu,nbr(ndim*nxe*nypmx))
+      call check_r3(label('current deposit',relativity),                &
+     &cu(:,:,1:nyp+1),cu2(:,:,1:nyp+1))
+      call ompmove2(ppart,kpic,ncl,ihole,noff,nyp,tsort,tmov,kstrt,nvp, &
+     &nx,ny,mx,my,npbmx,nbmaxp,mx1,.true.,x,y,irc)
+      call GPU_PORDER2L(g_ppart,g_kpic,noff,nyp,kstrt,nvp,idimp,nppmx0, &
+     &nx,ny,mx,my,mx1,myp1,npbmx,ntmaxp,nbmaxp,delta,tsort,tmov)
+      call gpu_copyout(kpic2,g_kpic,nbi(mxyp1))
+      call gpu_ppart_copyout(ppart2,g_ppart,idimp,nppmx0,mxyp1)
+      call check_tiles(label('deposit + reorder',relativity),ppart,kpic,&
+     &ppart2,kpic2,idimp,mxyp1)
+      enddo
+!
+      call test_summary()
+      call PPEXIT()
+!
+      contains
+!
+      function label(s,rel)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: rel
+      character(len=80) :: label
+      if (rel==1) then
+         label = s//' (relativistic)'
+      else
+         label = s
+      endif
+      end function
+!
+      end program
