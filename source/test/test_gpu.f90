@@ -20,6 +20,10 @@
       use gpplib2
       use test_util
       use gpufield2_c
+      use gpupml2
+      use modmpfieldpml2
+      use diag, only: UPDATE_POYNTING
+      use antenna, only: LaunchLaser
       implicit none
       integer, parameter :: ndim = 3, idimp = 5, idps = 2
       integer :: indx = 5, indy = 5
@@ -53,6 +57,16 @@
       integer :: nyhd, m, fdtd
       type(c_ptr) :: g_kx, g_ky, g_ffc, g_ea, g_eb, g_ecu, g_ec, g_bc
       type(c_ptr) :: g_e4, g_b4, g_a4
+! PML tests
+      real, dimension(:,:,:), allocatable :: sigma
+      complex, dimension(:,:,:), allocatable :: vpe, vpb
+      complex, dimension(:,:), allocatable :: vpec, vpbc
+      integer :: bcx, bcy, scheme, nstep, it
+      real :: lpml, ncond, dtp, wesx, wesy, wfp, wmp, wfd, wmd
+      real :: wfp2, wmp2, wfd2, wmd2, wpe, wpex, wpey, wpe2, wpex2, wpey2
+      real :: wl, phtime
+      logical :: lp, lp2
+      type(c_ptr) :: g_ex, g_bx, g_px
 !
       call PPINIT2(idproc,nvp)
       kstrt = idproc + 1
@@ -483,6 +497,91 @@
       call cgpu_ppbaddext2(g_f,nyp,0.1d0,-0.2d0,0.3d0,nx,nxe,nypmx)
       call gpu_copyout(f2,g_f,nbr(ndim*nxe*nypmx))
       call check_r3('mpbaddext2',f,f2)
+
+! ------------------------------------------------------------------
+! 5. PML field solver (whole step), Poynting vector, laser antenna
+! ------------------------------------------------------------------
+      call gpu_malloc(g_ex,nbr(ndim*nxe*nypmx),irc)
+      call gpu_malloc(g_bx,nbr(ndim*nxe*nypmx),irc)
+      call gpu_malloc(g_px,nbr(ndim*nxe*nypmx),irc)
+      bcx = 0; bcy = 0
+      lpml = 4.0; ncond = 3.0
+      do scheme = 0, 1
+      do fdtd = 0, 2, 2
+      dtp = 0.2
+      call setup_pml(sigma,vpe,vpb,fdtd,vpec,vpbc,ax,ay,dtp,x,yp,delta, &
+     &lpml,ncond,ci,nx,ny,nxe,nye,bcx,bcy,nyp,nypmx,kxp,nvp,kstrt)
+      call GPU_PML_SETUP(sigma,vpe,vpb,vpec,vpbc,nx,ny,nxe,nye,nyp,nypmx&
+     &,kxp,kyp,kstrt,nvp,noff,nyh,bcx,bcy,lpml,delta)
+! initial fields
+      call rand_c(ea); call rand_c(eb)
+      call put3(g_ea,ea); call put3(g_eb,eb)
+      call mpmaxwel2pml_init(vpe,vpb,vpec,vpbc,ea,eb,nye,kxp,nyh)
+      call GPU_MPMAXWEL2PML_INIT(g_ea,g_eb,nye,kxp,nyh)
+      wfd = 0.; wmd = 0.; wfd2 = 0.; wmd2 = 0.
+! a few steps, with and without escaping energy
+      do it = 1, 3
+      call rand_c(ecu)
+      call put3(g_ecu,ecu)
+      wesx = real(it-2); wesy = real(3-it)
+      call mpmaxwel2pml(scheme,ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,  &
+     &nxhy,nxyh,nyh,kxp,kyp,nvp,kstrt,noff,bcx,bcy,lpml,ax,ay,affp,ci,  &
+     &dtp,kx,ky,x,yp,delta,sigma,ffc,ecu,nterf,ierr,mixup,wm,wf,tt,tfmov&
+     &,tguard,tfft,vpe,vpb,fdtd,vpec,vpbc,sct,ea,eb,wesx,wesy,wfp,wmp,  &
+     &wfd,wmd)
+      call GPU_MPMAXWEL2PML(scheme,fdtd,g_ecu,g_ffc,g_kx,g_ky,g_ea,g_eb,&
+     &ax,ay,affp,ci,dtp,wm2,wf2,wesx,wesy,wfp2,wmp2,wfd2,wmd2,tt,tguard,&
+     &tfft)
+      enddo
+      call get3(ea2,g_ea); call get3(eb2,g_eb)
+      call cmp3(pmlname('E'),ea,ea2)
+      call cmp3(pmlname('B'),eb,eb2)
+      call check_s(pmlname('energy E'),wf,wf2)
+      call check_s(pmlname('energy B'),wm,wm2)
+      call check_s(pmlname('E energy in layers'),wfp,wfp2)
+      call check_s(pmlname('B energy in layers'),wmp,wmp2)
+      call check_s(pmlname('E energy dumped'),wfd,wfd2)
+      call check_s(pmlname('B energy dumped'),wmd,wmd2)
+      deallocate(sigma,vpe,vpb,vpec,vpbc)
+      enddo
+      enddo
+!
+! Poynting vector
+      do bcx = 0, 1
+      bcy = 1 - bcx
+      call random_number(f); call random_number(fb)
+      call gpu_copyin(g_ex,f,nbr(ndim*nxe*nypmx))
+      call gpu_copyin(g_bx,fb,nbr(ndim*nxe*nypmx))
+      wpe = 0.; wpex = 0.1; wpey = 0.2
+      wpe2 = 0.; wpex2 = 0.1; wpey2 = 0.2
+      lpml = 4.0*delta(1)
+      call UPDATE_POYNTING(ci,affp,dt,lpml,delta,x,yp,f,fb,bcx,bcy,nx,ny&
+     &,nyp,nxe,nypmx,f2,wpe,wpex,wpey,tt)
+      call GPU_UPDATE_POYNTING(ci,affp,dt,lpml,delta,g_ex,g_bx,bcx,bcy, &
+     &nx,ny,nyp,nxe,noff,g_px,wpe2,wpex2,wpey2,tt)
+      call gpu_copyout(cu2,g_px,nbr(ndim*nxe*nypmx))
+      call check_r3('UPDATE_POYNTING vector',f2(:,1:nx,1:nyp),          &
+     &cu2(:,1:nx,1:nyp))
+      call check_s('UPDATE_POYNTING escaping energy x',wpex,wpex2)
+      call check_s('UPDATE_POYNTING escaping energy y',wpey,wpey2)
+      enddo
+!
+! laser antenna (plane wave along x)
+      do bcx = 0, 1
+      call random_number(f); call random_number(fb)
+      call gpu_copyin(g_ex,f,nbr(ndim*nxe*nypmx))
+      call gpu_copyin(g_bx,fb,nbr(ndim*nxe*nypmx))
+      wl = 1.0; lp = .true.; lp2 = .true.; phtime = 3.3
+      call LaunchLaser(f,fb,wl,x,yp,affp,delta,ci,dt,phtime,4.0,0.0,0.3,&
+     &1.0,5.0,10.0,5.0,5.0,2.0,0.5,bcx,1,nx,nyp,nxe,nypmx,7,1,0,lp)
+      call GPU_LAUNCHLASER(g_ex,g_bx,wl,affp,delta,ci,dt,phtime,4.0,0.3,&
+     &1.0,5.0,2.0,0.5,bcx,1,nx,nyp,nxe,1,0,lp2)
+      call gpu_copyout(f2,g_ex,nbr(ndim*nxe*nypmx))
+      call check_r3('LaunchLaser current',f(:,:,1:nyp),f2(:,:,1:nyp))
+      call gpu_copyout(f2,g_bx,nbr(ndim*nxe*nypmx))
+      call check_r3('LaunchLaser B guard cells',fb(:,:,1:nyp),          &
+     &f2(:,:,1:nyp))
+      enddo
 !
       call test_summary()
       call PPEXIT()
@@ -549,6 +648,15 @@
       complex, dimension(:,:,:), intent(in) :: a, b
       call check_c3(name,a(:,1:ny,1:kxps),b(:,1:ny,1:kxps))
       end subroutine
+!
+      function pmlname(what)
+      character(len=*), intent(in) :: what
+      character(len=48) :: pmlname
+      character(len=8), dimension(2) :: sch = (/'Yee     ','implicit'/)
+      character(len=8), dimension(2) :: op = (/'spectral','FDTD    '/)
+      pmlname = 'PML '//trim(sch(scheme+1))//' '//trim(op(fdtd/2+1))//  &
+     &' '//what
+      end function
 !
       function mname(m)
       integer, intent(in) :: m
