@@ -25,8 +25,20 @@ mpirun -np <number of GPUs> ./upic-emma-gpu
 
 - `GPUARCH` is the compute capability of your GPU, for example `sm_70` (V100), `sm_80` (A100) or `sm_90` (H100). It must be sm_60 or newer.
 - `makefile-gpu` expects `../Fortran-OpenPMD-File-Writers` (built as for the CPU code). Set `HDF_LIBPATH` for your HDF5 installation.
+- nvcc only accepts some host compiler versions (CUDA 12.4-12.6: GCC up to 13). `makefile-gpu` uses `g++-13`, `g++-12`, ... when one is installed. Otherwise install one (`sudo apt install g++-13`) or name it with `NVCC_CCBIN=<compiler>`. Objects built this way link fine with a newer gfortran.
+- Older GPUs work too. Fermi cards (e.g. Tesla M2070, `GPUARCH=sm_20`) need CUDA 8.0 with gcc 5 or older and `NVSTD=c++11`. CUDA 9 and 10 also need `NVSTD=c++11`. Before Pascal, double precision `atomicAdd` is emulated with `atomicCAS`.
 - No CUDA Fortran is needed: the kernels are CUDA C, called from gfortran through `iso_c_binding`.
 - ny must be divisible by the number of MPI processes.
+
+## Perlmutter (NERSC)
+
+```
+module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel
+make -f makefile-perlmutter openpmd      # once: builds ../Fortran-OpenPMD-File-Writers with ftn
+make -f makefile-perlmutter              # -> upic-emma-gpu (A100, sm_80)
+make -f makefile-perlmutter test-cuda    # on a GPU node (salloc -C gpu -q interactive -N 1 -A <project>_g)
+sbatch examples/perlmutter-job.sh        # one MPI process per GPU, 4 per node
+```
 
 ## Tests (no GPU needed)
 

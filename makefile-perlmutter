@@ -1,0 +1,62 @@
+#####################################################################
+##                                                                 ##
+##     Makefile for the GPU version of UPIC-EMMA on Perlmutter     ##
+##     (NERSC, 4 x NVIDIA A100 per GPU node)                       ##
+##                                                                 ##
+#####################################################################
+#
+# Environment (GNU compilers + CUDA):
+#
+#    module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel
+#
+# craype-accel-nvidia80 (GPU-aware MPI) is not needed: data that crosses
+# MPI processes is staged through host memory.
+#
+# Build the openPMD writers once, then the code:
+#
+#    make -f makefile-perlmutter openpmd
+#    make -f makefile-perlmutter
+#
+# Run with one MPI process per GPU (see examples/perlmutter-job.sh):
+#
+#    srun -N 1 -n 4 --gpus-per-task=1 ./upic-emma-gpu
+#
+# Kernel tests on a GPU node (interactive: salloc -C gpu -q interactive
+# -N 1 -t 30 -A <project>_g):
+#
+#    make -f makefile-perlmutter test-cuda
+#
+# Everything else (sources, dependencies, targets) is in makefile-gpu.
+
+include makefile-gpu
+
+# Cray compiler wrappers: MPI and HDF5 (cray-hdf5-parallel) flags are
+# added by the wrappers
+MPIFC = ftn -fopenmp
+MPICC = cc -fopenmp
+CC = cc
+HDF_LIBPATH =
+
+# A100
+GPUARCH = sm_80
+# CUDA from the cudatoolkit module.  nvcc uses the g++ of PrgEnv-gnu;
+# if that gcc is too new for the loaded CUDA, load an older gcc module or
+# set NVCC_CCBIN to a supported g++.
+CUDA_PATH = $(CUDA_HOME)
+NVCC_CCBIN =
+CUDALIBS = -L$(CUDA_HOME)/lib64 -Wl,-rpath,$(CUDA_HOME)/lib64 \
+           -lcufft -lcudart -lstdc++
+
+# openPMD/HDF5 writers (UCLA-Plasma-Simulation-Group/
+# Fortran-OpenPMD-File-Writers), cloned next to this repository
+OPENPMD_PATH = ../Fortran-OpenPMD-File-Writers/
+
+openpmd :
+	cd $(OPENPMD_PATH) && \
+	ftn -fopenmp -O3 -ffree-form -c parallel_class.f -o parallel_class.o && \
+	ftn -fopenmp -O3 -ffree-form -c hdf5io_class.f -o hdf5io_class.o
+
+# GPU tests: one MPI process per GPU
+GPURUN = srun --gpus-per-task=1 -n
+
+.PHONY : openpmd

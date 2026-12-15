@@ -27,12 +27,22 @@ OPTSCC = -O3 -std=c99
 ########
 # CUDA #
 ########
-# GPUARCH: compute capability of the target GPU, e.g. sm_70 (V100),
-# sm_80 (A100), sm_90 (H100).  Double precision atomics need sm_60+.
+# GPUARCH: compute capability of the target GPU, e.g. sm_20 (Fermi, M2070),
+# sm_35 (K40), sm_60 (P100), sm_70 (V100), sm_75 (RTX 20xx, T4),
+# sm_80 (A100), sm_90 (H100).
+# NVSTD: C++ standard for nvcc; CUDA 8 (the last CUDA for Fermi) and
+# CUDA 9-10 need NVSTD=c++11.
 CUDA_PATH ?= /usr/local/cuda
 GPUARCH ?= sm_80
 NVCC = nvcc
-NVOPTS = -O3 -arch=$(GPUARCH) -std=c++17
+# NVCC_CCBIN: host C++ compiler used by nvcc.  Each CUDA release accepts
+# only some GCC versions (CUDA 12.4-12.6: up to GCC 13), so the newest
+# g++-13 ... g++-10 found is used when present; set NVCC_CCBIN=g++ to use
+# the default compiler, or another name/path if needed.
+NVCC_CCBIN ?= $(shell for c in g++-13 g++-12 g++-11 g++-10; do \
+	if command -v $$c >/dev/null 2>&1; then echo $$c; break; fi; done)
+NVSTD ?= c++17
+NVOPTS = -O3 -arch=$(GPUARCH) -std=$(NVSTD) $(if $(NVCC_CCBIN),-ccbin $(NVCC_CCBIN))
 CUDALIBS = -L$(CUDA_PATH)/lib64 -lcufft -lcudart -lstdc++
 
 # CPU emulation of the CUDA kernels (testing only)
@@ -158,8 +168,12 @@ test : test_gpu_emu
 	mpirun -np 1 ./test_gpu_emu
 	mpirun -np 2 --oversubscribe ./test_gpu_emu
 
+# GPURUN: MPI launcher for the GPU tests, followed by the process count
+GPURUN ?= mpirun -np
+
 test-cuda : test_gpu
-	mpirun -np 1 ./test_gpu
+	$(GPURUN) 1 ./test_gpu
+	$(GPURUN) 2 ./test_gpu
 
 clean :
 	rm -rf $(OBJ_DIR) upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu

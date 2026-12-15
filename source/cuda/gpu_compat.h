@@ -38,10 +38,12 @@ static inline void gpu_check_error(const char *msg) {
       exit(1);
    }
 }
-static __device__ inline double gpu_atomic_add(double *a, double v) {
-#if __CUDA_ARCH__ >= 600
-   return atomicAdd(a,v);
-#else
+/* GPUs before Pascal (compute capability < 6.0: Fermi, Kepler, Maxwell) */
+/* have no double precision atomicAdd: provide it with atomicCAS (the    */
+/* construction of the CUDA programming guide), for global and shared   */
+/* memory                                                               */
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 600)
+static __device__ inline double atomicAdd(double *a, double v) {
    unsigned long long *ia = (unsigned long long *) a;
    unsigned long long old = *ia, assumed;
    do {
@@ -50,7 +52,10 @@ static __device__ inline double gpu_atomic_add(double *a, double v) {
                       __longlong_as_double(assumed)));
    } while (assumed != old);
    return __longlong_as_double(old);
+}
 #endif
+static __device__ inline double gpu_atomic_add(double *a, double v) {
+   return atomicAdd(a,v);
 }
 static __device__ inline int gpu_atomic_add(int *a, int v) {
    return atomicAdd(a,v);
