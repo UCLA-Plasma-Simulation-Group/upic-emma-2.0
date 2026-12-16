@@ -23,7 +23,8 @@ every keyword below in the deck.
 | `laserpulse` | logical | launch a laser with the antenna |
 | `plasma` | logical | load particles (`.false.` = vacuum) |
 | `Delta_x`, `Delta_y` | real | cell sizes |
-| `indx`, `indy` | integer | nx = 2<sup>indx</sup>, ny = 2<sup>indy</sup> cells; MPI decomposition is along y |
+| `nx`, `ny` | integer | number of cells in x and y: any even numbers with the FFTW build, powers of two with `FFT=builtin`; MPI decomposition is along y |
+| `indx`, `indy` | integer | nx = 2<sup>indx</sup>, ny = 2<sup>indy</sup> cells, when `nx`/`ny` are not given |
 | `t_end` | real | end time |
 | `units` | ES or EM | ES: lengths in λ<sub>D</sub>, c = 1/`param`.  EM: lengths in c/ω<sub>p</sub>.  Times in 1/ω<sub>p</sub>.  LPI is not implemented |
 
@@ -45,7 +46,7 @@ every keyword below in the deck.
 | `phase_space` | logical | write the binned longitudinal phase space (x, p<sub>x</sub>), summed over y, of electrons and ions at every dump to `results/phase_x_px_<ele|ion>_<iteration>.bin` (int32 nx, n<sub>p</sub>; float64 t, x<sub>min</sub>, x<sub>max</sub>, p<sub>min</sub>, p<sub>max</sub>; float64 counts, x fastest).  Default `.false.` |
 | `phase_pmax` | real | p<sub>x</sub> range of the phase space, −phase_pmax … phase_pmax (m c); 0 (default) = 1.5 max(\|px0\|, 1) |
 | `phase_np` | integer | number of p<sub>x</sub> bins (default 400); x is binned per cell |
-| `Ndiag` | integer | stride of the raw particle samples in `results/ele_px_vs_xy<rank>.dat` and the like; 0 (default) = 4<sup>indx</sup> − 1, about one particle per tile |
+| `Ndiag` | integer | stride of the raw particle samples in `results/ele_px_vs_xy<rank>.dat` and the like; 0 (default) = nx² − 1, about one particle per tile |
 
 ## Laser (antenna)
 

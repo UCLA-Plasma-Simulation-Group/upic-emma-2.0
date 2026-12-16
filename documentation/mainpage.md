@@ -37,7 +37,7 @@ mkdir -p results EMF e-CURRENT i-CURRENT   # the code does not create these
 mpirun -np 4 ./upic-emma                    # reads ./input_deck
 ```
 
-The number of MPI processes must not exceed (and should divide) ny = 2<sup>indy</sup>,
+The number of MPI processes must not exceed (and should divide) ny,
 because the domain is decomposed along y.
 
 ## Units and normalization
