@@ -88,3 +88,24 @@ The density expressions are evaluated by module m_rvm (functions such as `step`,
 `sin`, `if(cond, a, b)`, `min`, `max`; constants `pi`, `e`).  They set only the shape: the
 box-averaged density is always the reference density.  A slab can be written
 `step(x1-20.0)*step(71.2-x1)` or `if((x1>20.0)&&(x1<71.2),1.0,0.0)`.
+
+## Electrostatic code (upic-es)
+
+`upic-es` and `upic-es-gpu` (see @ref example_es) read the same deck format.
+They use `nx`/`ny` (or `indx`/`indy`), `Delta_y`, `t_end`, `N_threads`,
+`NpicX`/`NpicY`, `ptx`..`pz0`, `density_x`/`density_y`, `moving_ions`,
+`atomic_weight`, `ionization_state`, `ax`/`ay`, `tile_density`,
+`Delta_t_diag` and `phase_space`/`phase_pmax`/`phase_np`, and in addition:
+
+| Keyword | Type | Meaning |
+|---|---|---|
+| `dt` | real | time step, in 1/ω<sub>pe</sub> |
+| `e0` | real | amplitude of the driver E<sub>x</sub> = e0 exp(−((y − L<sub>y</sub>/2)/w0)²) sin(kx − ω0 t), in m ω<sub>pe</sub>² dx/e; 0 = no driver |
+| `modes` | integer | driver mode number along x, k = 2π modes/nx; also the mode written to `results/es_mode.dat` |
+| `omega0` | real | driver frequency, in ω<sub>pe</sub> |
+| `w0` | real | 1/e half-width of the driver in y, in dx; 0 = uniform |
+| `counter_stream` | logical | half of the electrons drift with +(px0, py0, pz0), half with the opposite drift |
+
+In upic-es, lengths are in cells along x (dx = 1, and `Delta_x` is not read),
+`Delta_y` is dy/dx, time is in 1/ω<sub>pe</sub> and velocities are in dx ω<sub>pe</sub>
+(`ptx` = λ<sub>De</sub>/dx).

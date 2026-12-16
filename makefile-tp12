@@ -105,16 +105,23 @@ endif
 
 OBJS = $(F77_OBJS) $(FFT_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o $(B)/upic-emma.o
 
+# electrostatic code upic-es (make -f makefile-tp12 upic-es)
+ES_OBJS = $(F77_OBJS) $(FFT_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o \
+          $(B)/modmpespush2.o $(B)/upic-es.o
+
 #########
 # Rules #
 #########
 
 .PHONY: all check doc extract clean clean_results test-fft
 
-all: $(EXE)
+all: $(EXE) upic-es
 
 $(EXE): $(OBJS)
 	$(MPIFC) $(FFLAGS) -o $@ $(OBJS) $(HDF5_LIBS) $(FFT_LIBS)
+
+upic-es: $(ES_OBJS)
+	$(MPIFC) $(FFLAGS) -o $@ $(ES_OBJS) $(HDF5_LIBS) $(FFT_LIBS)
 
 $(B):
 	mkdir -p $(B)
@@ -168,6 +175,8 @@ $(B)/ompplib2.o:      $(B)/modmpfft2.o $(B)/modmpgard2.o $(B)/modmpsort2.o \
                       $(B)/mppmod2.o $(B)/upic-params.o
 $(B)/modmpfieldpml2.o: $(B)/libmpfieldpml2_h.o $(B)/ompplib2.o
 $(B)/upic-emma.o:     $(F90_OBJS) $(OPENPMD_OBJS)
+$(B)/modmpespush2.o:  $(B)/modmpinit2.o
+$(B)/upic-es.o:       $(F90_OBJS) $(OPENPMD_OBJS) $(B)/modmpespush2.o
 
 ##########
 # Extras #
@@ -213,7 +222,7 @@ extract:
 	python3 $(SRC_PY)/extract.py
 
 clean:
-	rm -rf $(B) $(EXE)
+	rm -rf $(B) $(EXE) upic-es
 
 clean_results:
 	rm -rf results EMF e-CURRENT i-CURRENT

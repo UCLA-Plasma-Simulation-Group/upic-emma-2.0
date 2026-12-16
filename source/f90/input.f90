@@ -138,6 +138,19 @@ module input
         !> and the like (every Ndiag-th particle slot of each tile); 0 (default) =
         !> nx*nx - 1, which keeps about one particle per tile.
         integer, public          :: Ndiag_in = 0
+! electrostatic code (upic-es) only
+        !> \#dt: time step of upic-es, in 1/omega_pe (the EM code sets dt from cfl).
+        real, public             :: dt_in = 0.
+        !> \#e0: amplitude of the upic-es driver field E_x, in m omega_pe^2 dx / e.
+        real, public             :: e0 = 0.
+        !> \#modes: mode number of the upic-es driver along x, k = 2 pi modes / nx;
+        !> also the mode written to results/es_mode.dat.
+        integer, public          :: modes = 0
+        !> \#w0: transverse 1/e half-width of the upic-es driver in dx (0 = uniform in y).
+        real, public             :: w0 = 0.
+        !> \#counter_stream: upic-es loads half of the electrons with drift +(px0,py0,pz0)
+        !> and half with the opposite drift (two-stream set-up).
+        logical, public          :: counter_stream = .false.
 ! test charge
         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
         real, public 			:: q_test,x1_test,x2_test
@@ -300,6 +313,16 @@ module input
 				phase_np = get_integer(str(istr+1:))
 			case ('#Ndiag')
 				Ndiag_in = get_integer(str(istr+1:))
+			case ('#dt')
+				dt_in = get_real(str(istr+1:))
+			case ('#e0')
+				e0 = get_real(str(istr+1:))
+			case ('#modes')
+				modes = get_integer(str(istr+1:))
+			case ('#w0')
+				w0 = get_real(str(istr+1:))
+			case ('#counter_stream')
+				counter_stream = get_logical(str(istr+1:))
 
 ! Test charge (Jan. 2019):
 			case ('#q_test')

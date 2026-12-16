@@ -146,6 +146,17 @@ upic-emma-gpu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(CUOBJS) $(OBJ_
 
 emu : upic-emma-gpu-emu
 
+# electrostatic code: upic-es-gpu (CUDA) and upic-es-gpu-emu (CPU emulation)
+ESOBJS = $(OBJ_DIR)upic-es-gpu.o $(OBJ_DIR)modmpespush2.o $(F90OBJS) $(F77OBJS) $(OBJ_DIR)dtimer.o
+
+upic-es-gpu : $(ESOBJS) $(CUOBJS)
+	$(MPIFC) $(OPTSF90) -o upic-es-gpu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(CUDALIBS) $(HOSTFFTLIB)
+
+es-emu : upic-es-gpu-emu
+
+upic-es-gpu-emu : $(ESOBJS) $(EMUOBJS)
+	$(MPIFC) $(OPTSF90) -o upic-es-gpu-emu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(EMULIBS)
+
 upic-emma-gpu-emu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(EMUOBJS) $(OBJ_DIR)dtimer.o
 	$(MPIFC) $(OPTSF90) -o upic-emma-gpu-emu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(EMULIBS)
 
@@ -162,6 +173,12 @@ $(OBJ_DIR)%.o : $(SRC_PATH_F90)%.f90 | $(OBJ_DIR)
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
 
 $(OBJ_DIR)upic-emma-gpu.o : $(SRC_PATH_F90)upic-emma-gpu.f90 $(F90OBJS)
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
+
+$(OBJ_DIR)modmpespush2.o : $(SRC_PATH_F90)modmpespush2.f90 $(OBJ_DIR)modmpinit2.o
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
+
+$(OBJ_DIR)upic-es-gpu.o : $(SRC_PATH_F90)upic-es-gpu.f90 $(F90OBJS) $(OBJ_DIR)modmpespush2.o
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
 
 # Fortran modules must be built in order
@@ -234,4 +251,5 @@ test-cuda : test_gpu
 	$(if $(filter fftw,$(FFT)),$(GPURUN) 2 ./test_gpu $(TESTGRID))
 
 clean :
-	rm -rf build-gpu build-gpu-single upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu
+	rm -rf build-gpu build-gpu-single upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu \
+	       upic-es-gpu upic-es-gpu-emu

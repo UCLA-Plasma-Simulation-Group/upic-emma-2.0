@@ -1,0 +1,79 @@
+#######################################################################
+##                                                                   ##
+##   upic-es EXAMPLE : PLASMA WAVE DRIVEN BY AN EXTERNAL FIELD       ##
+##                                                                   ##
+#######################################################################
+#
+# A longitudinal driver field
+#     E_x = e0 exp(-((y - Ly/2)/w0)^2) sin(k x - omega0 t),
+#     k = 2 pi modes / nx
+# drives an electron plasma (Langmuir) wave in a uniform, thermal
+# plasma with immobile ions.  The driver is tuned close to the
+# Langmuir resonance:
+#     k lambda_De = 2 pi 6/256 * 2 = 0.295
+#     kinetic theory: omega = 1.1535 - 0.0109 i  (Bohm-Gross 1.1226)
+# At this amplitude the trapping frequency of the driven wave soon
+# exceeds the Landau damping rate: the wave grows above the linear
+# steady state and electrons are trapped near the phase velocity
+# omega0/k = 7.8 (see the phase space).  For a linear response use
+# e0 <= 0.0005 and more particles per cell (thermal noise).
+#
+# Units of upic-es: length in cells along x (dx = 1), time in
+# 1/omega_pe (box-averaged density), velocity in dx*omega_pe, so
+# ptx = lambda_De/dx, field in m omega_pe^2 dx / e.
+#
+# Only lines of the form "#keyword value" are read.
+#
+#N_threads 4
+#
+# grid: nx, ny cells (even); dy = Delta_y in units of dx (dx = 1)
+#nx 256
+#ny 64
+#Delta_y 1.0
+#
+# time step and end, in 1/omega_pe
+#dt 0.1
+#t_end 200.
+#
+# particles: NpicX*NpicY electrons per cell on average
+#NpicX 16
+#NpicY 8
+#density_x 1.0
+#density_y 1.0
+#
+# Maxwellian, thermal velocity = lambda_De/dx; no drift
+#ptx 2.0
+#pty 2.0
+#ptz 2.0
+#px0 0.0
+#py0 0.0
+#pz0 0.0
+#counter_stream .false.
+#
+# immobile ions (a background equal to the initial electron charge)
+#moving_ions .false.
+#atomic_weight 1.0
+#atomic_number 1.0
+#ionization_state 1.0
+#
+# particle shape (Gaussian smoothing half-widths, cells): 0 = none
+#ax 0.0
+#ay 0.0
+#
+# driver (e0 = 0 switches it off; modes also selects the mode
+# written to results/es_mode.dat)
+#e0 0.01
+#modes 6
+#omega0 1.15
+#w0 12.0
+#
+# output every Delta_t_diag: EMF/ (E1, E2), e-CURRENT/ (rho),
+# results/phase_x_px_ele_*.bin (x-vx phase space) when phase_space
+#Delta_t_diag 10.
+#phase_space .true.
+#phase_pmax 12.
+#phase_np 200
+#
+# particle buffer per tile, as a multiple of the initial maximum
+#tile_density 1.5
+end

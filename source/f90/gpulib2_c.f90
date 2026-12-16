@@ -155,6 +155,26 @@
          real(gp), value :: qbm, dt, dtc, ci, dlx, dly
          end subroutine
 !
+         subroutine cgpuppgppush2l(ppart,fxy,kpic,noff,nyp,qbm,dt,ek,   &
+     &idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,dlx,dly)               &
+     &bind(C,name='cgpuppgppush2l')
+! electrostatic push of upic-es
+         import :: c_ptr, c_int, gp
+         type(c_ptr), value :: ppart, fxy, kpic, ek
+         integer(c_int), value :: noff, nyp, idimp, nppmx, nx, ny, mx
+         integer(c_int), value :: my, nxv, nypmx, mx1, mxyp1
+         real(gp), value :: qbm, dt, dlx, dly
+         end subroutine
+!
+         subroutine cgpu_es_driver(fxy,nx,nyp,noff,nxv,dlx,dly,e0,ak,cwt,&
+     &swt,yc,w0) bind(C,name='cgpu_es_driver')
+! driver field of upic-es added to E_x
+         import :: c_ptr, c_int, gp
+         type(c_ptr), value :: fxy
+         integer(c_int), value :: nx, nyp, noff, nxv
+         real(gp), value :: dlx, dly, e0, ak, cwt, swt, yc, w0
+         end subroutine
+!
          subroutine cgpu2ppdeposit2l(ppart,cu,kpic,noff,qm,dt,ci,nppmx, &
      &idimp,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,dlx,dly,ipbc,mode)          &
      &bind(C,name='cgpu2ppdeposit2l')

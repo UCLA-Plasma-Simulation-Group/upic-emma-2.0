@@ -1,0 +1,49 @@
+#######################################################################
+##                                                                   ##
+##   upic-es EXAMPLE : ELECTRON TWO-STREAM INSTABILITY               ##
+##                                                                   ##
+#######################################################################
+#
+# Two cold electron beams of equal density drift through each other at
+# +-v0 = +-3.12 dx omega_pe (counter_stream: half of the electrons get
+# +px0, half -px0) over immobile ions.  Cold-beam theory:
+#     omega^2 = k^2 v0^2 + 1/2 - sqrt(2 k^2 v0^2 + 1/4)
+# is unstable for k v0 < 1, fastest at k v0 = sqrt(3/8) = 0.612 with
+# growth rate gamma = 1/(2 sqrt 2) = 0.354.  Mode 4 of nx = 128,
+# k = 0.196, sits at the maximum.  No driver (e0 = 0).
+#
+# Units: see input_deck_driven_wave.
+#
+#N_threads 4
+#nx 128
+#ny 32
+#Delta_y 1.0
+#dt 0.1
+#t_end 80.
+#NpicX 16
+#NpicY 4
+#density_x 1.0
+#density_y 1.0
+#ptx 0.05
+#pty 0.05
+#ptz 0.05
+#px0 3.12
+#py0 0.0
+#pz0 0.0
+#counter_stream .true.
+#moving_ions .false.
+#atomic_weight 1.0
+#atomic_number 1.0
+#ionization_state 1.0
+#ax 0.0
+#ay 0.0
+#e0 0.0
+#modes 4
+#omega0 0.0
+#w0 0.0
+#Delta_t_diag 5.
+#phase_space .true.
+#phase_pmax 8.
+#phase_np 200
+#tile_density 1.5
+end
