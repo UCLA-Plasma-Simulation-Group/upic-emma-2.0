@@ -48,7 +48,7 @@ module antenna
 	!>        (PML)
 	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
 	!>        (PML)
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nx number of grid points (cells) in x
 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
 	!>        partition
 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
@@ -132,7 +132,7 @@ module antenna
 	!>        (PML)
 	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
 	!>        (PML)
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nx number of grid points (cells) in x
 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
 	!>        partition
 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
@@ -303,7 +303,7 @@ module antenna
 	!>        (PML)
 	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
 	!>        (PML)
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nx number of grid points (cells) in x
 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
 	!>        partition
 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard

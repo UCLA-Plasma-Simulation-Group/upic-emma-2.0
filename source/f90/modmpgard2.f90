@@ -37,7 +37,7 @@
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
       !> @param[in,out] tguard accumulated time spent in guard-cell operations
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       subroutine mpdguard2x(q,nyp,tguard,nx)
 ! replicates local periodic scalar field
       implicit none
@@ -67,7 +67,7 @@
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
       !> @param[in,out] tguard accumulated time spent in guard-cell operations
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       subroutine mpcguard2x(fxy,nyp,tguard,nx)
 ! replicates local periodic vector field
       implicit none
@@ -96,7 +96,7 @@
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
       !> @param[in,out] tguard accumulated time spent in guard-cell operations
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       subroutine mpaguard2x(q,nyp,tguard,nx)
 ! accumulates local periodic scalar field
       implicit none
@@ -125,7 +125,7 @@
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
       !> @param[in,out] tguard accumulated time spent in guard-cell operations
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       subroutine mpacguard2x(cu,nyp,tguard,nx)
 ! accumulates local periodic vector field
       implicit none

@@ -137,7 +137,7 @@
       !> @param[in] noff lowermost global grid point (in y) of this particle partition
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
@@ -247,8 +247,8 @@
       !> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
       !>        out)
       !> @param[in,out] tpush accumulated time spent in the particle push
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
@@ -316,8 +316,8 @@
       !> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
       !>        out)
       !> @param[in,out] tpush accumulated time spent in the particle push
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
@@ -385,8 +385,8 @@
       !> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
       !>        out)
       !> @param[in,out] tpush accumulated time spent in the particle push
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
@@ -454,8 +454,8 @@
       !> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
       !>        out)
       !> @param[in,out] tpush accumulated time spent in the particle push
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
@@ -527,8 +527,8 @@
       !> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
       !>        out)
       !> @param[in,out] tpush accumulated time spent in the particle push
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1

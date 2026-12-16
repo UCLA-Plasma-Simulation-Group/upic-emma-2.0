@@ -7,7 +7,7 @@
 #
 # Environment (GNU compilers + CUDA):
 #
-#    module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel
+#    module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel cray-fftw
 #
 # craype-accel-nvidia80 (GPU-aware MPI) is not needed: data that crosses
 # MPI processes is staged through host memory.
@@ -29,6 +29,10 @@
 # Everything else (sources, dependencies, targets) is in makefile-gpu.
 
 include makefile-gpu
+# host FFT: FFTW from the cray-fftw module (module load cray-fftw), whose
+# compiler wrappers add its paths; FFTW_DIR, which the module may set to
+# its lib directory, is not used here
+FFTW_DIR =
 
 # Cray compiler wrappers: MPI and HDF5 (cray-hdf5-parallel) flags are
 # added by the wrappers

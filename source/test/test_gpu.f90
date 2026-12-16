@@ -26,8 +26,9 @@
       use antenna, only: LaunchLaser
       implicit none
       integer, parameter :: ndim = 3, idimp = 5, idps = 2
-      integer :: indx = 5, indy = 5
-      integer :: nx, ny, nxh, nyh, nxe, nye, nxeh, nxhy, nxyh
+      integer :: nx = 32, ny = 32
+      character(len=16) :: arg
+      integer :: nxh, nyh, nxe, nye, nxeh, nxhy, nxyh
       integer :: nvp, idproc, kstrt, kxp, kyp, nyp, noff, nypmx, nypmn
       integer :: mx = 8, my = 8, mx1, myp1, mxyp1, npp, nppmx, nppmx0
       integer :: ntmaxp, npbmx, nbmaxp, irc, ierr, nterf, i, j, k, n
@@ -81,7 +82,13 @@
       endif
       call test_init(kstrt)
 !
-      nx = 2**indx; ny = 2**indy; nxh = nx/2; nyh = max(1,ny/2)
+! grid nx by ny: command-line arguments, default 32 by 32 (any even
+! sizes with FFTW on the host; ny a multiple of the rank count)
+      call get_command_argument(1,arg)
+      if (len_trim(arg) > 0) read (arg,*) nx
+      call get_command_argument(2,arg)
+      if (len_trim(arg) > 0) read (arg,*) ny
+      nxh = nx/2; nyh = max(1,ny/2)
       nxe = nx + 2; nye = ny + 2; nxeh = nxe/2
       nxyh = max(nx,ny)/2; nxhy = max(nxh,ny)
       delta = (/0.7, 1.3/)
@@ -95,8 +102,8 @@
       call GRID(x,y,kx,ky,yp,kpx,nxe,nye,nypmx,kxp,noff,kxp*(kstrt-1),  &
      &nx,ny,delta)
       allocate(mixup(nxhy),sct(nxyh))
-      call mpfft2_init(mixup,sct,indx,indy)
-      call gpufft2_init(indx,indy,kstrt,nvp,kxp,kyp,nxeh,nye,4,irc)
+      call mpfft2_init(mixup,sct,nx,ny)
+      call gpufft2_init(nx,ny,kstrt,nvp,kxp,kyp,nxeh,nye,4,irc)
       if (kstrt==1) write (*,*) 'nx, ny, nvp, nyp, kxp, kyp = ', nx, ny,&
      & nvp, nyp, kxp, kyp
 !
@@ -114,8 +121,8 @@
       call gpu_copyin(g_f,f,nbr(ndim*nxe*nypmx))
       f2 = f
       isign = -1
-      call wmpfft2rn(f2,g,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
-     &kstrt,nvp,kyp,ny,nterf,ierr)
+      call wmpfft2rn(f2,g,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,ny,&
+     &kstrt,nvp,kyp,nterf,ierr)
       tfft = 0.
       call GPU_WFFT2RN(g_f,g_g,isign,ndim,nxe,nxh,ny,nye,kxp,kyp,kstrt, &
      &nvp,tfft)
@@ -127,8 +134,8 @@
       call gpu_copyin(g_g,g,nbc(ndim*nye*kxp))
       f2 = f
       isign = 1
-      call wmpfft2rn(f2,g2,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,    &
-     &indy,kstrt,nvp,kyp,ny,nterf,ierr)
+      call wmpfft2rn(f2,g2,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,    &
+     &ny,kstrt,nvp,kyp,nterf,ierr)
       call GPU_WFFT2RN(g_f,g_g,isign,ndim,nxe,nxh,ny,nye,kxp,kyp,kstrt, &
      &nvp,tfft)
       call gpu_copyout(f,g_f,nbr(ndim*nxe*nypmx))
@@ -140,8 +147,8 @@
       call gpu_copyin(g_f,q,nbr(nxe*nypmx))
       q2 = q
       isign = -1
-      call wmpfft2r(q2,gs,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
-     &kstrt,nvp,kyp,ny,nterf,ierr)
+      call wmpfft2r(q2,gs,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,ny,&
+     &kstrt,nvp,kyp,nterf,ierr)
       call GPU_WFFT2RN(g_f,g_g,isign,1,nxe,nxh,ny,nye,kxp,kyp,kstrt,nvp,&
      &tfft)
       call gpu_copyout(gs2,g_g,nbc(nye*kxp))
@@ -150,8 +157,8 @@
       isign = 1
       call gpu_copyin(g_g,gs,nbc(nye*kxp))
       q2 = q
-      call wmpfft2r(q2,gs,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
-     &kstrt,nvp,kyp,ny,nterf,ierr)
+      call wmpfft2r(q2,gs,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,ny,&
+     &kstrt,nvp,kyp,nterf,ierr)
       call GPU_WFFT2RN(g_f,g_g,isign,1,nxe,nxh,ny,nye,kxp,kyp,kstrt,nvp,&
      &tfft)
       call gpu_copyout(q,g_f,nbr(nxe*nypmx))
@@ -525,7 +532,7 @@
       call rand_c(ecu)
       call put3(g_ecu,ecu)
       wesx = real(it-2); wesy = real(3-it)
-      call mpmaxwel2pml(scheme,ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,  &
+      call mpmaxwel2pml(scheme,ndim,nx,nxe,ny,nye,nyp,nypmx,  &
      &nxhy,nxyh,nyh,kxp,kyp,nvp,kstrt,noff,bcx,bcy,lpml,ax,ay,affp,ci,  &
      &dtp,kx,ky,x,yp,delta,sigma,ffc,ecu,nterf,ierr,mixup,wm,wf,tt,tfmov&
      &,tguard,tfft,vpe,vpb,fdtd,vpec,vpbc,sct,ea,eb,wesx,wesy,wfp,wmp,  &

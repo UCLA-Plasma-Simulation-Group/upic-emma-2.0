@@ -164,6 +164,7 @@
       integer :: n,i,j
       integer :: nx, ny, nxh, nyh, nxe, nye, nxeh, nnxe, nxyh, nxhy
       integer :: mx1, ntime, nloop, isign, ierr
+      integer :: ierr_grid
       real :: affp, dth, omt, wp0
       double precision :: np
       
@@ -396,6 +397,8 @@
       call dtimer(dtime,itime,-1)
 ! read the input deck ( M Touati)
       call read_input_deck()
+! grid size: #nx/#ny, or 2**indx/2**indy
+      call grid_cells(nx,ny,ierr_grid)
       write(*,*) 'before normalization'
       relativity = 0
       if (relativistic) relativity = 1
@@ -407,8 +410,8 @@
       A_ion      = atomic_weight
       Z_ion      = ionization_state
       de         = den_me
-      npx        = int((NpicX)*(2**indx))
-      npy        = int((NpicY)*(2**indy)) 
+      npx        = int((NpicX)*nx)
+      npy        = int((NpicY)*ny)
       dphtime    = Delta_t_diag
       store_cond = .false.
       select case (units)
@@ -438,13 +441,13 @@
       		vy0 = py0
       		vz0 = pz0
       end select
-      Ndiag = (4**indx) - 1
+      Ndiag = nx*nx - 1
       if (Ndiag_in > 0) Ndiag = Ndiag_in
 ! initialize scalars for standard code
 ! np = total number of particles in simulation
       np =  dble(npx)*dble(npy)
 ! nx/ny = number of grid points in x/y direction
-      nx = 2**indx; ny = 2**indy; nxh = nx/2; nyh = max(1,ny/2)
+      nxh = nx/2; nyh = max(1,ny/2)
       nxe = nx + 2; nye = ny + 2; nxeh = nxe/2; nnxe = ndim*nxe
       nxyh = max(nx,ny)/2; nxhy = max(nxh,ny)
 ! mx1 = number of tiles in x direction
@@ -520,6 +523,14 @@
          call gpu_setgbsize(32)
       else
          call gpu_setgbsize(nblock_gpu)
+      endif
+! nx and ny must be even (Fourier-space layout)
+      if (ierr_grid /= 0) then
+         if (kstrt==1) then
+         write (*,*) 'nx and ny must be even numbers of at least 2: nx, ny=', nx, ny
+         endif
+         call PPEXIT()
+         stop
       endif
 ! check if too many processors
       if (nvp > ny) then
@@ -687,7 +698,7 @@
       dth = 0.0
 !
 ! prepare fft tables
-      call mpfft2_init(mixup,sct,indx,indy)
+      call mpfft2_init(mixup,sct,nx,ny)
 ! Emulation of a Finite Time Finite Difference Yee Scheme
       stencil = 0
       if (FDTD .ge. 2) then
@@ -852,7 +863,7 @@
       call gpu_copyin(g_ffc,ffc,nbc(nyh*kxp))
       call gpu_copyin(g_ecorr,exyz_corr(:,1:3),nbc(12))
       call gpu_copyin(g_bcorr,bxyz_corr(:,1:3),nbc(12))
-      call gpufft2_init(indx,indy,kstrt,nvp,kxp,kyp,nxeh,nye,4,irc)
+      call gpufft2_init(nx,ny,kstrt,nvp,kxp,kyp,nxeh,nye,4,irc)
       call GPU_PORDER2L_INIT(idimp,nppmx0,mx1,mxyp1,npbmx,ntmaxp,nbmaxp)
       if (movion) call GPU_PORDER2L_INIT(idimp,nppmx0i,mx1,mxyp1,npbmxi,&
      &ntmaxpi,nbmaxpi)

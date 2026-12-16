@@ -50,7 +50,7 @@
       !> @param[in,out] nypmx maximum size of the particle partition in y, including
       !>        guard cells
       !> @param[in,out] nypmn minimum value of nyp over all partitions
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       !> @param[in] delta delta(1), delta(2) = cell size in x and y
@@ -96,8 +96,8 @@
       !> @param[in] vdy drift velocity (momentum if relativistic) in y
       !> @param[in] npx number of particles distributed in x over the whole box
       !> @param[in] npy number of particles distributed in y over the whole box
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] ipbc particle boundary condition: 0 = none, 1 = 2D periodic, 2 = 2D
       !>        reflecting, 3 = mixed reflecting/periodic
       !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
@@ -151,8 +151,8 @@
 	  !> @param[in] vdz drift velocity (momentum if relativistic) in z
 	  !> @param[in] npx number of particles distributed in x over the whole box
 	  !> @param[in] npy number of particles distributed in y over the whole box
-	  !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-	  !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	  !> @param[in] nx number of grid points (cells) in x
+	  !> @param[in] ny number of grid points (cells) in y
 	  !> @param[in] ipbc particle boundary condition: 0 = none, 1 = 2D periodic, 2 = 2D
 	  !>        reflecting, 3 = mixed reflecting/periodic
 	  !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
@@ -297,8 +297,8 @@
 	  !> @param[in] vdz drift velocity (momentum if relativistic) in z
 	  !> @param[in] npx number of particles distributed in x over the whole box
 	  !> @param[in] npy number of particles distributed in y over the whole box
-	  !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-	  !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	  !> @param[in] nx number of grid points (cells) in x
+	  !> @param[in] ny number of grid points (cells) in y
 	  !> @param[in] idimp size of phase space = 5 (x, y, vx, vy, vz)
 	  !> @param[in] npmax maximum number of particles in each partition (second
 	  !>        dimension of part)

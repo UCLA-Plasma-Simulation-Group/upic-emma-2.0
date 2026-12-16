@@ -51,8 +51,8 @@ module modmpfieldpml2
 	!> @param[in] n_cond_PML exponent n of the PML conductivity profile sigma(x) =
 	!>        sigma_m*(|x - x_I|/L_PML)**n
 	!> @param[in] ci reciprocal of the speed of light, 1/c
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] nx number of grid points (cells) in x
+	!> @param[in] ny number of grid points (cells) in y
 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
 	!>        cells)
 	!> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
@@ -188,8 +188,8 @@ module modmpfieldpml2
 	!> @param[in] L_PML thickness of the PML layers (length units)
 	!> @param[in] n_cond_PML exponent n of the PML conductivity profile sigma(x) =
 	!>        sigma_m*(|x - x_I|/L_PML)**n
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] nx number of grid points (cells) in x
+	!> @param[in] ny number of grid points (cells) in y
 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
 	!>        cells)
 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
@@ -506,12 +506,10 @@ module modmpfieldpml2
     !> @param[in] pml_scheme PML time integration: 0 = Yee-like scheme, 1 = fully
     !>        implicit scheme
     !> @param[in] ndim number of field components (3)
-    !> @param[in] indx exponent of the grid size in x, nx = 2**indx
-    !> @param[in] indy exponent of the grid size in y, ny = 2**indy
-    !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+    !> @param[in] nx number of grid points (cells) in x
     !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
     !>        cells)
-    !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+    !> @param[in] ny number of grid points (cells) in y
     !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
     !> @param[in] nyp number of primary (complete) grid points in y in this particle
     !>        partition
@@ -588,14 +586,14 @@ module modmpfieldpml2
     !>        layers (this MPI process)
     !> @param[in,out] wmpdump time-integrated magnetic energy absorbed in the PML
     !>        layers (this MPI process)
-    subroutine mpmaxwel2pml(pml_scheme,ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+    subroutine mpmaxwel2pml(pml_scheme,ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
 	                        nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
 	                        ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
 	                        tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
 	  	                    sct,exyz,bxyz,wescx,wescy,wfppml,wmppml,wfpdump,wmpdump)
 	    implicit none
 ! input :
-	    integer, intent(in) 				     		:: pml_scheme, ndim, indx, indy
+	    integer, intent(in) 				     		:: pml_scheme, ndim
 	    integer, intent(in)			    	     		:: nx, nxe
 	    integer, intent(in) 				     		:: ny, nye, nyp, nypmx 
 	    integer, intent(in) 				     		:: nxhy, nxyh, nyh
@@ -628,13 +626,13 @@ module modmpfieldpml2
 		integer, parameter :: fully_implicit = 1
 !
     	if (pml_scheme == fully_implicit) then
-    		call mpmaxwel2pml_implicit(ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+    		call mpmaxwel2pml_implicit(ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
 	                                   nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
 	                                   ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
 	                                   tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
 	                                   sct,exyz,bxyz,wescx,wescy,wfppml,wmppml,wfpdump,wmpdump)
     	else
-    		call mpmaxwel2pml_yee(ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+    		call mpmaxwel2pml_yee(ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
 	                              nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
 	                              ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
 	                              tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
@@ -650,12 +648,10 @@ module modmpfieldpml2
     !> layers (update_energy), then rebuilds exyz and bxyz with mpupdatefields.
     !>
     !> @param[in] ndim number of field components (3)
-    !> @param[in] indx exponent of the grid size in x, nx = 2**indx
-    !> @param[in] indy exponent of the grid size in y, ny = 2**indy
-    !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+    !> @param[in] nx number of grid points (cells) in x
     !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
     !>        cells)
-    !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+    !> @param[in] ny number of grid points (cells) in y
     !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
     !> @param[in] nyp number of primary (complete) grid points in y in this particle
     !>        partition
@@ -732,14 +728,14 @@ module modmpfieldpml2
     !>        layers (this MPI process)
     !> @param[in,out] wmpdump time-integrated magnetic energy absorbed in the PML
     !>        layers (this MPI process)
-    subroutine mpmaxwel2pml_implicit(ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+    subroutine mpmaxwel2pml_implicit(ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
 	                                 nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
 	                                 ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
 	                                 tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
 	                                 sct,exyz,bxyz,wescx,wescy,wfppml,wmppml,wfpdump,wmpdump)
 	    implicit none
 ! input :
-	    integer, intent(in) 				     		:: ndim, indx, indy
+	    integer, intent(in) 				     		:: ndim
 	    integer, intent(in)			    	     		:: nx, nxe
 	    integer, intent(in) 				     		:: ny, nye, nyp, nypmx 
 	    integer, intent(in) 				     		:: nxhy, nxyh, nyh
@@ -780,8 +776,8 @@ module modmpfieldpml2
 						   kstrt,kx,ky,ax,ay)
 		! Transform the PML B field at n+1/2 to real space'
 		isign = 1
-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		call wmpncguard2(vpml_bxyze,nyp,tguard,nx,kstrt,nvp)
 		! Dump the B-field at n+1/2
 		if ((wescx > 0.) .or. (wescy > 0.)) then
@@ -789,16 +785,16 @@ module modmpfieldpml2
 		end if
 		! Transform the PML B-field at n+1/2 fields back to Fourier space'
 		isign = -1
-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		! Update the PML E field from n to n+1'
 		call mpmaxwele2pml(vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
 		                   cut,ffc,affp,ci,dt,wf,tfield,nx,ny,&
 						   kstrt,kx,ky,ax,ay)
 		! Transform the PML E field at n+1 to real space'
 		isign = 1
-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		call wmpncguard2(vpml_exyze,nyp,tguard,nx,kstrt,nvp)
 		! Dump the E field at n+1
 		if ((wescx > 0.) .or. (wescy > 0.)) then
@@ -810,8 +806,8 @@ module modmpfieldpml2
 		                   wescx,wescy,wfppml,wfpdump,nx,ny,nyp,nxe,nypmx)
 		! Transform the PML E field at n+1 back to Fourier space'
 		isign = -1
-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		! Update the PML B field from n+1/2 to n+1'
 		call mpmaxwelb2pml(vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
 		                   cut,ffc,affp,ci,dt,wm,tfield,nx,ny,&
@@ -820,8 +816,8 @@ module modmpfieldpml2
 		call mpcopypml(vpml_bxyz,vpml_bxyz_np1,4,nye,kxp)
 		! Transform the PML B field at n+1 to real space'
 		isign = 1
-		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		call wmpncguard2(vpml_bxyze_np1,nyp,tguard,nx,kstrt,nvp)
 		! Dump the B field at n+1
 		if ((wescx > 0.) .or. (wescy > 0.)) then
@@ -833,8 +829,8 @@ module modmpfieldpml2
 		                   wescx,wescy,wmppml,wmpdump,nx,ny,nyp,nxe,nypmx)
 		! Transform the PML B field at n+1 back to Fourier space'
 		isign = -1
-		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		! Update the box E and B fields from the PML E and B fields
 		call mpupdatefields(exyz,bxyz,vpml_exyz,vpml_bxyz_np1,ny,nye,kxp,kstrt)
     end subroutine mpmaxwel2pml_implicit
@@ -847,12 +843,10 @@ module modmpfieldpml2
     !> layers (update_energy), then rebuilds exyz and bxyz with mpupdatefields.
     !>
     !> @param[in] ndim number of field components (3)
-    !> @param[in] indx exponent of the grid size in x, nx = 2**indx
-    !> @param[in] indy exponent of the grid size in y, ny = 2**indy
-    !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+    !> @param[in] nx number of grid points (cells) in x
     !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
     !>        cells)
-    !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+    !> @param[in] ny number of grid points (cells) in y
     !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
     !> @param[in] nyp number of primary (complete) grid points in y in this particle
     !>        partition
@@ -929,14 +923,14 @@ module modmpfieldpml2
     !>        layers (this MPI process)
     !> @param[in,out] wmpdump time-integrated magnetic energy absorbed in the PML
     !>        layers (this MPI process)
-    subroutine mpmaxwel2pml_yee(ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+    subroutine mpmaxwel2pml_yee(ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
 	                            nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
 	                            ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
 	                            tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
 	                            sct,exyz,bxyz,wescx,wescy,wfppml,wmppml,wfpdump,wmpdump)
 	    implicit none
 ! input :
-	    integer, intent(in) 				     		:: ndim, indx, indy
+	    integer, intent(in) 				     		:: ndim
 	    integer, intent(in)			    	     		:: nx, nxe
 	    integer, intent(in) 				     		:: ny, nye, nyp, nypmx 
 	    integer, intent(in) 				     		:: nxhy, nxyh, nyh
@@ -977,11 +971,11 @@ module modmpfieldpml2
 						   kstrt,kx,ky,ax,ay)
 		! Transform the PML B field at n+1/2 and the E field at n to real space'
 		isign = 1
-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		call wmpncguard2(vpml_bxyze,nyp,tguard,nx,kstrt,nvp)
-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		call wmpncguard2(vpml_exyze,nyp,tguard,nx,kstrt,nvp)
 		! Dump the B-field at n+1/2
 		if ((wescx > 0.) .or. (wescy > 0.)) then
@@ -989,21 +983,21 @@ module modmpfieldpml2
 		end if
 		! Transform the PML fields to Fourier space'
 		isign = -1
-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
+		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		! Update the PML E field from n to n+1'
 		call mpmaxwele2pml(vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
 		                   cut,ffc,affp,ci,dt,wf,tfield,nx,ny,&
 						   kstrt,kx,ky,ax,ay)
 		! Transform the PML E field at n+1 and the B field at n+1/2 to real space'
 		isign = 1
-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		call wmpncguard2(vpml_bxyze,nyp,tguard,nx,kstrt,nvp)
-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		call wmpncguard2(vpml_exyze,nyp,tguard,nx,kstrt,nvp)
 		! Dump the E field at n+1
 		if ((wescx > 0.) .or. (wescy > 0.)) then
@@ -1015,10 +1009,10 @@ module modmpfieldpml2
 		                   wescx,wescy,wfppml,wfpdump,nx,ny,nyp,nxe,nypmx)
 		! Transform the PML fields to Fourier space'
 		isign = -1
-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
+		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		! Update the PML B field from n+1/2 to n+1'
 		call mpmaxwelb2pml(vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
 		                   cut,ffc,affp,ci,dt,wm,tfield,nx,ny,&
@@ -1027,8 +1021,8 @@ module modmpfieldpml2
 		call mpcopypml(vpml_bxyz,vpml_bxyz_np1,4,nye,kxp)
 		! Transform the PML B field at n+1 to real space'
 		isign = 1
-		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		call wmpncguard2(vpml_bxyze_np1,nyp,tguard,nx,kstrt,nvp)
 		! Dump the B field at n+1
 		if ((wescx > 0.) .or. (wescy > 0.)) then
@@ -1040,8 +1034,8 @@ module modmpfieldpml2
 		                   wescx,wescy,wmppml,wmpdump,nx,ny,nyp,nxe,nypmx)
 		! Transform the PML B field at n+1 to Fourier space'
 		isign = -1
-		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+					   ny,kstrt,nvp,kyp,nterf,ierr)
 		! Update the box E and B fields
 		call mpupdatefields(exyz,bxyz,vpml_exyz,vpml_bxyz_np1,ny,nye,kxp,kstrt)
     end subroutine mpmaxwel2pml_yee
@@ -1061,7 +1055,7 @@ module modmpfieldpml2
 	!> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
 	!>        = sigma_y(yp(j))
 	!> @param[in] dt time step
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nx number of grid points (cells) in x
 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
 	!>        cells)
 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
@@ -1129,7 +1123,7 @@ module modmpfieldpml2
 	!> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
 	!>        = sigma_y(yp(j))
 	!> @param[in] dt time step
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nx number of grid points (cells) in x
 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
 	!>        cells)
 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
@@ -1202,7 +1196,7 @@ module modmpfieldpml2
 	!> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
 	!>        = sigma_y(yp(j))
 	!> @param[in] dt time step
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+	!> @param[in] nx number of grid points (cells) in x
 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
 	!>        cells)
 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
@@ -1283,8 +1277,8 @@ module modmpfieldpml2
 	!> @param[in,out] wpml field energy in the layers at the new time (this process)
 	!> @param[in,out] wdump time-integrated field energy absorbed in the layers (this
 	!>        process)
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] nx number of grid points (cells) in x
+	!> @param[in] ny number of grid points (cells) in y
 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
 	!>        partition
 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
@@ -1397,7 +1391,7 @@ module modmpfieldpml2
 	!>        (2) = Eyx, (3) = Ezx, (4) = Ezy
 	!> @param[in,out] vpml_bxyz split PML magnetic field in Fourier space: (1) = Bxy,
 	!>        (2) = Byx, (3) = Bzx, (4) = Bzy
-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] ny number of grid points (cells) in y
 	!> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
 	!> @param[in] kxp number of complex grid points in x in each Fourier-space
 	!>        partition, (nx/2 - 1)/nvp + 1
@@ -1453,8 +1447,8 @@ module modmpfieldpml2
 	!> @param[in] dt time step
 	!> @param[in,out] wm magnetic field energy
 	!> @param[in,out] tfield accumulated time spent in the field solver
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] nx number of grid points (cells) in x
+	!> @param[in] ny number of grid points (cells) in y
 	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
 	!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
 	!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
@@ -1524,8 +1518,8 @@ module modmpfieldpml2
 	!> @param[in] dt time step
 	!> @param[in,out] wf transverse electric field energy
 	!> @param[in,out] tfield accumulated time spent in the field solver
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] nx number of grid points (cells) in x
+	!> @param[in] ny number of grid points (cells) in y
 	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
 	!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
 	!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y

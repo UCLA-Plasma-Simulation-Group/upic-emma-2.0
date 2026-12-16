@@ -43,10 +43,30 @@ unchanged.  The CPU makefiles (`makefile-tp12`, `makefile-gnu`,
     make -f makefile-tp12 FFTW_DIR=/path      # FFTW installed in /path/include, /path/lib
     make -f makefile-tp12 test-fft            # FFTW against the built-in FFT
 
+### Grid size
+
+With FFTW the grid can be any even size, set in the input deck with
+
+    #nx 1536
+    #ny 192
+
+`#indx`/`#indy` (nx = 2**indx, ny = 2**indy) still work and are used
+when `#nx`/`#ny` are not given.  nx and ny must be even (the Fourier-space
+layout keeps the kx = nx/2 mode in the kx = 0 column), and FFTW is
+fastest when they have only small prime factors (2, 3, 5, 7).  The
+built-in FFT (`FFT=builtin`) needs powers of two and stops otherwise.
+`make -f makefile-tp12 test-fft` also checks FFTW against numpy on grids
+that are not powers of two.  The PML absorbs properly only when its
+thickness `#L_PML` is a whole number of cells (`#L_PML`/`#Delta_x`); keep
+it so when choosing `#Delta_x`.
+
 The plans use `FFTW_ESTIMATE`, so repeated runs give identical results;
 `export UPIC_FFTW_MEASURE=1` lets FFTW time its algorithms instead
 (slightly faster, but the last bits can then change from run to run).
-The GPU build (`README-GPU.md`) uses cuFFT and is not affected.
+The GPU build (`README-GPU.md`) does its transforms with cuFFT, which
+also takes any even nx and ny; its host-side code (setup, and the CPU
+reference in its tests) uses FFTW too, or the built-in FFT with
+`make -f makefile-gpu FFT=builtin` (powers of two only).
 
 
 
@@ -59,21 +79,13 @@ The GPU build (`README-GPU.md`) uses cuFFT and is not affected.
 * relativistic (logical): if relativistic = .TRUE., then relativity is turned on for orbit integration
 * moving_ions (logical): if moving_ions = .TRUE., then ions are mobile and have mass, if .FALSE., then ions are treated as immobile fluid
 * Delta_x, Delta_y   = spatial cells dimension in units of (Delta)
-* indx, indy = spatial dimensions of the simulation box   
-                      along the x and y axis. Pay attention :   
-                      The number of gridpoints Nx and Ny            
-                      along x and y axis must be a power of 2 due   
-                      to the FFT algorithm. We impose so :          
-                      Nx = 2^indx and Ny = 2^indy where             
-                      indx = 1 + floor(ln(Lx/Delta_x)/ln(2)) and
-                      indy = 1 + floor(ln(Ly/Delta_y)/ln(2))
-                      such that Lx = 2^indx and Ly = 2^indy
-                      For example, with Delta = 1. :
-                      Lx = 2, 4, 16 , 32, 64, 128, 256, 512, 1024,  
-                           2048, 4096, 8192, 16384, 32768, 65536,   
-                           131072, ... with                         
-                      indx = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 
-                             13, 14, 15, 16, 17, ... respectively  
+* nx, ny = number of cells along x and y: any even numbers with the
+                      FFTW build (the default), powers of 2 with
+                      FFT=builtin.  The box is Lx = nx*Delta_x,
+                      Ly = ny*Delta_y.  See "Grid size" above.
+* indx, indy = the older way to give the grid: nx = 2^indx, ny = 2^indy,
+                      used when nx/ny are not given.  For example,
+                      with Delta = 1., indx = 10 gives Lx = 1024.
 
 * t_end = time at end of simulation, in units of              
                       (/ omega_p) or (/ omega_0) depending on units

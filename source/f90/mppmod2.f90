@@ -117,7 +117,7 @@
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
       !> @param[in,out] tguard accumulated time spent in guard-cell operations
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       subroutine mpnaguard2(f,nyp,tguard,nx,kstrt,nvp)
@@ -155,7 +155,7 @@
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
       !> @param[in,out] tguard accumulated time spent in guard-cell operations
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       subroutine mpnacguard2(f,nyp,tguard,nx,kstrt,nvp)
@@ -198,7 +198,7 @@
       !> @param[in,out] tfmov accumulated time spent moving fields between partitions
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
       !>        - 1)/nvp + 1
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       !> @param[in,out] mter number of shifts required by the field manager; if 0 on
@@ -256,7 +256,7 @@
       !> @param[in,out] tfmov accumulated time spent moving fields between partitions
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
       !>        - 1)/nvp + 1
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       !> @param[in,out] mter number of shifts required by the field manager; if 0 on

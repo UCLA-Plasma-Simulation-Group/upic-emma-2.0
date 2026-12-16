@@ -15,6 +15,10 @@
 ##  precision, e.g. for GeForce cards; default: double, as the CPU ##
 ##  code.  Each precision has its own object directory.            ##
 ##                                                                 ##
+##  The GPU transforms use cuFFT (any even nx, ny).  FFT=fftw      ##
+##  (default) or FFT=builtin chooses the host FFT, used for setup  ##
+##  and as the tests' CPU reference; builtin needs powers of two.  ##
+##                                                                 ##
 #####################################################################
 
 #############
@@ -25,12 +29,36 @@ ifeq ($(PRECISION),single)
 REALOPTS =
 PRECOPTS = -DGPU_SINGLE
 FFTWLIB = -lfftw3f
+FFTWPREC = -DUPIC_SINGLE
 OBJ_DIR = build-gpu-single/
 else
 REALOPTS = -fdefault-real-8 -fdefault-double-8
 PRECOPTS =
 FFTWLIB = -lfftw3
+FFTWPREC =
 OBJ_DIR = build-gpu/
+endif
+
+############
+# host FFT #
+############
+# FFT = fftw     host FFT stages with FFTW 3 (source/c/fftw2.c), any even
+#                nx, ny; the default
+# FFT = builtin  the original radix-2 stages (source/f77/libmpfft2x.f),
+#                powers of two only, no FFTW needed
+# FFTW_DIR: where FFTW 3 is installed (include/ and lib/), if not in a
+# standard place
+FFT ?= fftw
+FFTW_DIR ?=
+comma := ,
+FFTW_INC = $(if $(FFTW_DIR),-I$(FFTW_DIR)/include)
+FFTW_LDIR = $(if $(FFTW_DIR),-L$(FFTW_DIR)/lib -Wl$(comma)-rpath$(comma)$(FFTW_DIR)/lib)
+ifeq ($(FFT),builtin)
+HOSTFFT = libmpfft2x
+HOSTFFTLIB =
+else
+HOSTFFT = fftw2
+HOSTFFTLIB = $(FFTW_LDIR) $(FFTWLIB)
 endif
 
 #################
@@ -88,9 +116,9 @@ FINC =
 #############
 # shortcuts #
 #############
-F77SRC = libmpinit2 libmpsort2 libmpgard2 libmpfft2 libmpfft2x libmpfield2 \
+F77SRC = libmpinit2 libmpsort2 libmpgard2 libmpfft2 libmpfield2 \
          libmpfieldpml2 libmpbpush2 libmpcurd2
-F77OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F77SRC)))
+F77OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F77SRC) $(HOSTFFT)))
 
 # Fortran 90 sources in dependency order
 F90SRC = upic-params mpplib2 mppmod2 omplib libmpinit2_h libmpbpush2_h \
@@ -114,12 +142,12 @@ CUHDRS = $(SRC_PATH_CU)gpu_compat.h
 all : upic-emma-gpu
 
 upic-emma-gpu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(CUOBJS) $(OBJ_DIR)dtimer.o
-	$(MPIFC) $(OPTSF90) -o upic-emma-gpu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(CUDALIBS)
+	$(MPIFC) $(OPTSF90) -o upic-emma-gpu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(CUDALIBS) $(HOSTFFTLIB)
 
 emu : upic-emma-gpu-emu
 
 upic-emma-gpu-emu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(EMUOBJS) $(OBJ_DIR)dtimer.o
-	$(MPIFC) $(OPTSF90) -o upic-emma-gpu-emu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(EMULIBS)
+	$(MPIFC) $(OPTSF90) -o upic-emma-gpu-emu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(EMULIBS)
 
 $(OBJ_DIR) :
 	mkdir -p $(OBJ_DIR)
@@ -169,6 +197,9 @@ $(OBJ_DIR)%_emu.o : $(SRC_PATH_CU)%.cu $(CUHDRS) | $(OBJ_DIR)
 $(OBJ_DIR)dtimer.o : $(SRC_PATH_C)dtimer.c | $(OBJ_DIR)
 	$(CC) $(OPTSCC) -o $@ -c $<
 
+$(OBJ_DIR)fftw2.o : $(SRC_PATH_C)fftw2.c | $(OBJ_DIR)
+	$(MPICC) $(OPTSCC) $(FFTWPREC) $(FFTW_INC) -o $@ -c $<
+
 #########
 # tests #
 #########
@@ -182,14 +213,17 @@ $(OBJ_DIR)test_gpu.o : $(SRC_PATH_TST)test_gpu.f90 $(OBJ_DIR)test_util.o $(F90OB
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -o $@ -c $<
 
 test_gpu_emu : $(TESTOBJS) $(EMUOBJS)
-	$(MPIFC) $(OPTSF90) -o $@ $^ $(EMULIBS)
+	$(MPIFC) $(OPTSF90) -o $@ $^ $(HOSTFFTLIB) $(EMULIBS)
 
 test_gpu : $(TESTOBJS) $(CUOBJS)
-	$(MPIFC) $(OPTSF90) -o $@ $^ $(CUDALIBS)
+	$(MPIFC) $(OPTSF90) -o $@ $^ $(CUDALIBS) $(HOSTFFTLIB)
 
+# TESTGRID: a second grid for the tests, not a power of two (FFT=fftw)
+TESTGRID ?= 48 24
 test : test_gpu_emu
 	mpirun -np 1 ./test_gpu_emu
 	mpirun -np 2 --oversubscribe ./test_gpu_emu
+	$(if $(filter fftw,$(FFT)),mpirun -np 2 --oversubscribe ./test_gpu_emu $(TESTGRID))
 
 # GPURUN: MPI launcher for the GPU tests, followed by the process count
 GPURUN ?= mpirun -np
@@ -197,6 +231,7 @@ GPURUN ?= mpirun -np
 test-cuda : test_gpu
 	$(GPURUN) 1 ./test_gpu
 	$(GPURUN) 2 ./test_gpu
+	$(if $(filter fftw,$(FFT)),$(GPURUN) 2 ./test_gpu $(TESTGRID))
 
 clean :
 	rm -rf build-gpu build-gpu-single upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu

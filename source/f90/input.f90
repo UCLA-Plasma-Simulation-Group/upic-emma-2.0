@@ -14,7 +14,7 @@
 module input
 
 	implicit none
-	public :: read_input_deck
+	public :: read_input_deck, grid_cells
 	
 !=====================================================================================
 !                      Public variables known in the whole code 
@@ -41,10 +41,15 @@ module input
 		real, public             :: delta_x
 		!> \#Delta_y: cell size in y.
 		real, public             :: delta_y
-      	        !> \#indx: nx = 2**indx cells in x.
-      	        integer, public          :: indx
-      	        !> \#indy: ny = 2**indy cells in y (MPI decomposition is along y).
-      	        integer, public          :: indy
+      	        !> \#nx, \#ny: number of cells in x and y (MPI decomposition is along y).
+      	        !> Any even numbers with the FFTW build, powers of two with
+      	        !> FFT=builtin; FFTW is fastest when they have only small prime factors.
+      	        !> When given, they override \#indx and \#indy.
+      	        integer, public          :: nx_cells = 0, ny_cells = 0
+      	        !> \#indx: nx = 2**indx cells in x (if \#nx is not given).
+      	        integer, public          :: indx = 0
+      	        !> \#indy: ny = 2**indy cells in y (if \#ny is not given).
+      	        integer, public          :: indy = 0
 		!> \#t_end: end time of the simulation.
 		real, public             :: t_end
 		!> \#units: ES (Debye length, 1/omega_p) or EM (c/omega_p, 1/omega_p).
@@ -131,7 +136,7 @@ module input
         integer, public          :: phase_np = 400
         !> \#Ndiag: stride of the raw particle samples in results/ele_px_vs_xy\<rank\>.dat
         !> and the like (every Ndiag-th particle slot of each tile); 0 (default) =
-        !> 4**indx - 1, which keeps about one particle per tile.
+        !> nx*nx - 1, which keeps about one particle per tile.
         integer, public          :: Ndiag_in = 0
 ! test charge
         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
@@ -197,6 +202,10 @@ module input
 				indx = get_real(str(istr+1:))
 			case ('#indy')
 				indy = get_real(str(istr+1:))
+			case ('#nx')
+				nx_cells = get_integer(str(istr+1:))
+			case ('#ny')
+				ny_cells = get_integer(str(istr+1:))
 			case ('#t_end')
 				t_end = get_real(str(istr+1:))
 			case ('#units')
@@ -309,6 +318,29 @@ module input
 		end do read
 		close(1)
 	end subroutine read_input_deck
+
+	!> @brief Grid size from the deck: \#nx and \#ny, or 2**indx and
+	!> 2**indy when they are not given.
+	!> @param[out] nx number of cells in x
+	!> @param[out] ny number of cells in y
+	!> @param[out] ierr 0, or 1 if nx or ny is not an even number of at
+	!>        least 2 (the code's Fourier-space layout needs even sizes)
+	subroutine grid_cells(nx,ny,ierr)
+		implicit none
+		integer, intent(out) :: nx, ny, ierr
+		if (nx_cells > 0) then
+			nx = nx_cells
+		else
+			nx = 2**indx
+		end if
+		if (ny_cells > 0) then
+			ny = ny_cells
+		else
+			ny = 2**indy
+		end if
+		ierr = 0
+		if ((nx < 2) .or. (ny < 2) .or. (mod(nx,2) /= 0) .or. (mod(ny,2) /= 0)) ierr = 1
+	end subroutine grid_cells
 
 	!> @brief Reads the next line of unit 1 (left-adjusted); returns 'end' at end of
 	!> file.

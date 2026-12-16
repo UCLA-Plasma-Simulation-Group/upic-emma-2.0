@@ -486,7 +486,7 @@ module diag
       !>        jz)
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
       !>        cells)
       !> @param[in] nypmx maximum size of the particle partition in y, including guard
@@ -729,8 +729,8 @@ module diag
 	  !>        (PML)
 	  !> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
 	  !>        (PML)
-	  !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-	  !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	  !> @param[in] nx number of grid points (cells) in x
+	  !> @param[in] ny number of grid points (cells) in y
 	  !> @param[in] nyp number of primary (complete) grid points in y in this particle
 	  !>        partition
 	  !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
@@ -825,7 +825,7 @@ module diag
       !>        cells
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] de number of real electrons per macro electron (den_me)
       !> @param[in] phtime physical time
       !> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
@@ -913,7 +913,7 @@ module diag
       !>        cells
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] de number of real electrons per macro electron (den_me)
       !> @param[in] phtime physical time
       !> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this

@@ -7,7 +7,9 @@
   names, arguments, data layout and normalization, so the wrappers
   WPPFFT2RM, WPPFFT2RM2, WPPFFT2RM3, WPPFFT2RMN (libmpfft2.f), the MPI
   transposes and all field solvers are unchanged.  The tables mixup and
-  sct are accepted and ignored.
+  sct are accepted and ignored.  nx and ny can be any even numbers
+  (the built-in stages need powers of two); FFTW is fastest when they
+  have only small prime factors (2, 3, 5, 7).
 
   Layout (Fortran indices, nxh = nx/2, ks = kstrt - 1):
     x stage, f(ndim,nxvh,kypd):
@@ -166,9 +168,9 @@ static void setup(int nx, int ny, int ndim) {
 
 /*--------------------------------------------------------------------*/
 /* x stage for rows kypi..kypi+kypp-1 of f(ndim,nxvh,kypd)            */
-static void fft_x(real_t *f, int isign, int indx, int indy, int kstrt,
+static void fft_x(real_t *f, int isign, int nx, int ny, int kstrt,
                   int kypi, int kypp, int nxvh, int ndim) {
-   int nx = 1 << indx, ny = 1 << indy, nxh = nx/2;
+   int nxh = nx/2;
    int i;
    long nxe = 2L*nxvh;               /* reals per component row      */
    real_t ani = (real_t) (1.0/((double) nx*(double) ny));
@@ -220,9 +222,9 @@ static void fft_x(real_t *f, int isign, int indx, int indy, int kstrt,
 
 /*--------------------------------------------------------------------*/
 /* y stage for columns kxpi..kxpi+kxpp-1 of g(ndim,nyv,kxp)           */
-static void fft_y(real_t *g, int isign, int indx, int indy, int kstrt,
+static void fft_y(real_t *g, int isign, int nx, int ny, int kstrt,
                   int kxpi, int kxpp, int nyv, int ndim) {
-   int nx = 1 << indx, ny = 1 << indy, nxh = nx/2, nyh = ny/2;
+   int nxh = nx/2, nyh = ny/2;
    int ny2 = ny + 2;
    int j, c, k;
    int ks = kstrt - 1;
@@ -278,58 +280,68 @@ static void fft_y(real_t *g, int isign, int indx, int indy, int kstrt,
 /*--------------------------------------------------------------------*/
 /* Fortran entry points, same arguments as in libmpfft2x.f            */
 
+/* the built-in FFT's tables are not needed: only check the sizes     */
+void FNAME(wpfft2rinit)(int *mixup, real_t *sct, int *nx, int *ny,
+                        int *nxhyd, int *nxyhd) {
+   if (*nx < 2 || *ny < 2 || *nx % 2 != 0 || *ny % 2 != 0) {
+      fprintf(stderr,"fftw2: nx = %d and ny = %d must be even and at "
+              "least 2\n",*nx,*ny);
+      exit(1);
+   }
+}
+
 void FNAME(ppfft2rmxx)(real_t *f, int *isign, int *mixup, real_t *sct,
-                       int *indx, int *indy, int *kstrt, int *kypi,
+                       int *nx, int *ny, int *kstrt, int *kypi,
                        int *kypp, int *nxvh, int *kypd, int *nxhyd,
                        int *nxyhd) {
-   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,1);
+   fft_x(f,*isign,*nx,*ny,*kstrt,*kypi,*kypp,*nxvh,1);
 }
 
 void FNAME(ppfft2rmxy)(real_t *g, int *isign, int *mixup, real_t *sct,
-                       int *indx, int *indy, int *kstrt, int *kxpi,
+                       int *nx, int *ny, int *kstrt, int *kxpi,
                        int *kxpp, int *nyv, int *kxp, int *nxhyd,
                        int *nxyhd) {
-   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,1);
+   fft_y(g,*isign,*nx,*ny,*kstrt,*kxpi,*kxpp,*nyv,1);
 }
 
 void FNAME(ppfft2rm2xx)(real_t *f, int *isign, int *mixup, real_t *sct,
-                        int *indx, int *indy, int *kstrt, int *kypi,
+                        int *nx, int *ny, int *kstrt, int *kypi,
                         int *kypp, int *nxvh, int *kypd, int *nxhyd,
                         int *nxyhd) {
-   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,2);
+   fft_x(f,*isign,*nx,*ny,*kstrt,*kypi,*kypp,*nxvh,2);
 }
 
 void FNAME(ppfft2rm2xy)(real_t *g, int *isign, int *mixup, real_t *sct,
-                        int *indx, int *indy, int *kstrt, int *kxpi,
+                        int *nx, int *ny, int *kstrt, int *kxpi,
                         int *kxpp, int *nyv, int *kxp, int *nxhyd,
                         int *nxyhd) {
-   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,2);
+   fft_y(g,*isign,*nx,*ny,*kstrt,*kxpi,*kxpp,*nyv,2);
 }
 
 void FNAME(ppfft2rm3xx)(real_t *f, int *isign, int *mixup, real_t *sct,
-                        int *indx, int *indy, int *kstrt, int *kypi,
+                        int *nx, int *ny, int *kstrt, int *kypi,
                         int *kypp, int *nxvh, int *kypd, int *nxhyd,
                         int *nxyhd) {
-   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,3);
+   fft_x(f,*isign,*nx,*ny,*kstrt,*kypi,*kypp,*nxvh,3);
 }
 
 void FNAME(ppfft2rm3xy)(real_t *g, int *isign, int *mixup, real_t *sct,
-                        int *indx, int *indy, int *kstrt, int *kxpi,
+                        int *nx, int *ny, int *kstrt, int *kxpi,
                         int *kxpp, int *nyv, int *kxp, int *nxhyd,
                         int *nxyhd) {
-   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,3);
+   fft_y(g,*isign,*nx,*ny,*kstrt,*kxpi,*kxpp,*nyv,3);
 }
 
 void FNAME(ppfft2rmnxx)(real_t *f, real_t *ss, int *isign, int *mixup,
-                        real_t *sct, int *indx, int *indy, int *kstrt,
+                        real_t *sct, int *nx, int *ny, int *kstrt,
                         int *kypi, int *kypp, int *nxvh, int *kypd,
                         int *ndim, int *nxhyd, int *nxyhd) {
-   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,*ndim);
+   fft_x(f,*isign,*nx,*ny,*kstrt,*kypi,*kypp,*nxvh,*ndim);
 }
 
 void FNAME(ppfft2rmnxy)(real_t *g, int *isign, int *mixup, real_t *sct,
-                        int *indx, int *indy, int *kstrt, int *kxpi,
+                        int *nx, int *ny, int *kstrt, int *kxpi,
                         int *kxpp, int *nyv, int *kxp, int *ndim,
                         int *nxhyd, int *nxyhd) {
-   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,*ndim);
+   fft_y(g,*isign,*nx,*ny,*kstrt,*kxpi,*kxpp,*nyv,*ndim);
 }

@@ -205,10 +205,10 @@
 ! ------------------------------------------------------------------
 ! FFT (gpufft2.cu)
 ! ------------------------------------------------------------------
-         subroutine gpufft2_init(indx,indy,kstrt,nvp,kxp,kyp,nxvh,nyv,  &
+         subroutine gpufft2_init(nx,ny,kstrt,nvp,kxp,kyp,nxvh,nyv,  &
      &ndmax,irc) bind(C,name='gpufft2_init')
          import :: c_int
-         integer(c_int), value :: indx, indy, kstrt, nvp, kxp, kyp
+         integer(c_int), value :: nx, ny, kstrt, nvp, kxp, kyp
          integer(c_int), value :: nxvh, nyv, ndmax
          integer(c_int) :: irc
          end subroutine

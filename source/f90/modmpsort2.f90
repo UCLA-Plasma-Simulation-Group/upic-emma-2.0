@@ -53,8 +53,8 @@
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
       !> @param[in,out] tsort accumulated time spent sorting particles by tile
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)

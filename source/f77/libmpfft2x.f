@@ -9,6 +9,8 @@
 !-----------------------------------------------------------------------
 ! Fortran Library for performing Fast Fourier Transforms
 ! 2D MPI/OpenMP PIC Code (moved here from libmpfft2.f):
+! WPFFT2RINIT calculates tables needed by 2d FFTs
+! LOG2EXACT gives the exponent of a power of two, or stops
 ! PPFFT2RMXX performs x part of scalar 2d real/complex FFT
 ! PPFFT2RMXY performs y part of scalar 2d real/complex FFT
 ! PPFFT2RM2XX performs x part of 2 component vector 2d real/complex FFT
@@ -22,6 +24,92 @@
 ! copyright 2016, regents of the university of california
 ! update: january 20, 2016
 !-----------------------------------------------------------------------
+!> @brief Calculates tables needed by a two dimensional real to complex fast
+!> fourier transform and its inverse
+!>
+!> @param[out] mixup array of bit reversed addresses
+!> @param[out] sct sine/cosine table
+!> @param[in] nxi number of grid points in x, nx (a power of two)
+!> @param[in] nyi number of grid points in y, ny (a power of two)
+!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+!> @param[in] nxyhd one half of maximum of (nx,ny)
+!>
+!> @author Viktor k. decyk, ucla
+      subroutine WPFFT2RINIT(mixup,sct,nxi,nyi,nxhyd,nxyhd)
+! this subroutine calculates tables needed by a two dimensional
+! real to complex fast fourier transform and its inverse.
+! input: nxi, nyi, nxhyd, nxyhd
+! output: mixup, sct
+! mixup = array of bit reversed addresses
+! sct = sine/cosine table
+! nxi/nyi = length in x/y direction, nx and ny (powers of two)
+! nxhyd = maximum of (nx/2,ny)
+! nxyhd = one half of maximum of (nx,ny)
+! written by viktor k. decyk, ucla
+      implicit none
+      integer nxi, nyi, nxhyd, nxyhd
+      integer mixup
+      complex sct
+      dimension mixup(nxhyd), sct(nxyhd)
+! local data
+      integer indx, indy, indx1, indx1y, nx, ny, nxy, nxhy, nxyh
+      integer LOG2EXACT
+      integer j, k, lb, ll, jb, it
+      real dnxy, arg
+      indx = LOG2EXACT(nxi,'nx')
+      indy = LOG2EXACT(nyi,'ny')
+      indx1 = indx - 1
+      indx1y = max0(indx1,indy)
+      nx = 2**indx
+      ny = 2**indy
+      nxy = max0(nx,ny)
+      nxhy = 2**indx1y
+! bit-reverse index table: mixup(j) = 1 + reversed bits of (j - 1)
+      do 20 j = 1, nxhy
+      lb = j - 1
+      ll = 0
+      do 10 k = 1, indx1y
+      jb = lb/2
+      it = lb - 2*jb
+      lb = jb
+      ll = 2*ll + it
+   10 continue
+      mixup(j) = ll + 1
+   20 continue
+! sine/cosine table for the angles 2*n*pi/nxy
+      nxyh = nxy/2
+      dnxy = 6.28318530717959/real(nxy)
+      do 30 j = 1, nxyh
+      arg = dnxy*real(j - 1)
+      sct(j) = cmplx(cos(arg),-sin(arg))
+   30 continue
+      return
+      end
+!-----------------------------------------------------------------------
+!> @brief Exponent k of n = 2**k; stops with a message when n is not a
+!> power of two of at least 2, which the built-in FFT needs (build with
+!> FFT=fftw for other even sizes).
+!> @param[in] n length of the transform
+!> @param[in] name name of the length, for the message
+      function LOG2EXACT(n,name)
+      implicit none
+      integer LOG2EXACT, n
+      character*(*) name
+      integer k
+      k = 0
+   10 if (2**(k+1).le.n) then
+         k = k + 1
+         go to 10
+      endif
+      if ((n.lt.2).or.(2**k.ne.n)) then
+         write (*,*) 'built-in FFT: ', name, ' = ', n,                  &
+     &   ' is not a power of two; build with FFT=fftw for other sizes'
+         stop 1
+      endif
+      LOG2EXACT = k
+      return
+      end
+!-----------------------------------------------------------------------
 !> @brief Performs the x part of a two dimensional real to complex fast fourier
 !> transform and its inverse, for a subset of y, using complex arithmetic, with
 !> OpenMP, for data which is distributed in blocks
@@ -31,10 +119,8 @@
 !>        Fourier space to real space
 !> @param[in] mixup array of bit reversed addresses
 !> @param[in] sct sine/cosine table
-!> @param[in] indx exponent which determines length in x direction, where
-!>        nx=2**indx, ny=2**indy
-!> @param[in] indy exponent which determines length in y direction, where
-!>        nx=2**indx, ny=2**indy
+!> @param nxi number of grid points in x, nx (a power of two)
+!> @param nyi number of grid points in y, ny (a power of two)
 !> @param[in] kstrt starting data block number
 !> @param[in] kypi initial y index used
 !> @param[in] kypp number of y indices used
@@ -44,7 +130,7 @@
 !> @param[in] nxyhd one half of maximum of (nx,ny)
 !>
 !> @author Viktor k. decyk, ucla
-      subroutine PPFFT2RMXX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp,&
+      subroutine PPFFT2RMXX(f,isign,mixup,sct,nxi,nyi,kstrt,kypi,kypp,  &
      &nxvh,kypd,nxhyd,nxyhd)
 ! this subroutine performs the x part of a two dimensional real to
 ! complex fast fourier transform and its inverse, for a subset of y,
@@ -54,8 +140,7 @@
 ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
 ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
 ! where N = (nx/2)*ny, and nvp = number of procs
-! indx/indy = exponent which determines length in x/y direction,
-! where nx=2**indx, ny=2**indy
+! nxi/nyi = length in x/y direction, nx and ny (powers of two)
 ! if isign = -1, an inverse fourier transform is performed
 ! f(n,m) = (1/nx*ny)*sum(f(j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
 ! if isign = 1, a forward fourier transform is performed
@@ -81,17 +166,20 @@
 ! written by viktor k. decyk, ucla
 ! parallel, RISC optimized version
       implicit none
-      integer isign, indx, indy, kstrt, nxvh, kypi, kypp, kypd
+      integer isign, nxi, nyi, kstrt, nxvh, kypi, kypp, kypd
       integer nxhyd, nxyhd, mixup
       complex f, sct
       dimension f(nxvh,kypd)
       dimension mixup(nxhyd), sct(nxyhd)
 ! local data
-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+      integer LOG2EXACT
+      integer indx, indy, indx1, indx1y, nx, nxh, nxhh, nxh2, ny
       integer nxy, nxhy, kypt, j, k, nrx
       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
       real ani
       complex s, t, t1
+      indx = LOG2EXACT(nxi,'nx')
+      indy = LOG2EXACT(nyi,'ny')
       indx1 = indx - 1
       indx1y = max0(indx1,indy)
       nx = 2**indx
@@ -218,10 +306,8 @@
 !>        Fourier space to real space
 !> @param[in] mixup array of bit reversed addresses
 !> @param[in] sct sine/cosine table
-!> @param[in] indx exponent which determines length in x direction, where
-!>        nx=2**indx, ny=2**indy
-!> @param[in] indy exponent which determines length in y direction, where
-!>        nx=2**indx, ny=2**indy
+!> @param nxi number of grid points in x, nx (a power of two)
+!> @param nyi number of grid points in y, ny (a power of two)
 !> @param[in] kstrt starting data block number
 !> @param[in] kxpi initial x index used
 !> @param[in] kxpp number of x indices used
@@ -232,7 +318,7 @@
 !> @param[in] nxyhd one half of maximum of (nx,ny)
 !>
 !> @author Viktor k. decyk, ucla
-      subroutine PPFFT2RMXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,&
+      subroutine PPFFT2RMXY(g,isign,mixup,sct,nxi,nyi,kstrt,kxpi,kxpp,  &
      &nyv,kxp,nxhyd,nxyhd)
 ! this subroutine performs the y part of a two dimensional real to
 ! complex fast fourier transform and its inverse, for a subset of x,
@@ -242,8 +328,7 @@
 ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
 ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
 ! where N = (nx/2)*ny, and nvp = number of procs
-! indx/indy = exponent which determines length in x/y direction,
-! where nx=2**indx, ny=2**indy
+! nxi/nyi = length in x/y direction, nx and ny (powers of two)
 ! if isign = -1, an inverse fourier transform is performed
 ! g(m,n) = sum(g(k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
 ! if isign = 1, a forward fourier transform is performed
@@ -270,16 +355,19 @@
 ! written by viktor k. decyk, ucla
 ! parallel, RISC optimized version
       implicit none
-      integer isign, indx, indy, kstrt, kxpi, kxpp, nyv, kxp
+      integer isign, nxi, nyi, kstrt, kxpi, kxpp, nyv, kxp
       integer nxhyd, nxyhd, mixup
       complex g, sct
       dimension g(nyv,kxp)
       dimension mixup(nxhyd), sct(nxyhd)
 ! local data
-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
+      integer LOG2EXACT
+      integer indx, indy, indx1, indx1y, nx, nxh, ny, nyh, ny2
       integer nxy, nxhy, ks, kxpt, j, k, nry
       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
       complex s, t
+      indx = LOG2EXACT(nxi,'nx')
+      indy = LOG2EXACT(nyi,'ny')
       indx1 = indx - 1
       indx1y = max0(indx1,indy)
       nx = 2**indx
@@ -394,10 +482,8 @@
 !>        Fourier space to real space
 !> @param[in] mixup array of bit reversed addresses
 !> @param[in] sct sine/cosine table
-!> @param[in] indx exponent which determines length in x direction, where
-!>        nx=2**indx, ny=2**indy
-!> @param[in] indy exponent which determines length in y direction, where
-!>        nx=2**indx, ny=2**indy
+!> @param nxi number of grid points in x, nx (a power of two)
+!> @param nyi number of grid points in y, ny (a power of two)
 !> @param[in] kstrt starting data block number
 !> @param[in] kypi initial y index used
 !> @param[in] kypp number of y indices used
@@ -407,7 +493,7 @@
 !> @param[in] nxyhd one half of maximum of (nx,ny)
 !>
 !> @author Viktor k. decyk, ucla
-      subroutine PPFFT2RM2XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
+      subroutine PPFFT2RM2XX(f,isign,mixup,sct,nxi,nyi,kstrt,kypi,kypp  &
      &,nxvh,kypd,nxhyd,nxyhd)
 ! this subroutine performs the x part of 2 two dimensional real to
 ! complex fast fourier transforms and their inverses, for a subset of y,
@@ -417,8 +503,7 @@
 ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
 ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
 ! where N = (nx/2)*ny, and nvp = number of procs
-! indx/indy = exponent which determines length in x/y direction,
-! where nx=2**indx, ny=2**indy
+! nxi/nyi = length in x/y direction, nx and ny (powers of two)
 ! if isign = -1, an inverse fourier transform is performed
 ! f(1:2,n,m) = (1/nx*ny)*sum(f(1:2,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
 ! if isign = 1, a forward fourier transform is performed
@@ -445,17 +530,20 @@
 ! written by viktor k. decyk, ucla
 ! parallel, RISC optimized version
       implicit none
-      integer isign, indx, indy, kstrt, nxvh, kypi, kypp, kypd
+      integer isign, nxi, nyi, kstrt, nxvh, kypi, kypp, kypd
       integer nxhyd, nxyhd, mixup
       complex f, sct
       dimension f(2,nxvh,kypd)
       dimension mixup(nxhyd), sct(nxyhd)
 ! local data
-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+      integer LOG2EXACT
+      integer indx, indy, indx1, indx1y, nx, nxh, nxhh, nxh2, ny
       integer nxy, nxhy, kypt, j, k, nrx
       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
       real ani, at1
       complex s, t, t1, t2
+      indx = LOG2EXACT(nxi,'nx')
+      indy = LOG2EXACT(nyi,'ny')
       indx1 = indx - 1
       indx1y = max0(indx1,indy)
       nx = 2**indx
@@ -612,10 +700,8 @@
 !>        Fourier space to real space
 !> @param[in] mixup array of bit reversed addresses
 !> @param[in] sct sine/cosine table
-!> @param[in] indx exponent which determines length in x direction, where
-!>        nx=2**indx, ny=2**indy
-!> @param[in] indy exponent which determines length in y direction, where
-!>        nx=2**indx, ny=2**indy
+!> @param nxi number of grid points in x, nx (a power of two)
+!> @param nyi number of grid points in y, ny (a power of two)
 !> @param[in] kstrt starting data block number
 !> @param[in] kxpi initial x index used
 !> @param[in] kxpp number of x indices used
@@ -625,7 +711,7 @@
 !> @param[in] nxyhd one half of maximum of (nx,ny)
 !>
 !> @author Viktor k. decyk, ucla
-      subroutine PPFFT2RM2XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
+      subroutine PPFFT2RM2XY(g,isign,mixup,sct,nxi,nyi,kstrt,kxpi,kxpp  &
      &,nyv,kxp,nxhyd,nxyhd)
 ! this subroutine performs the y part of 2 two dimensional real to
 ! complex fast fourier transforms and their inverses, for a subset of x,
@@ -635,8 +721,7 @@
 ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
 ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
 ! where N = (nx/2)*ny, and nvp = number of procs
-! indx/indy = exponent which determines length in x/y direction,
-! where nx=2**indx, ny=2**indy
+! nxi/nyi = length in x/y direction, nx and ny (powers of two)
 ! if isign = -1, an inverse fourier transform is performed
 ! g(1:2,m,n) = sum(g(1:2,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
 ! if isign = 1, a forward fourier transform is performed
@@ -662,16 +747,19 @@
 ! written by viktor k. decyk, ucla
 ! parallel, RISC optimized version
       implicit none
-      integer isign, indx, indy, kstrt, kxpi, kxpp, nyv, kxp
+      integer isign, nxi, nyi, kstrt, kxpi, kxpp, nyv, kxp
       integer nxhyd, nxyhd, mixup
       complex g, sct
       dimension g(2,nyv,kxp)
       dimension mixup(nxhyd), sct(nxyhd)
 ! local data
-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
+      integer LOG2EXACT
+      integer indx, indy, indx1, indx1y, nx, nxh, ny, nyh, ny2
       integer nxy, nxhy, ks, kxpt, j, k, nry
       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
       complex s, t1, t2
+      indx = LOG2EXACT(nxi,'nx')
+      indy = LOG2EXACT(nyi,'ny')
       indx1 = indx - 1
       indx1y = max0(indx1,indy)
       nx = 2**indx
@@ -803,10 +891,8 @@
 !>        Fourier space to real space
 !> @param[in] mixup array of bit reversed addresses
 !> @param[in] sct sine/cosine table
-!> @param[in] indx exponent which determines length in x direction, where
-!>        nx=2**indx, ny=2**indy
-!> @param[in] indy exponent which determines length in y direction, where
-!>        nx=2**indx, ny=2**indy
+!> @param nxi number of grid points in x, nx (a power of two)
+!> @param nyi number of grid points in y, ny (a power of two)
 !> @param[in] kstrt starting data block number
 !> @param[in] kypi initial y index used
 !> @param[in] kypp number of y indices used
@@ -816,7 +902,7 @@
 !> @param[in] nxyhd one half of maximum of (nx,ny)
 !>
 !> @author Viktor k. decyk, ucla
-      subroutine PPFFT2RM3XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
+      subroutine PPFFT2RM3XX(f,isign,mixup,sct,nxi,nyi,kstrt,kypi,kypp  &
      &,nxvh,kypd,nxhyd,nxyhd)
 ! this subroutine performs the x part of 3 two dimensional real to
 ! complex fast fourier transforms and their inverses, for a subset of y,
@@ -826,8 +912,7 @@
 ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
 ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
 ! where N = (nx/2)*ny, and nvp = number of procs
-! indx/indy = exponent which determines length in x/y direction,
-! where nx=2**indx, ny=2**indy
+! nxi/nyi = length in x/y direction, nx and ny (powers of two)
 ! if isign = -1, an inverse fourier transform is performed
 ! f(1:3,n,m) = (1/nx*ny)*sum(f(1:3,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
 ! if isign = 1, a forward fourier transform is performed
@@ -854,17 +939,20 @@
 ! written by viktor k. decyk, ucla
 ! parallel, RISC optimized version
       implicit none
-      integer isign, mixup, indx, indy, kstrt, nxvh, kypi, kypp
+      integer isign, mixup, nxi, nyi, kstrt, nxvh, kypi, kypp
       integer kypd, nxhyd, nxyhd
       complex f, sct
       dimension f(3,nxvh,kypd)
       dimension mixup(nxhyd), sct(nxyhd)
 ! local data
-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+      integer LOG2EXACT
+      integer indx, indy, indx1, indx1y, nx, nxh, nxhh, nxh2, ny
       integer nxy, nxhy, kypt, j, k, nrx
       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
       real ani, at1, at2
       complex s, t, t1, t2, t3
+      indx = LOG2EXACT(nxi,'nx')
+      indy = LOG2EXACT(nyi,'ny')
       indx1 = indx - 1
       indx1y = max0(indx1,indy)
       nx = 2**indx
@@ -1037,10 +1125,8 @@
 !>        Fourier space to real space
 !> @param[in] mixup array of bit reversed addresses
 !> @param[in] sct sine/cosine table
-!> @param[in] indx exponent which determines length in x direction, where
-!>        nx=2**indx, ny=2**indy
-!> @param[in] indy exponent which determines length in y direction, where
-!>        nx=2**indx, ny=2**indy
+!> @param nxi number of grid points in x, nx (a power of two)
+!> @param nyi number of grid points in y, ny (a power of two)
 !> @param[in] kstrt starting data block number
 !> @param[in] kxpi initial x index used
 !> @param[in] kxpp number of x indices used
@@ -1050,7 +1136,7 @@
 !> @param[in] nxyhd one half of maximum of (nx,ny)
 !>
 !> @author Viktor k. decyk, ucla
-      subroutine PPFFT2RM3XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
+      subroutine PPFFT2RM3XY(g,isign,mixup,sct,nxi,nyi,kstrt,kxpi,kxpp  &
      &,nyv,kxp,nxhyd,nxyhd)
 ! this subroutine performs the y part of 3 two dimensional real to
 ! complex fast fourier transforms and their inverses, for a subset of x,
@@ -1060,8 +1146,7 @@
 ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
 ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
 ! where N = (nx/2)*ny, and nvp = number of procs
-! indx/indy = exponent which determines length in x/y direction,
-! where nx=2**indx, ny=2**indy
+! nxi/nyi = length in x/y direction, nx and ny (powers of two)
 ! if isign = -1, an inverse fourier transform is performed
 ! g(1:3,m,n) = sum(g(1:3,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
 ! if isign = 1, a forward fourier transform is performed
@@ -1087,16 +1172,19 @@
 ! written by viktor k. decyk, ucla
 ! parallel, RISC optimized version
       implicit none
-      integer isign, mixup, indx, indy, kstrt, kxpi, kxpp, nyv
+      integer isign, mixup, nxi, nyi, kstrt, kxpi, kxpp, nyv
       integer kxp, nxhyd, nxyhd
       complex g, sct
       dimension g(3,nyv,kxp)
       dimension mixup(nxhyd), sct(nxyhd)
 ! local data
-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
+      integer LOG2EXACT
+      integer indx, indy, indx1, indx1y, nx, nxh, ny, nyh, ny2
       integer nxy, nxhy, ks, kxpt, j, k, nry
       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
       complex s, t1, t2, t3
+      indx = LOG2EXACT(nxi,'nx')
+      indy = LOG2EXACT(nyi,'ny')
       indx1 = indx - 1
       indx1y = max0(indx1,indy)
       nx = 2**indx
@@ -1241,10 +1329,8 @@
 !>        Fourier space to real space
 !> @param[in] mixup array of bit reversed addresses
 !> @param[in] sct sine/cosine table
-!> @param[in] indx exponent which determines length in x direction, where
-!>        nx=2**indx, ny=2**indy
-!> @param[in] indy exponent which determines length in y direction, where
-!>        nx=2**indx, ny=2**indy
+!> @param nxi number of grid points in x, nx (a power of two)
+!> @param nyi number of grid points in y, ny (a power of two)
 !> @param[in] kstrt starting data block number
 !> @param[in] kypi initial y index used
 !> @param[in] kypp number of y indices used
@@ -1255,7 +1341,7 @@
 !> @param[in] nxyhd one half of maximum of (nx,ny)
 !>
 !> @author Viktor k. decyk, ucla
-      subroutine PPFFT2RMNXX(f,ss,isign,mixup,sct,indx,indy,kstrt,kypi, &
+      subroutine PPFFT2RMNXX(f,ss,isign,mixup,sct,nxi,nyi,kstrt,kypi,   &
      &kypp,nxvh,kypd,ndim,nxhyd,nxyhd)
 ! this subroutine performs the x part of N two dimensional real to
 ! complex fast fourier transforms and their inverses, for a subset of y,
@@ -1265,8 +1351,7 @@
 ! for isign = -1, approximate flop count: M*(5*log2(M) + 10)/nvp
 ! for isign = 1,  approximate flop count: M*(5*log2(M) + 8)/nvp
 ! where M = (nx/2)*ny, and nvp = number of procs
-! indx/indy = exponent which determines length in x/y direction,
-! where nx=2**indx, ny=2**indy
+! nxi/nyi = length in x/y direction, nx and ny (powers of two)
 ! if isign = -1, an inverse fourier transform is performed
 ! f(1:N,n,m) = (1/nx*ny)*sum(f(1:N,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
 ! if isign = 1, a forward fourier transform is performed
@@ -1295,17 +1380,20 @@
 ! written by viktor k. decyk, ucla
 ! parallel, RISC optimized version
       implicit none
-      integer isign, mixup, indx, indy, kstrt, nxvh, kypi, kypp
+      integer isign, mixup, nxi, nyi, kstrt, nxvh, kypi, kypp
       integer kypd, ndim, nxhyd, nxyhd
       complex f, ss, sct
       dimension f(ndim,nxvh,kypd), ss(ndim*nxvh,kypd)
       dimension mixup(nxhyd), sct(nxyhd)
 ! local data
-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+      integer LOG2EXACT
+      integer indx, indy, indx1, indx1y, nx, nxh, nxhh, nxh2, ny
       integer nxy, nxhy, kypt, j, k, nrx
       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, jj, nrxb
       real ani
       complex s, t, t1
+      indx = LOG2EXACT(nxi,'nx')
+      indy = LOG2EXACT(nyi,'ny')
       indx1 = indx - 1
       indx1y = max0(indx1,indy)
       nx = 2**indx
@@ -1450,10 +1538,8 @@
 !>        Fourier space to real space
 !> @param[in] mixup array of bit reversed addresses
 !> @param[in] sct sine/cosine table
-!> @param[in] indx exponent which determines length in x direction, where
-!>        nx=2**indx, ny=2**indy
-!> @param[in] indy exponent which determines length in y direction, where
-!>        nx=2**indx, ny=2**indy
+!> @param nxi number of grid points in x, nx (a power of two)
+!> @param nyi number of grid points in y, ny (a power of two)
 !> @param[in] kstrt starting data block number
 !> @param[in] kxpi initial x index used
 !> @param[in] kxpp number of x indices used
@@ -1464,7 +1550,7 @@
 !> @param[in] nxyhd one half of maximum of (nx,ny)
 !>
 !> @author Viktor k. decyk, ucla
-      subroutine PPFFT2RMNXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
+      subroutine PPFFT2RMNXY(g,isign,mixup,sct,nxi,nyi,kstrt,kxpi,kxpp  &
      &,nyv,kxp,ndim,nxhyd,nxyhd)
 ! this subroutine performs the y part of N two dimensional real to
 ! complex fast fourier transforms and their inverses, for a subset of x,
@@ -1474,8 +1560,7 @@
 ! for isign = -1, approximate flop count: M*(5*log2(M) + 10)/nvp
 ! for isign = 1,  approximate flop count: M*(5*log2(M) + 8)/nvp
 ! where M = (nx/2)*ny, and nvp = number of procs
-! indx/indy = exponent which determines length in x/y direction,
-! where nx=2**indx, ny=2**indy
+! nxi/nyi = length in x/y direction, nx and ny (powers of two)
 ! if isign = -1, an inverse fourier transform is performed
 ! g(1:N,m,n) = sum(g(1:N,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
 ! if isign = 1, a forward fourier transform is performed
@@ -1502,16 +1587,19 @@
 ! written by viktor k. decyk, ucla
 ! parallel, RISC optimized version
       implicit none
-      integer isign, mixup, indx, indy, kstrt, kxpi, kxpp, nyv
+      integer isign, mixup, nxi, nyi, kstrt, kxpi, kxpp, nyv
       integer kxp, ndim, nxhyd, nxyhd
       complex g, sct
       dimension g(ndim,nyv,kxp)
       dimension mixup(nxhyd), sct(nxyhd)
 ! local data
-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
+      integer LOG2EXACT
+      integer indx, indy, indx1, indx1y, nx, nxh, ny, nyh, ny2
       integer nxy, nxhy, ks, kxpt, j, k, nry
       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, jj, nryb
       complex s, t1
+      indx = LOG2EXACT(nxi,'nx')
+      indy = LOG2EXACT(nyi,'ny')
       indx1 = indx - 1
       indx1y = max0(indx1,indy)
       nx = 2**indx

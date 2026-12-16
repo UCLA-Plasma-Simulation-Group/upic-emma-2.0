@@ -13,7 +13,7 @@
 #SBATCH -c 32                   # CPU cores per process
 #SBATCH -J upic-emma-gpu
 
-module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel
+module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel cray-fftw
 
 EXE=${UPIC_EMMA_GPU:-$HOME/upic-emma-2.0/upic-emma-gpu}
 mkdir -p results EMF e-CURRENT i-CURRENT

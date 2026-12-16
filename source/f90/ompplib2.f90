@@ -90,8 +90,8 @@
       !>        partition, (nx/2 - 1)/nvp + 1
       !> @param[in] noff lowermost global grid point (in y) of this particle partition
       !> @param[in] moff offset of this partition in the kx array, kxp*(kstrt-1)
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] delta delta(1), delta(2) = cell size in x and y
       !>
       !> @author Michael J. Touati, UCLA, 2016, March
@@ -188,8 +188,8 @@
 	!> setup_coef_center_scheme
 	!>
 	!> @param[in] stencil half of the finite-difference order (FDTD/2)
-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+	!> @param[in] nx number of grid points (cells) in x
+	!> @param[in] ny number of grid points (cells) in y
 	!> @param[in] delta delta(1), delta(2) = cell size in x and y
 	!> @param[in,out] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
 	!> @param[in,out] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
@@ -252,8 +252,8 @@
       !>        processes
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] npbmx size of the buffer array ppbuff
@@ -370,23 +370,22 @@
       !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
       !>        transpose time
       !> @param[in,out] tfmov accumulated time spent moving fields between partitions
-      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
-      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+      !> @param[in] nx number of grid points in x (even)
+      !> @param[in] ny number of grid points in y (even)
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
       !>        - 1)/nvp + 1
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
       !> @param[in,out] mter number of shifts required by the field manager; if 0 on
       !>        input, it is determined and returned
       !> @param[in,out] ierr error flag (0 = no error)
-      subroutine wmpfft2r(f,g,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-     &indy,kstrt,nvp,kyp,ny,mter,ierr)
+      subroutine wmpfft2r(f,g,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+     &ny,kstrt,nvp,kyp,mter,ierr)
 ! performs 2d real/complex FFT for scalar data
 ! data in real space has a non-uniform partition,
 ! data in fourier space has a uniform partition
       implicit none
-      integer, intent(in) :: isign, indx, indy, kstrt, nvp, kyp, ny
+      integer, intent(in) :: isign, nx, ny, kstrt, nvp, kyp
       integer, intent(in) :: noff, nyp
       integer, intent(inout) :: mter, ierr
       real, intent(inout) :: tfmov
@@ -401,11 +400,11 @@
          call mpfmove2(f,noff,nyp,isign,tfmov,kyp,ny,kstrt,nvp,mter,ierr&
      &)
 ! wrapper function for scalar 2d real/complex FFT
-         call mpfft2r(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp,kyp)
+         call mpfft2r(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp,kyp)
 ! forward fourier transform: from complex to real
       else if (isign > 0) then
 ! wrapper function for scalar 2d real/complex FFT
-         call mpfft2r(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp,kyp)
+         call mpfft2r(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp,kyp)
 ! moves scalar grids from uniform to non-uniform partition
          call mpfmove2(f,noff,nyp,isign,tfmov,kyp,ny,kstrt,nvp,mter,ierr&
      &)
@@ -430,23 +429,22 @@
       !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
       !>        transpose time
       !> @param[in,out] tfmov accumulated time spent moving fields between partitions
-      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
-      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+      !> @param[in] nx number of grid points in x (even)
+      !> @param[in] ny number of grid points in y (even)
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
       !>        - 1)/nvp + 1
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
       !> @param[in,out] mter number of shifts required by the field manager; if 0 on
       !>        input, it is determined and returned
       !> @param[in,out] ierr error flag (0 = no error)
-      subroutine wmpfft2rn(f,g,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
-     &indy,kstrt,nvp,kyp,ny,mter,ierr)
+      subroutine wmpfft2rn(f,g,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
+     &ny,kstrt,nvp,kyp,mter,ierr)
 ! performs 2d real/complex FFT for n component vector data
 ! data in real space has a non-uniform partition,
 ! data in fourier space has a uniform partition
       implicit none
-      integer, intent(in) :: isign, indx, indy, kstrt, nvp, kyp, ny
+      integer, intent(in) :: isign, nx, ny, kstrt, nvp, kyp
       integer, intent(in) :: noff, nyp
       integer, intent(inout) :: mter, ierr
       real, intent(inout) :: tfmov
@@ -461,11 +459,11 @@
          call mpfnmove2(f,noff,nyp,isign,tfmov,kyp,ny,kstrt,nvp,mter,   &
      &ierr)
 ! wrapper function for n component vector 2d real/complex FFT
-         call mpfft2rn(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp,kyp)
+         call mpfft2rn(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp,kyp)
 ! forward fourier transform
       else if (isign > 0) then
 ! wrapper function for n component vector 2d real/complex FFT
-         call mpfft2rn(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp,kyp)
+         call mpfft2rn(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp,kyp)
 ! moves vector grids from uniform to non-uniform partition
          call mpfnmove2(f,noff,nyp,isign,tfmov,kyp,ny,kstrt,nvp,mter,   &
      &ierr)
@@ -479,7 +477,7 @@
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
       !> @param[in,out] tguard accumulated time spent in guard-cell operations
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       subroutine wmpcguard2(f,nyp,tguard,nx,kstrt,nvp)
@@ -501,7 +499,7 @@
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
       !> @param[in,out] tguard accumulated time spent in guard-cell operations
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       subroutine wmpncguard2(f,nyp,tguard,nx,kstrt,nvp)
@@ -523,7 +521,7 @@
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
       !> @param[in,out] tguard accumulated time spent in guard-cell operations
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       subroutine wmpaguard2(f,nyp,tguard,nx,kstrt,nvp)
@@ -545,7 +543,7 @@
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
       !> @param[in,out] tguard accumulated time spent in guard-cell operations
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       subroutine wmpnacguard2(f,nyp,tguard,nx,kstrt,nvp)

@@ -4,18 +4,19 @@
 !> Transforms random data of 1 to 5 components forward and back with
 !> WPPFFT2RM, WPPFFT2RM2, WPPFFT2RM3 and WPPFFT2RMN, checks that the
 !> round trip returns the input, and writes the Fourier-space result of
-!> each rank to fft_<label>_<rank>.bin.  Built twice by
+!> each rank to fft_<label>_n<ndim>_<rank>.bin (input: fft_<label>_in_...).  Built twice by
 !> `make -f makefile-tp12 test-fft`, once with the built-in stages
 !> (libmpfft2x.f) and once with FFTW (source/c/fftw2.c); the make target
 !> then compares the two sets of files (source/test/compare_fft.py).
 !>
-!> Usage: mpirun -np N test_fft_<label> <label> [indx indy]
-!>        (N = 1, 2, 4, ...; grid 2**indx by 2**indy, default 7 6)
+!> Usage: mpirun -np N test_fft_<label> <label> [nx ny]
+!>        (N = 1, 2, 4, ...; grid nx by ny, default 128 by 64; any even
+!>        sizes for FFTW, powers of two for the built-in FFT)
       program test_fft
       use mpplib2, only: PPINIT2, PPEXIT
       implicit none
-      integer :: indx = 7, indy = 6
-      integer :: nx, ny, nxh, nxvh, nyv, kxp, kyp, kypd, nxhyd, nxyhd
+      integer :: nx = 128, ny = 64
+      integer :: nxh, nxvh, nyv, kxp, kyp, kypd, nxhyd, nxyhd
       integer :: idproc, nvp, kstrt, ndim, isign, nerr, i, j, k, kypp, ks
       integer :: ntpose, iu
       integer, dimension(:), allocatable :: mixup
@@ -32,12 +33,12 @@
       call get_command_argument(1,label)
       if (len_trim(label)==0) label = 'run'
       call get_command_argument(2,fname)
-      if (len_trim(fname) > 0) read (fname,*) indx
+      if (len_trim(fname) > 0) read (fname,*) nx
       call get_command_argument(3,fname)
-      if (len_trim(fname) > 0) read (fname,*) indy
+      if (len_trim(fname) > 0) read (fname,*) ny
       call PPINIT2(idproc,nvp)
       kstrt = idproc + 1
-      nx = 2**indx; ny = 2**indy; nxh = nx/2
+      nxh = nx/2
       nxvh = nxh + 1; nyv = ny + 1
       kxp = (nxh - 1)/nvp + 1
       kyp = (ny - 1)/nvp + 1
@@ -46,7 +47,7 @@
       ks = kstrt - 1
       kypp = min(kyp,max(0,ny-kyp*ks))
       allocate(mixup(nxhyd),sct(nxyhd))
-      call WPFFT2RINIT(mixup,sct,indx,indy,nxhyd,nxyhd)
+      call WPFFT2RINIT(mixup,sct,nx,ny,nxhyd,nxyhd)
       call random_seed(size=nseed)
       allocate(seed(nseed)); seed = 12345 + 17*kstrt
       call random_seed(put=seed)
@@ -67,6 +68,12 @@
             enddo
          enddo
          f0 = f
+         write (fname,'(a,i0,a)') 'fft_'//trim(label)//'_in_n', ndim,    &
+     &      '_'//trim(rk)//'.bin'
+         open(newunit=iu,file=trim(fname),access='stream',               &
+     &        form='unformatted',status='replace')
+         write (iu) f0(:,1:nx,1:kypp)
+         close(iu)
 ! forward: real space to Fourier space
          isign = -1
          ttp = 0.0
@@ -110,17 +117,17 @@
       complex, dimension(:,:,:), intent(inout) :: g
       select case (ndim)
       case (1)
-         call WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy,  &
+         call WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny,  &
      &      kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
       case (2)
-         call WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy, &
+         call WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny, &
      &      kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
       case (3)
-         call WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy, &
+         call WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny, &
      &      kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
       case default
-         call WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,indx,   &
-     &      indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
+         call WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,nx,   &
+     &      ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
       end select
       end subroutine
       end program

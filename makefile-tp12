@@ -8,7 +8,7 @@
 #   make -f makefile-tp12            build ./upic-emma
 #   make -f makefile-tp12 -j8        parallel build
 #   make -f makefile-tp12 check      show the compilers and libraries found
-#   make -f makefile-tp12 test-fft   check the FFTW FFT against the built-in one
+#   make -f makefile-tp12 test-fft   check the FFTW FFT (built-in FFT, numpy)
 #   make -f makefile-tp12 FFT=builtin  build with the original FFT instead of FFTW
 #   make -f makefile-tp12 doc        build the Doxygen documentation (html/)
 #   make -f makefile-tp12 clean      remove build/ and the executable
@@ -174,16 +174,21 @@ $(B)/upic-emma.o:     $(F90_OBJS) $(OPENPMD_OBJS)
 ##########
 
 # Built-in and FFTW transforms of random data of 1 to 5 components, on
-# 1 and 2 ranks and two grid shapes: round trips and agreement (1e-12)
+# 1 and 2 ranks: round trips, agreement of the two (1e-12) on power-of-two
+# grids, and FFTW against numpy on grids that are not powers of two
 TESTFFT_RUN ?= mpirun -np
 test-fft: $(B)/libmpfft2.o $(B)/libmpfft2x.o $(B)/fftw2.o $(B)/mpplib2.o
 	$(MPIFC) $(FFLAGS) $(MODFLAGS) -c source/test/test_fft.f90 -o $(B)/test_fft.o
 	$(MPIFC) $(FFLAGS) -o $(B)/test_fft_builtin $(B)/test_fft.o $(B)/libmpfft2.o $(B)/libmpfft2x.o $(B)/mpplib2.o
 	$(MPIFC) $(FFLAGS) -o $(B)/test_fft_fftw $(B)/test_fft.o $(B)/libmpfft2.o $(B)/fftw2.o $(B)/mpplib2.o $(FFTW_LIBS)
-	@cd $(B) && for g in "7 6" "5 7"; do for n in 1 2; do rm -f fft_*.bin; \
+	@cd $(B) && for g in "128 64" "32 128"; do for n in 1 2; do rm -f fft_*.bin; \
 	  $(TESTFFT_RUN) $$n ./test_fft_builtin builtin $$g || exit 1; \
 	  $(TESTFFT_RUN) $$n ./test_fft_fftw fftw $$g || exit 1; \
-	  echo "grid $$g, $$n ranks:"; python3 ../source/test/compare_fft.py builtin fftw | tail -1 || exit 1; \
+	  echo "grid $$g, $$n ranks, built-in vs FFTW:"; python3 ../source/test/compare_fft.py builtin fftw | tail -1 || exit 1; \
+	  done; done; \
+	 for g in "100 50" "96 40"; do for n in 1 2; do rm -f fft_*.bin; \
+	  $(TESTFFT_RUN) $$n ./test_fft_fftw fftw $$g || exit 1; \
+	  echo "grid $$g, $$n ranks, FFTW vs numpy:"; python3 ../source/test/compare_fft.py --numpy fftw $$g $$n | tail -1 || exit 1; \
 	  done; done; rm -f fft_*.bin
 
 check:

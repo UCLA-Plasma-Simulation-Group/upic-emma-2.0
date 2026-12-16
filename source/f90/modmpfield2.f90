@@ -139,8 +139,8 @@
       !>        length)
       !> @param[in] affp normalization constant of the field solvers (cell area /
       !>        (macro particles per cell * den_me))
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
@@ -176,8 +176,8 @@
       !>        g(k), imaginary part = particle shape factor s(k)
       !> @param[in,out] we electrostatic field energy
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
@@ -229,8 +229,8 @@
       !> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
       !>        emulate an N-th order finite-difference (Yee) scheme
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
@@ -272,8 +272,8 @@
       !> @param[in] ci reciprocal of the speed of light, 1/c
       !> @param[in,out] wm magnetic field energy
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
@@ -375,8 +375,8 @@
       !> @param[in,out] wf transverse electric field energy
       !> @param[in,out] wm magnetic field energy
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
@@ -578,8 +578,8 @@
       !> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
       !>        length)
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpemfield2(fxy,exy,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
 ! adds and smooths or copies and smooths complex vector fields in
@@ -620,8 +620,8 @@
       !>        components
       !> @param[in,out] exy transverse electric field in Fourier space, exy(1:3,ky,kx)
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mplsremfield2(fxy,exy,tfield,nx,ny,kstrt)
 ! adds and smooths or copies and smooths complex vector fields in
@@ -656,7 +656,7 @@
       !> @param[in] omx external magnetic field in x (as a cyclotron frequency)
       !> @param[in] omy external magnetic field in y (as a cyclotron frequency)
       !> @param[in] omz external magnetic field in z (as a cyclotron frequency)
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       subroutine mpbaddext2(bxy,nyp,tfield,omx,omy,omz,nx)
 ! adds constant to magnetic field for 2-1/2d code
       implicit none
@@ -718,8 +718,8 @@
       !> @param[in] ci reciprocal of the speed of light, 1/c
       !> @param[in,out] wm magnetic field energy
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpbbpois2(cu,bxy,ffc,ci,wm,tfield,nx,ny,kstrt)
 ! solves 2-1/2d poisson's equation in fourier space for smoothed
@@ -757,8 +757,8 @@
       !> @param[in] amu momentum flux tensor components (xx-yy, xy, zx, zy) with guard
       !>        cells
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
@@ -796,8 +796,8 @@
       !> @param[in] amu momentum flux tensor components (xx-yy, xy, zx, zy) with guard
       !>        cells
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpadcuperp2(dcu,amu,tfield,nx,ny,kstrt)
 ! calculates transverse part of the derivative of the current density
@@ -836,8 +836,8 @@
       !>        (macro particles per cell * den_me))
       !> @param[in] wp0 normalized total plasma frequency squared
       !> @param[in] ci reciprocal of the speed of light, 1/c
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpepois2_init(ffe,ax,ay,affp,wp0,ci,nx,ny,kstrt)
 ! calculates table needed by 2-1/2d poisson solver for transverse
@@ -871,8 +871,8 @@
       !> @param[in] ci reciprocal of the speed of light, 1/c
       !> @param[in,out] wf transverse electric field energy
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpepois2(dcu,exy,ffe,affp,ci,wf,tfield,nx,ny,kstrt)
 ! solves 2-1/2d poisson's equation for smoothed transverse electric
@@ -912,8 +912,8 @@
       !>        imaginary part = particle shape factor s(k)
       !> @param[in,out] we electrostatic field energy
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mppot2(q,pot,ffc,we,tfield,nx,ny,kstrt)
 ! solves 2d poisson's equation for potential
@@ -950,8 +950,8 @@
       !>        g(k), imaginary part = particle shape factor s(k)
       !> @param[in,out] we electrostatic field energy
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpelfield2(q,fxy,ffc,we,tfield,nx,ny,kstrt)
 ! solves 2d or 2-1/2d poisson's equation for unsmoothed longitudinal
@@ -991,8 +991,8 @@
       !> @param[in] f field array (see the routine description for its layout)
       !> @param[in,out] df divergence in Fourier space
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpdivf2(f,df,tfield,nx,ny,kstrt)
 ! calculates the divergence in fourier space
@@ -1022,8 +1022,8 @@
       !> @param[in] df divergence in Fourier space
       !> @param[in,out] f field array (see the routine description for its layout)
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpgradf2(df,f,tfield,nx,ny,kstrt)
 ! calculates the gradient in fourier space
@@ -1054,8 +1054,8 @@
       !> @param[in] f field array (see the routine description for its layout)
       !> @param[in,out] g second field array (see the routine description)
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpcurlf2(f,g,tfield,nx,ny,kstrt)
 ! calculates the curl in fourier space
@@ -1085,8 +1085,8 @@
       !> @param[in] bxy magnetic field, bxy(1:3,...) = x, y, z components
       !> @param[in,out] axy vector potential in Fourier space
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpavpot2(bxy,axy,tfield,nx,ny,kstrt)
 ! calculates 2-1/2d vector potential from magnetic field
@@ -1122,8 +1122,8 @@
       !>        (macro particles per cell * den_me))
       !> @param[in] ci reciprocal of the speed of light, 1/c
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpavrpot2(axy,bxy,ffc,affp,ci,tfield,nx,ny,kstrt)
 ! solves 2-1/2d poisson's equation for the radiative part of the vector
@@ -1161,8 +1161,8 @@
       !> @param[in] ci reciprocal of the speed of light, 1/c
       !> @param[in,out] wm magnetic field energy
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpapot2(cu,axy,ffc,ci,wm,tfield,nx,ny,kstrt)
 ! solves 2-1/2d poisson's equation in fourier space for vector potential
@@ -1203,8 +1203,8 @@
       !> @param[in] ci reciprocal of the speed of light, 1/c
       !> @param[in,out] wf transverse electric field energy
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpetfield2(dcu,exy,ffe,affp,ci,wf,tfield,nx,ny,kstrt)
 ! solves 2-1/2d poisson's equation for unsmoothed transverse electric
@@ -1240,8 +1240,8 @@
       !> @param[in] ffc form factor array: real part = potential Green's function g(k),
       !>        imaginary part = particle shape factor s(k)
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpsmooth2(q,qs,ffc,tfield,nx,ny,kstrt)
 ! provides a 2d scalar smoothing function
@@ -1274,8 +1274,8 @@
       !> @param[in] ffc form factor array: real part = potential Green's function g(k),
       !>        imaginary part = particle shape factor s(k)
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       subroutine mpsmooth23(cu,cus,ffc,tfield,nx,ny,kstrt)
 ! provides a 2d vector smoothing function
@@ -1307,8 +1307,8 @@
       !> @param[in] pot potential in Fourier space
       !> @param[in,out] pott array of the lowest Fourier modes of pot (unpacked)
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] modesx number of Fourier modes to keep in x
       !> @param[in] modesy number of Fourier modes to keep in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
@@ -1343,8 +1343,8 @@
       !> @param[in,out] pot potential in Fourier space
       !> @param[in] pott array of the lowest Fourier modes of pot (unpacked)
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] modesx number of Fourier modes to keep in x
       !> @param[in] modesy number of Fourier modes to keep in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
@@ -1379,8 +1379,8 @@
       !> @param[in] vpot complex vector array in Fourier space (packed)
       !> @param[in,out] vpott array of the lowest Fourier modes of vpot (unpacked)
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] modesx number of Fourier modes to keep in x
       !> @param[in] modesy number of Fourier modes to keep in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
@@ -1415,8 +1415,8 @@
       !> @param[in,out] vpot complex vector array in Fourier space (packed)
       !> @param[in] vpott array of the lowest Fourier modes of vpot (unpacked)
       !> @param[in,out] tfield accumulated time spent in the field solver
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] modesx number of Fourier modes to keep in x
       !> @param[in] modesy number of Fourier modes to keep in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1

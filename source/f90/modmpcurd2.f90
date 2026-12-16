@@ -61,8 +61,8 @@
       !> @param[in] qm charge per particle, in units of e (negative for electrons)
       !> @param[in] dt time step
       !> @param[in,out] tdjpost accumulated time spent in the current deposit
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
@@ -124,8 +124,8 @@
       !> @param[in] qm charge per particle, in units of e (negative for electrons)
       !> @param[in] dt time step
       !> @param[in,out] tdjpost accumulated time spent in the current deposit
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
@@ -191,8 +191,8 @@
       !> @param[in] dt time step
       !> @param[in] ci reciprocal of the speed of light, 1/c
       !> @param[in,out] tdjpost accumulated time spent in the current deposit
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
@@ -255,8 +255,8 @@
       !> @param[in] dt time step
       !> @param[in] ci reciprocal of the speed of light, 1/c
       !> @param[in,out] tdjpost accumulated time spent in the current deposit
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
@@ -444,8 +444,8 @@
       !> @param[in] dt time step
       !> @param[in] ci reciprocal of the speed of light, 1/c
       !> @param[in,out] tdjpost accumulated time spent in the current deposit
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] mx number of grid cells in a sorting tile in x
       !> @param[in] my number of grid cells in a sorting tile in y
       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1

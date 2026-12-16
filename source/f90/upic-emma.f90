@@ -141,6 +141,7 @@
       integer :: n,i,j
       integer :: nx, ny, nxh, nyh, nxe, nye, nxeh, nnxe, nxyh, nxhy
       integer :: mx1, ntime, nloop, isign, ierr
+      integer :: ierr_grid
       real :: affp, dth, omt, wp0
       double precision :: np
       
@@ -361,6 +362,8 @@
       call dtimer(dtime,itime,-1)
 ! read the input deck ( M Touati)
       call read_input_deck()
+! grid size: #nx/#ny, or 2**indx/2**indy
+      call grid_cells(nx,ny,ierr_grid)
       write(*,*) 'before normalization'
       relativity = 0
       if (relativistic) relativity = 1
@@ -372,8 +375,8 @@
       A_ion      = atomic_weight
       Z_ion      = ionization_state
       de         = den_me
-      npx        = int((NpicX)*(2**indx))
-      npy        = int((NpicY)*(2**indy)) 
+      npx        = int((NpicX)*nx)
+      npy        = int((NpicY)*ny)
       dphtime    = Delta_t_diag
       store_cond = .false.
       select case (units)
@@ -403,13 +406,13 @@
       		vy0 = py0
       		vz0 = pz0
       end select
-      Ndiag = (4**indx) - 1
+      Ndiag = nx*nx - 1
       if (Ndiag_in > 0) Ndiag = Ndiag_in
 ! initialize scalars for standard code
 ! np = total number of particles in simulation
       np =  dble(npx)*dble(npy)
 ! nx/ny = number of grid points in x/y direction
-      nx = 2**indx; ny = 2**indy; nxh = nx/2; nyh = max(1,ny/2)
+      nxh = nx/2; nyh = max(1,ny/2)
       nxe = nx + 2; nye = ny + 2; nxeh = nxe/2; nnxe = ndim*nxe
       nxyh = max(nx,ny)/2; nxhy = max(nxh,ny)
 ! mx1 = number of tiles in x direction
@@ -474,6 +477,14 @@
 ! initialize for distributed memory parallel processing
       call PPINIT2(idproc,nvp)
       kstrt = idproc + 1
+! nx and ny must be even (Fourier-space layout)
+      if (ierr_grid /= 0) then
+         if (kstrt==1) then
+         write (*,*) 'nx and ny must be even numbers of at least 2: nx, ny=', nx, ny
+         endif
+         call PPEXIT()
+         stop
+      endif
 ! check if too many processors
       if (nvp > ny) then
          if (kstrt==1) then
@@ -633,7 +644,7 @@
       dth = 0.0
 !
 ! prepare fft tables
-      call mpfft2_init(mixup,sct,indx,indy)
+      call mpfft2_init(mixup,sct,nx,ny)
 ! Emulation of a Finite Time Finite Difference Yee Scheme
       stencil = 0
       if (FDTD .ge. 2) then
@@ -979,10 +990,10 @@
             ! test-charge work).
     !       call wmpncguard2(fxyze,nyp,tguard,nx,kstrt,nvp)
     !       call wmpncguard2(bxyze,nyp,tguard,nx,kstrt,nvp)
-    !       call wmpfft2rn(fxyze,exyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
-    !           &indy,kstrt,nvp,kyp,ny,nterf,ierr)
-    !       call wmpfft2rn(bxyze,bxyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
-    !           &indy,kstrt,nvp,kyp,ny,nterf,ierr)
+    !       call wmpfft2rn(fxyze,exyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,  &
+    !           &ny,kstrt,nvp,kyp,nterf,ierr)
+    !       call wmpfft2rn(bxyze,bxyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,  &
+    !           &ny,kstrt,nvp,kyp,nterf,ierr)
     !       call mpemfield2(exyz,exyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
     !       call mpemfield2(bxyz,bxyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
     !       exyz = exyz + exyzl
@@ -995,8 +1006,8 @@
 ! transform charge to fourier space with OpenMP:
 ! updates qt, nterf, and ierr, modifies qtot
       isign = -1
-      call wmpfft2r(qtot,qt,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
-     &kstrt,nvp,kyp,ny,nterf,ierr)
+      call wmpfft2r(qtot,qt,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,ny,&
+     &kstrt,nvp,kyp,nterf,ierr)
 ! filter the charge with the same f(k) as the current (keeps the electric
 ! and magnetic forces on a relativistic beam consistent)
       if (filter_k > 0.) call mpfilter2s(qt,filter_k,kx,ky,nx,ny,kstrt,tfield)
@@ -1004,8 +1015,8 @@
 ! transform current to fourier space with OpenMP:
 ! updates cut, nterf, and ierr, modifies cut
       isign = -1
-      call wmpfft2rn(cutot,cut,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
-     &indy,kstrt,nvp,kyp,ny,nterf,ierr)
+      call wmpfft2rn(cutot,cut,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,  &
+     &ny,kstrt,nvp,kyp,nterf,ierr)
 !
 ! Diagnostic of the two first particle distribution moments in Fourier space ( M Touati )
 !     if (store_cond) then
@@ -1026,8 +1037,8 @@
 
       isign = 1
       cut_diag = cut
-      call wmpfft2rn(cu_diag,cut_diag,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
-     &indy,kstrt,nvp,kyp,ny,nterf,ierr)
+      call wmpfft2rn(cu_diag,cut_diag,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,  &
+     &ny,kstrt,nvp,kyp,nterf,ierr)
 !
 ! calculate electromagnetic fields in fourier space with OpenMP:
 ! updates exyz, bxyz, wf, wm
@@ -1044,7 +1055,7 @@
          call wmpnacguard2(amu,nyp,tguard,nx,kstrt,nvp)
          isign = -1
          call wmpfft2rn(amu,amut,noff,nyp,isign,mixup,sct,tfft,tfmov,   &
-     &indx,indy,kstrt,nvp,kyp,ny,nterf,ierr)
+     &nx,ny,kstrt,nvp,kyp,nterf,ierr)
          
          call mpdcuperp2(dcut,amut,tfield,nx,ny,kstrt,kx,ky)
          
@@ -1064,7 +1075,7 @@
       else
 ! absorbing boundary conditions case
       	 if (((BCx == 0) .or. (BCy == 0))) then
-      	 	call mpmaxwel2pml(PML_scheme,ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+      	 	call mpmaxwel2pml(PML_scheme,ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
 	                          nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
 	                          ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
 	                          tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
@@ -1124,8 +1135,8 @@
 ! transform force to real space with OpenMP:
 ! updates fxyze, nterf, and ierr, modifies fxyt
       isign = 1
-      call wmpfft2rn(fxyze,fxyt,noff,nyp,isign,mixup,sct,tfft,tfmov,indx&
-     &,indy,kstrt,nvp,kyp,ny,nterf,ierr)
+      call wmpfft2rn(fxyze,fxyt,noff,nyp,isign,mixup,sct,tfft,tfmov,nx&
+     &,ny,kstrt,nvp,kyp,nterf,ierr)
 !     do i=1,nye
 !         do j=1,kxp
 !             if((fxyt(1,i,j)) .ne. fxyt(1,i,j)) write(*,*) 'NAN alert',i,j
@@ -1135,8 +1146,8 @@
 ! transform magnetic field to real space with OpenMP:
 ! updates bxyze, nterf, and ierr, modifies bxyt
       isign = 1
-      call wmpfft2rn(bxyze,bxyt,noff,nyp,isign,mixup,sct,tfft,tfmov,indx&
-     &,indy,kstrt,nvp,kyp,ny,nterf,ierr)
+      call wmpfft2rn(bxyze,bxyt,noff,nyp,isign,mixup,sct,tfft,tfmov,nx&
+     &,ny,kstrt,nvp,kyp,nterf,ierr)
 !     do i=1,nye
 !         do j=1,kxp
 !             if((bxyt(1,i,j)) .ne. bxyt(1,i,j)) write(*,*) 'NAN alert',i,j

@@ -45,12 +45,12 @@
       !>
       !> @param[in,out] mixup bit-reversed address table for the FFT
       !> @param[in,out] sct sine/cosine table for the FFT
-      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
-      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
-      subroutine mpfft2_init(mixup,sct,indx,indy)
+      !> @param[in] nx number of grid points in x (even)
+      !> @param[in] ny number of grid points in y (even)
+      subroutine mpfft2_init(mixup,sct,nx,ny)
 ! calculates tables needed by 2d FFTs
       implicit none
-      integer, intent(in) :: indx, indy
+      integer, intent(in) :: nx, ny
       integer, dimension(:), intent(inout) :: mixup
       complex, dimension(:), intent(inout) :: sct
 ! local data
@@ -58,7 +58,7 @@
 ! extract dimensions
       nxhyd = size(mixup,1); nxyhd = size(sct,1)
 ! call low level procedure
-      call WPFFT2RINIT(mixup,sct,indx,indy,nxhyd,nxyhd)
+      call WPFFT2RINIT(mixup,sct,nx,ny,nxhyd,nxyhd)
       end subroutine
 !
 !-----------------------------------------------------------------------
@@ -72,17 +72,17 @@
       !> @param[in] sct sine/cosine table for the FFT
       !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
       !>        transpose time
-      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
-      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+      !> @param[in] nx number of grid points in x (even)
+      !> @param[in] ny number of grid points in y (even)
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
       !>        - 1)/nvp + 1
-      subroutine mpfft2r(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp,  &
+      subroutine mpfft2r(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp,  &
      &kyp)
 ! wrapper function for scalar 2d real/complex FFT
       implicit none
-      integer, intent(in) :: isign, indx, indy, kstrt, nvp, kyp
+      integer, intent(in) :: isign, nx, ny, kstrt, nvp, kyp
       real, dimension(:,:), intent(inout) :: f
       complex, dimension(:,:), intent(inout) :: g
       integer, dimension(:), intent(in) :: mixup
@@ -107,7 +107,7 @@
 ! initialize timer
       call dtimer(dtime,itime,-1)
 ! call low level procedure
-      call WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy,    &
+      call WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny,    &
      &kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
 ! record time
       call dtimer(dtime,itime,1)
@@ -126,17 +126,17 @@
       !> @param[in] sct sine/cosine table for the FFT
       !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
       !>        transpose time
-      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
-      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+      !> @param[in] nx number of grid points in x (even)
+      !> @param[in] ny number of grid points in y (even)
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
       !>        - 1)/nvp + 1
-      subroutine mpfft2rn(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp, &
+      subroutine mpfft2rn(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp, &
      &kyp)
 ! wrapper function for n component vector 2d real/complex FFT
       implicit none
-      integer, intent(in) :: isign, indx, indy, kstrt, nvp, kyp
+      integer, intent(in) :: isign, nx, ny, kstrt, nvp, kyp
       real, dimension(:,:,:), intent(inout) :: f
       complex, dimension(:,:,:), intent(inout) :: g
       integer, dimension(:), intent(in) :: mixup
@@ -163,10 +163,10 @@
 ! call low level procedure
       select case(ndim)
       case (2)
-         call WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy,&
+         call WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny,&
      &kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
       case (3)
-         call WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy,&
+         call WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny,&
      &kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
       case default
 ! check if required size of buffer has increased
@@ -176,8 +176,8 @@
             allocate(ss(ndim*nxvh,kypd))
             szss = ndim*nxvh*kypd
          endif
-         call WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,indx,  &
-     &indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
+         call WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,nx,  &
+     &ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
       end select
 ! record time
       call dtimer(dtime,itime,1)

@@ -441,7 +441,7 @@
       !> @param[in,out] scr scr(j) = scratch array for particle partition
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
@@ -506,7 +506,7 @@
       !> @param[in,out] scr scr(ndim,j) = scratch array for particle partition
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] ndim number of vector components (leading dimension of the field
       !>        arrays)
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
@@ -592,7 +592,7 @@
       !>        Fourier space to real space
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
       !>        - 1)/nvp + 1
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
@@ -868,8 +868,8 @@
       !> @param[in,out] g second field array (see the routine description)
       !> @param[in,out] s (s, t) complex scratch arrays
       !> @param[in,out] t (s, t) complex scratch arrays
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kxp number of complex grid points in x in each Fourier-space
       !>        partition, (nx/2 - 1)/nvp + 1
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
@@ -985,8 +985,8 @@
       !> @param[in,out] g second field array (see the routine description)
       !> @param[in,out] s (s, t) complex scratch arrays
       !> @param[in,out] t (s, t) complex scratch arrays
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kxp number of complex grid points in x in each Fourier-space
       !>        partition, (nx/2 - 1)/nvp + 1
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
@@ -1372,7 +1372,7 @@
       !> @param[in,out] scr scr(j) = scratch array for particle partition
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
@@ -1395,7 +1395,7 @@
       !> @param[in,out] scr scr(j) = scratch array for particle partition
       !> @param[in] nyp number of primary (complete) grid points in y in this particle
       !>        partition
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+      !> @param[in] nx number of grid points (cells) in x
       !> @param[in] ndim number of vector components (leading dimension of the field
       !>        arrays)
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
@@ -1431,7 +1431,7 @@
       !>        Fourier space to real space
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
       !>        - 1)/nvp + 1
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
       !> @param[in] nvp number of MPI processes
       !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
@@ -1461,8 +1461,8 @@
       !> @param[in,out] g second field array (see the routine description)
       !> @param[in,out] s (s, t) complex scratch arrays
       !> @param[in,out] t (s, t) complex scratch arrays
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kxp number of complex grid points in x in each Fourier-space
       !>        partition, (nx/2 - 1)/nvp + 1
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
@@ -1493,8 +1493,8 @@
       !> @param[in,out] g second field array (see the routine description)
       !> @param[in,out] s (s, t) complex scratch arrays
       !> @param[in,out] t (s, t) complex scratch arrays
-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+      !> @param[in] nx number of grid points (cells) in x
+      !> @param[in] ny number of grid points (cells) in y
       !> @param[in] kxp number of complex grid points in x in each Fourier-space
       !>        partition, (nx/2 - 1)/nvp + 1
       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
