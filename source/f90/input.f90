@@ -165,6 +165,9 @@ module input
         real, public             :: Up_tau = -1.
         !> \#ae_tol: convergence of the potential, relative to Te.
         real, public             :: ae_tol = 1.e-6
+        !> \#t_rise: rise/fall time of a flat-topped laser envelope of total length
+        !> \#FWHMt (0 = the sin^2 pulse).
+        real, public             :: t_rise = 0.
 ! test charge
         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
         real, public 			:: q_test,x1_test,x2_test
@@ -188,7 +191,7 @@ module input
 	!> expressions such as if(...), min(...) or max(...).
 	subroutine read_input_deck()
 		implicit none
-		Character(len=80)         :: str
+		Character(len=2048)       :: str
 		Integer                   :: i, istr
 ! read the file 'init_parameters'
 		open (unit=1, file='input_deck',&
@@ -198,7 +201,7 @@ module input
 		call get_str(str)
 		if (str == 'end') exit read
 		if (str(1:1) /= '#') cycle read
-		istr = 80
+		istr = len(str)
 		do i = 1, len(str)
 			if (str(i:i) == ' ') then
 			istr = i
@@ -351,6 +354,8 @@ module input
 				Up_tau = get_real(str(istr+1:))
 			case ('#ae_tol')
 				ae_tol = get_real(str(istr+1:))
+			case ('#t_rise')
+				t_rise = get_real(str(istr+1:))
 
 ! Test charge (Jan. 2019):
 			case ('#q_test')

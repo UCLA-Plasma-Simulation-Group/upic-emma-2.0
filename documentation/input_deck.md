@@ -121,5 +121,6 @@ See @ref example_ae (`examples/adiabatic-electrons/README.md`).
 | `quasineutral` | logical | ρ<sub>e</sub> = −ρ<sub>i</sub> instead of the nonlinear Poisson solve |
 | `Up_tau` | real | < 0 (default): cycle-averaged ponderomotive potential from A and E<sub>T</sub> (needs `omega0`); > 0: time filter of γ − 1; 0: instantaneous |
 | `ae_tol` | real | convergence of the potential, relative to T<sub>e</sub> (default 1e-6) |
+| `t_rise` | real | flat-topped laser envelope: rise and fall time; `FWHMt` is then the total duration (0 = sin² pulse) |
 
 With adiabatic electrons `ptx`, `pty`, `ptz` set the ion temperature, T<sub>i</sub> = ptx² m<sub>e</sub>c².

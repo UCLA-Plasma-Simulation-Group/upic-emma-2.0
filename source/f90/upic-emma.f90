@@ -366,6 +366,7 @@
       call read_input_deck()
 ! grid size: #nx/#ny, or 2**indx/2**indy
       call grid_cells(nx,ny,ierr_grid)
+      laser_trise = t_rise
       write(*,*) 'before normalization'
       relativity = 0
       if (relativistic) relativity = 1

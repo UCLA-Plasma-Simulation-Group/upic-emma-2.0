@@ -400,7 +400,7 @@
       subroutine GPU_LAUNCHLASER(g_cu,g_bxyze,wl,affp,delta,ci,dt,phtime,&
      &L_PML,polardir,tlaunch,FWHMt,omega0,a0,BCx,BCy,nx,nyp,nxe,propdir,&
      &shape,laserpulse,FWHMs,xfocal,yfocal,noff)
-      use antenna, only: GaussBeamAtAntenna
+      use antenna, only: GaussBeamAtAntenna, laser_envelope
       implicit none
       real, intent(in) :: FWHMs, xfocal, yfocal
       integer, intent(in) :: noff
@@ -419,11 +419,7 @@
       alpha = sqrt(abs(polardir))
       beta  = sqrt(1. - abs(polardir))
       phase = omega0*(phtime-tlaunch)
-      env = 0.0
-      if ((phtime .gt. tlaunch).and. (phtime .lt. (tlaunch + FWHMt))) then
-         env = sin(3.1415926*(phtime-tlaunch)/FWHMt)*                   &
-     &sin(3.1415926*(phtime-tlaunch)/FWHMt)
-      endif
+      env = laser_envelope(phtime,tlaunch,FWHMt)
       sin_phase = sin(phase)
       ix = 1; iy = 1
       if (propdir == 1) then

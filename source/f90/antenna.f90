@@ -11,7 +11,33 @@
 module antenna
 !
 	implicit none
+	!> rise (and fall) time of a flat-topped envelope (\#t_rise); 0 = sin^2 pulse
+	real, public :: laser_trise = 0.
 	contains
+!
+	!> @brief Temporal envelope of the antenna at time t.
+	!> @details With laser_trise <= 0: sin^2(pi*(t - tlaunch)/FWHMt) for
+	!> tlaunch < t < tlaunch + FWHMt.  With laser_trise > 0 (flat top): rises as
+	!> sin^2(pi*s/(2*laser_trise)) over laser_trise, stays at 1, and falls the
+	!> same way during the last laser_trise of the total duration FWHMt
+	!> (s = t - tlaunch).
+	real function laser_envelope(t,tlaunch,FWHMt)
+		real, intent(in) :: t, tlaunch, FWHMt
+		real :: s, tr
+		laser_envelope = 0.0
+		s = t - tlaunch
+		if ((s <= 0.0) .or. (s >= FWHMt)) return
+		tr = min(laser_trise,0.5*FWHMt)
+		if (tr <= 0.0) then
+			laser_envelope = sin(3.1415926*s/FWHMt)**2
+		else if (s < tr) then
+			laser_envelope = sin(0.5*3.1415926*s/tr)**2
+		else if (s > FWHMt - tr) then
+			laser_envelope = sin(0.5*3.1415926*(FWHMt - s)/tr)**2
+		else
+			laser_envelope = 1.0
+		end if
+	end function laser_envelope
 !
 	!> @brief Adds the laser antenna source for the current time step.
 	!>
@@ -361,10 +387,7 @@ module antenna
 		alpha = sqrt(     abs(polardir) )
 		beta  = sqrt(1. - abs(polardir) )
         phase = omega0*(phtime-tlaunch)
-        env = 0.0
-        if ((phtime .gt. tlaunch).and. (phtime .lt. (tlaunch + FWHMt))) then 
-            env = sin(3.1415926*(phtime-tlaunch)/FWHMt)*sin(3.1415926*(phtime-tlaunch)/FWHMt)
-        endif
+        env = laser_envelope(phtime,tlaunch,FWHMt)
         cos_phase = cos(phase)
         sin_phase = sin(phase)
 		if (propdir == 1) then

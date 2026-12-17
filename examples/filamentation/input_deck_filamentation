@@ -1,0 +1,96 @@
+#######################################################################
+##                                                                   ##
+##   UPIC-EMMA EXAMPLE : FILAMENTATION, ADIABATIC ELECTRONS          ##
+##                                                                   ##
+#######################################################################
+#
+# Written by make_deck.py 
+#
+# Laser: lambda0 = 0.353 micron, a0 = 0.1 at focus (E along z),
+#   I = 1.1e+17 W/cm^2, Gaussian beam w0 = 20 lambda0 = 7.06 micron
+#   (1/e^2 intensity radius; intensity FWHM 23.55 lambda0),
+#   Rayleigh length zR = pi w0^2/lambda0 = 1256.6 lambda0 = 444 micron,
+#   focused at the centre of the box; flat-topped, rise time 0.1 ps.
+#   Power P = 86.1 GW; P/P_c(relativistic) = 0.51,
+#   P/P_c(ponderomotive, 34 MW Te[keV] nc/ne) = 127.
+# Plasma: n_e = 0.1 n_c, Te = 2.0 keV, Ti = 1.0 keV, A = 1, Z = 1;
+#   lambda_De = 0.0315 lambda0 = 0.50 dx.
+# Box: 2520 x 80 lambda0 = 2.005 zR x 4.00 w0;
+#   nx x ny = 40320 x 640 cells, dx = lambda0/16, dy = lambda0/8;
+#   x (lambda0): PML 0-4 | antenna | vacuum | ramp 10-30 |
+#   plasma | ramp 2490-2510 | vacuum | PML 2516-2520; periodic in y.
+#   16 ions per cell: 413 million ions.
+# Run: 10.0 ps = 16739.8 code time units (dumps every 0.25 ps).
+#
+# Code units (EM units of UPIC-EMMA, box-averaged density n_avg =
+# 0.98413 n_plasma): length c/omega_p = 0.17909 micron, time
+# 1/omega_p = 0.5974 fs, omega0 = 3.18768 omega_p, lambda0 = 1.97109.
+#
+# Electrons: Boltzmann fluid (#adiabatic_electrons), quasi-neutral (lambda_De < dx; use --poisson for the
+#  full Poisson solve, needed for SBS: 2 k0 lambda_De = 0.40)
+# #ptx sets the ION temperature (Ti = ptx^2 m_e c^2).
+#
+# Only lines of the form "#keyword value" are read.
+#
+#N_threads 4
+#FDTD 0
+#cfl 0.9
+#relativistic .true.
+#moving_ions .true.
+#laserpulse .true.
+#plasma .true.
+#units EM
+#param 1.
+#den_me 1.0
+#nx 40320
+#ny 640
+#Delta_x 0.12319284
+#Delta_y 0.24638567
+#t_end 16739.845
+#Delta_t_diag 418.496
+#
+# plasma
+#atomic_weight 1
+#atomic_number 1
+#ionization_state 1
+#NpicX 4.
+#NpicY 4.
+#ptx 0.044237
+#pty 0.044237
+#ptz 0.044237
+#px0 0.
+#py0 0.
+#pz0 0.
+#x_collide 1.e9
+#density_x max(0.0,min(1.0,min((x1-19.710854)/39.421708,(4947.424323-x1)/39.421708)))
+#density_y 1.0
+#ax 0.0
+#ay 0.0
+#adiabatic_electrons .true.
+#Te_keV 2.0
+#quasineutral .true.
+#
+# laser: Gaussian beam (#shape 1), flat top of rise time #t_rise
+#propdir 1
+#theta 0.
+#polardir 0
+#shape 1
+#tlaunch 0.
+#FWHMt 33479.690
+#t_rise 167.398
+#FWHMs 46.415514
+#xfocal 2483.567588
+#yfocal 78.843416
+#omega0 3.187678
+#a0 0.1
+#
+# boundaries: PML in x (a whole number of cells), periodic in y
+#BCx 0
+#BCy 1
+#PML_scheme 0
+#L_PML 7.88434155
+#n_cond_PML 3.5
+#
+#phase_space .false.
+#tile_density 1.5
+end
