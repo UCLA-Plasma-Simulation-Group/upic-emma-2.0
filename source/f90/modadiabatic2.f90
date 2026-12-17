@@ -52,6 +52,9 @@
       real, dimension(:,:,:), allocatable, save :: avec, evec
       complex, dimension(:,:), allocatable, save :: ft
       complex, dimension(:,:,:), allocatable, save :: akt
+! A(t) and E_T(t) of the previous step, in Fourier space: A is integrated
+! in time, dA/dt = -E_T, rather than rebuilt from B every step
+      complex, dimension(:,:,:), allocatable, save :: aprev, eprev
 !
       contains
 !
@@ -97,6 +100,7 @@
       allocate(wd(nxe,nypmx),wc(nxe,nypmx),wt(nxe,nypmx))
       allocate(w1(nxe,nypmx),w2(nxe,nypmx),wu(nxe,nypmx),wv(nxe,nypmx))
       allocate(avec(3,nxe,nypmx),evec(3,nxe,nypmx),ft(nye,kxp),akt(3,nye,kxp))
+      allocate(aprev(3,nye,kxp),eprev(3,nye,kxp))
       ae_phi = 0.0; ub1 = 0.0; ub2 = 0.0; gam = 1.0
       first = .true.
       end subroutine ae_init
@@ -124,8 +128,19 @@
       integer :: i, j, nx, nyp, ierr
       real :: g, r, a1
       nx = nx0; nyp = nyp0
-! vector potential A(t) and transverse field E_T(t) in real space
-      call vecpot(exyz,bxyz,0.0)
+! vector potential A(t) and transverse field E_T(t) in real space.  A is
+! taken from B (Coulomb gauge, A = i k x B/k^2) on the first step only and
+! then integrated, A(t) = A(t-dt) - dt*(E_T(t) + E_T(t-dt))/2.  Rebuilding
+! A from B every step lets any change of B (an absorbing boundary in
+! vacuum, say) reach the plasma current at once through the 1/k of that
+! relation; with #BCx 2 that drove an unstable long-wavelength Ey.
+      if (first) then
+         call vecpot(exyz,bxyz,0.0)
+      else
+         akt = aprev - (0.5*dt)*(exyz + eprev)
+      endif
+      aprev = akt
+      eprev = exyz
       ierr = 0
       call wmpfft2rn(avec,akt,noff0,nyp0,1,mixup0,sct0,tfft,tfmov,nx0,   &
      &ny0,kstrt0,nvp0,kyp0,nterf0,ierr)
