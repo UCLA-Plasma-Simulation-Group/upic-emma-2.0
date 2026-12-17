@@ -173,7 +173,7 @@ $(B)/modprofile2.o:   $(B)/rvm.o
 $(B)/mppmod2.o:       $(B)/mpplib2.o
 $(B)/ompplib2.o:      $(B)/modmpfft2.o $(B)/modmpgard2.o $(B)/modmpsort2.o \
                       $(B)/mppmod2.o $(B)/upic-params.o
-$(B)/modmpfieldpml2.o: $(B)/libmpfieldpml2_h.o $(B)/ompplib2.o
+$(B)/modmpfieldpml2.o: $(B)/libmpfieldpml2_h.o $(B)/ompplib2.o $(B)/modmpfield2.o
 $(B)/modadiabatic2.o:  $(B)/ompplib2.o
 $(B)/upic-emma.o:     $(F90_OBJS) $(OPENPMD_OBJS)
 $(B)/modmpespush2.o:  $(B)/modmpinit2.o

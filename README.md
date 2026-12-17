@@ -243,6 +243,9 @@ reference in its tests) uses FFTW too, or the built-in FFT with
                                                                     
  * BCx = 1 (periodic) or 0 (absorbing)                                 #
        condition along the x-axis for both particles and fields      #
+ * BCx = 2 (with BCy = 1): one-way absorbing layers of width L_PML     #
+       at the x walls, on a periodic field solve (CPU only; the      #
+       layers must be in vacuum). See examples/filamentation.        #
                                                                      #
  * BCy = 1 (periodic) or 0 (absorbing)                                 #
        condition along the y-axis for both particles and fields      #

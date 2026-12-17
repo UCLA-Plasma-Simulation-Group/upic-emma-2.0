@@ -193,7 +193,7 @@ module antenna
 		pi = 3.14159265359
 		anorm = 0.5 *delta(1) * delta(2) / affp
 		if (propdir == 1) then
-			if (BCx == 0) then
+			if ((BCx == 0) .or. (BCx == 2)) then
 				x1 = L_PML
 				x2 = L_PML + (2.*pi/k0)
 ! 				x2 = real(nx)*delta(1)
@@ -391,7 +391,7 @@ module antenna
         cos_phase = cos(phase)
         sin_phase = sin(phase)
 		if (propdir == 1) then
-			if (BCx == 0) then
+			if ((BCx == 0) .or. (BCx == 2)) then
 				ix = L_PML/delta(1)+5
 				
 			else

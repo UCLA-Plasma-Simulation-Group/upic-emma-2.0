@@ -400,6 +400,11 @@
 ! grid size: #nx/#ny, or 2**indx/2**indy
       call grid_cells(nx,ny,ierr_grid)
       laser_trise = t_rise
+      if (BCx == 2) then
+         write (*,*) '#BCx 2 (one-way boundary) is not available in the ',&
+     &'GPU code'
+         stop
+      endif
       if (adiabatic_electrons) then
          write (*,*) '#adiabatic_electrons is not available in the GPU ',  &
      &'version yet: run upic-emma (CPU)'

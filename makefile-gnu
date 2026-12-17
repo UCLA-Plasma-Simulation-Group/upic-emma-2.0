@@ -244,7 +244,7 @@ $(OBJ_PATH)ompplib2.o : $(SRC_PATH_F90)ompplib2.f90 $(OBJ_PATH)upic-params.o $(O
 	$(OBJ_PATH)modmpgard2.o $(OBJ_PATH)mppmod2.o
 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)ompplib2.o -c $(SRC_PATH_F90)ompplib2.f90
 
-$(OBJ_PATH)modmpfieldpml2.o : $(SRC_PATH_F90)modmpfieldpml2.f90 $(OBJ_PATH)libmpfieldpml2_h.o $(OBJ_PATH)ompplib2.o
+$(OBJ_PATH)modmpfieldpml2.o : $(SRC_PATH_F90)modmpfieldpml2.f90 $(OBJ_PATH)libmpfieldpml2_h.o $(OBJ_PATH)ompplib2.o $(OBJ_PATH)modmpfield2.o
 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)modmpfieldpml2.o -c $(SRC_PATH_F90)modmpfieldpml2.f90
 
 $(OBJ_PATH)diag.o : $(SRC_PATH_F90)diag.f90

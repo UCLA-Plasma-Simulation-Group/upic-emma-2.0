@@ -15,10 +15,10 @@
 #   P/P_c(ponderomotive, 34 MW Te[keV] nc/ne) = 127.
 # Plasma: n_e = 0.1 n_c, Te = 2.0 keV, Ti = 1.0 keV, A = 1, Z = 1;
 #   lambda_De = 0.0315 lambda0 = 0.50 dx.
-# Box: 2520 x 80 lambda0 = 2.005 zR x 4.00 w0;
+# Box: 2520 x 80 lambda0 = 889.6 x 28.2 micron = 2.005 zR x 4.00 w0;
 #   nx x ny = 40320 x 640 cells, dx = lambda0/16, dy = lambda0/8;
-#   x (lambda0): PML 0-4 | antenna | vacuum | ramp 10-30 |
-#   plasma | ramp 2490-2510 | vacuum | PML 2516-2520; periodic in y.
+#   x (lambda0): absorber 0-4 | antenna | vacuum | ramp 10-30 |
+#   plasma | ramp 2490-2510 | vacuum | absorber 2516-2520; periodic in y.
 #   16 ions per cell: 413 million ions.
 # Run: 10.0 ps = 16739.8 code time units (dumps every 0.25 ps).
 #
@@ -84,8 +84,8 @@
 #omega0 3.187678
 #a0 0.1
 #
-# boundaries: PML in x (a whole number of cells), periodic in y
-#BCx 0
+# boundaries in x: one-way absorbing layers of width #L_PML (#BCx 2); periodic in y
+#BCx 2
 #BCy 1
 #PML_scheme 0
 #L_PML 7.88434155

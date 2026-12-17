@@ -11,14 +11,20 @@
 !> sigma_m*(|x - x_I|/L_PML)**n_cond_PML is non-zero.  Two time integrations are
 !> available (PML_scheme = 0: Yee-like, 1: implicit).  The module also accounts
 !> for the energy in the layers and the energy absorbed by them.
+!>
+!> With BCx = 2 the field solve stays periodic and oneway_setup/oneway_apply
+!> add a one-way (characteristic) absorbing layer of width L_PML at each x
+!> wall instead: see oneway_apply.
 module modmpfieldpml2
 ! 
 	use libmpfieldpml2_h
     use ompplib2
+    use modmpfield2, only: mpcuperp2
       
 	implicit none
 	public  :: setup_pml
 	public  :: mpmaxwel2pml_init, mpmaxwel2pml
+	public  :: oneway_setup, oneway_apply
 	private :: mpmaxwel2pml_yee, mpmaxwel2pml_implicit
 	private :: mpmaxwelb2pml, mpmaxwele2pml
 	contains
@@ -1571,4 +1577,134 @@ module modmpfieldpml2
 		tfield = tfield + real(dtime)
 	end subroutine
 
+	!> @brief Damping factors of the one-way absorbing boundary in x (BCx = 2)
+	!>
+	!> @details In a layer of width L_PML at each x wall, the part of the
+	!> transverse field that travels INTO the box from the periodic seam is
+	!> damped each step by exp(-sigma(x)*dt): the right-going part in the
+	!> layer at x = 0 and the left-going part in the layer at x = Lx.  A wave
+	!> that leaves the box through one wall crosses the seam and is absorbed
+	!> in the other layer; waves leaving the box pass their own wall's layer
+	!> untouched.  sigma(x) = sigma_m*(d/L_PML)**2, d = depth into the layer
+	!> from its inner edge, with sigma_m = 120 c/L_PML, so the incoming part
+	!> is reduced by exp(-40) across the layer.
+	!>
+	!> @param[out] owx owx(1,i): factor on the right-going part, owx(2,i): on
+	!>        the left-going part, at x(i)
+	!> @param[in] x x(i) = (i-1)*delta(1)
+	!> @param[in] dt time step
+	!> @param[in] ci reciprocal of the velocity of light
+	!> @param[in] L_PML width of the absorbing layers (length units)
+	!> @param[in] nx number of grid points in x
+	!> @param[in] delta cell sizes
+	subroutine oneway_setup(owx,x,dt,ci,L_PML,nx,delta)
+		implicit none
+		integer, intent(in)                            :: nx
+		real, intent(in)                               :: dt, ci, L_PML
+		real, dimension(:), intent(in)                 :: x
+		real, dimension(2), intent(in)                 :: delta
+		real, dimension(:,:), allocatable, intent(out) :: owx
+		integer :: i
+		real    :: smax, xr
+!
+		allocate(owx(2,nx))
+		smax = 120./(ci*L_PML)
+		xr = real(nx)*delta(1) - L_PML
+		do i = 1, nx
+			owx(1,i) = 1.
+			owx(2,i) = 1.
+			if (x(i) < L_PML) owx(1,i) = exp(-smax*((L_PML - x(i))/L_PML)**2*dt)
+			if (x(i) > xr)    owx(2,i) = exp(-smax*((x(i) - xr)/L_PML)**2*dt)
+		end do
+	end subroutine oneway_setup
+!
+	!> @brief One-way (characteristic) absorbing boundary in x (BCx = 2)
+	!>
+	!> @details Called after the periodic Maxwell solve, when E and B are at
+	!> the same time.  In vacuum the transverse fields split into right- and
+	!> left-going parts that propagate independently: for (Ey, Bz),
+	!> R = (Ey + c Bz)/2 and L = (Ey - c Bz)/2; for (Ez, By), R = (Ez - c By)/2
+	!> and L = (Ez + c By)/2.  Damping only the incoming part therefore
+	!> reflects nothing at normal incidence (the first-order one-way wave
+	!> equation); at angle theta the reflection is about
+	!> (1 - cos theta)/(1 + cos theta).  The layers must be in vacuum.  The
+	!> change is made in real space, made transverse in Fourier space and
+	!> added to exyz and bxyz: four extra vector FFTs per step.
+	!>
+	!> @param[in,out] exyz, bxyz transverse E and B in Fourier space
+	!> @param[in] owx damping factors from oneway_setup
+	subroutine oneway_apply(exyz,bxyz,owx,ci,FDTD,kx,ky,tfield,ndim,nx,ny,nxe,nypmx,nyp,noff,&
+	                        kyp,kstrt,nvp,mixup,sct,tfft,tfmov,nterf,ierr)
+		implicit none
+		integer, intent(in)                             :: ndim, nx, ny, nxe, nypmx, nyp, noff
+		integer, intent(in)                             :: kyp, kstrt, nvp, FDTD
+		integer, intent(inout)                          :: nterf, ierr
+		real, intent(in)                                :: ci
+		real, intent(inout)                             :: tfield, tfmov
+		real, dimension(2), intent(inout)               :: tfft
+		real, dimension(:), intent(in)                  :: kx, ky
+		real, dimension(:,:), intent(in)                :: owx
+		integer, dimension(:), intent(in)               :: mixup
+		complex, dimension(:), intent(in)               :: sct
+		complex, dimension(:,:,:), intent(inout)        :: exyz, bxyz
+		complex, dimension(:,:,:), allocatable, save    :: ct
+		real, dimension(:,:,:), allocatable, save       :: er, br
+		integer :: i, j
+		real    :: c, g1, g2, r, l, dr, dl, dey, dez, dcby, dcbz
+!
+		if (.not. allocated(ct)) then
+			allocate(ct(size(exyz,1),size(exyz,2),size(exyz,3)))
+			allocate(er(ndim,nxe,nypmx),br(ndim,nxe,nypmx))
+		end if
+		c = 1./ci
+! transverse E and B in real space
+		ct = exyz
+		call wmpfft2rn(er,ct,noff,nyp,1,mixup,sct,tfft,tfmov,nx,ny,kstrt,nvp,kyp,nterf,ierr)
+		ct = bxyz
+		call wmpfft2rn(br,ct,noff,nyp,1,mixup,sct,tfft,tfmov,nx,ny,kstrt,nvp,kyp,nterf,ierr)
+! change of E and B in the layers (zero elsewhere)
+		!$OMP PARALLEL DO PRIVATE(i,j,g1,g2,r,l,dr,dl,dey,dez,dcby,dcbz)
+		do j = 1, nypmx
+			do i = 1, nxe
+				dey = 0.; dez = 0.; dcby = 0.; dcbz = 0.
+				if ((i <= nx) .and. (j <= nyp)) then
+					g1 = owx(1,i)
+					g2 = owx(2,i)
+					if ((g1 < 1.) .or. (g2 < 1.)) then
+! (Ey, Bz): Ey = R + L, c Bz = R - L
+						r = 0.5*(er(2,i,j) + c*br(3,i,j))
+						l = 0.5*(er(2,i,j) - c*br(3,i,j))
+						dr = (g1 - 1.)*r
+						dl = (g2 - 1.)*l
+						dey  = dr + dl
+						dcbz = dr - dl
+! (Ez, By): Ez = R + L, c By = L - R
+						r = 0.5*(er(3,i,j) - c*br(2,i,j))
+						l = 0.5*(er(3,i,j) + c*br(2,i,j))
+						dr = (g1 - 1.)*r
+						dl = (g2 - 1.)*l
+						dez  = dr + dl
+						dcby = dl - dr
+					end if
+				end if
+				er(1,i,j) = 0.
+				er(2,i,j) = dey
+				er(3,i,j) = dez
+				br(1,i,j) = 0.
+				br(2,i,j) = ci*dcby
+				br(3,i,j) = ci*dcbz
+			end do
+		end do
+		!$OMP END PARALLEL DO
+! back to Fourier space, keep the transverse part, add
+		call wmpfft2rn(er,ct,noff,nyp,-1,mixup,sct,tfft,tfmov,nx,ny,kstrt,nvp,kyp,nterf,ierr)
+		call mpcuperp2(ct,FDTD,tfield,nx,ny,kstrt,kx,ky)
+! the solver keeps the uniform (k = 0) fields at zero: so does the change
+		if (kstrt == 1) ct(:,1,1) = cmplx(0.,0.)
+		exyz = exyz + ct
+		call wmpfft2rn(br,ct,noff,nyp,-1,mixup,sct,tfft,tfmov,nx,ny,kstrt,nvp,kyp,nterf,ierr)
+		call mpcuperp2(ct,FDTD,tfield,nx,ny,kstrt,kx,ky)
+		if (kstrt == 1) ct(:,1,1) = cmplx(0.,0.)
+		bxyz = bxyz + ct
+	end subroutine oneway_apply
 end module

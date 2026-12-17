@@ -16,6 +16,11 @@ Physical inputs (defaults: the filamentation example):
   --dump_ps   time between dumps in ps                      0.25
   --polardir  0 = E along z (s), 1 = E along y (p)          0
   --poisson   full nonlinear Poisson instead of quasi-neutral
+  --plane     plane wave (uniform in y) instead of a Gaussian beam
+  --bcx       field boundary in x: 2 = one-way absorbing layers (default),
+              0 = PML (leaks for some dx and L_PML: see README)
+  --Lx_um, --Ly_um  box length and width in micron (override --zR and
+              --width; needed with --plane)
 
 Layout along x (in lambda0): PML (4) | antenna | vacuum | ramp (20) |
 uniform plasma | ramp (20) | vacuum | PML (4), plasma from 10 lambda0 to
@@ -49,6 +54,10 @@ ap.add_argument('--dump_ps', type=float, default=0.25)
 ap.add_argument('--polardir', type=float, default=0.0)
 ap.add_argument('--threads', type=int, default=4)
 ap.add_argument('--poisson', action='store_true')
+ap.add_argument('--plane', action='store_true')
+ap.add_argument('--bcx', type=int, default=2, choices=[0, 2])
+ap.add_argument('--Lx_um', type=float, default=0.0)
+ap.add_argument('--Ly_um', type=float, default=0.0)
 a = ap.parse_args()
 
 
@@ -70,8 +79,10 @@ c = 2.99792458e8
 mc2 = 510.99895
 # geometry in units of lambda0
 zR = math.pi * a.w0**2                    # vacuum Rayleigh length / lambda0
-nx = good(a.zR * zR * a.ppl_x)
-ny = good(a.width * a.w0 * a.ppl_y)
+if a.plane and (a.Lx_um <= 0 or a.Ly_um <= 0):
+    sys.exit('--plane needs --Lx_um and --Ly_um')
+nx = good((a.Lx_um / a.lambda0 if a.Lx_um > 0 else a.zR * zR) * a.ppl_x)
+ny = good((a.Ly_um / a.lambda0 if a.Ly_um > 0 else a.width * a.w0) * a.ppl_y)
 Lx = nx / a.ppl_x
 Ly = ny / a.ppl_y
 lpml, gap, ramp = 4.0, 10.0, 20.0
@@ -99,27 +110,35 @@ Pc_rel = 17e9 / a.ne
 Pc_pond = 34e6 * a.Te / a.ne               # ponderomotive self-focusing (Max et al.)
 dens = (f'max(0.0,min(1.0,min((x1-{x1*lam:.6f})/{ramp*lam:.6f},'
         f'({x4*lam:.6f}-x1)/{ramp*lam:.6f})))')
+if a.plane:
+    laser_text = (f"# Laser: lambda0 = {a.lambda0} micron, a0 = {a.a0} ({'E along z' if a.polardir == 0 else 'E along y'}),\n"
+                  f"#   I = {I:.3g} W/cm^2, plane wave (uniform in y), flat-topped, rise time 0.1 ps.\n"
+                  f"#   Breakup (filamentation, forward and backward SBS) grows from the ion noise.")
+    box_text = ''
+else:
+    laser_text = (f"# Laser: lambda0 = {a.lambda0} micron, a0 = {a.a0} at focus ({'E along z' if a.polardir == 0 else 'E along y'}),\n"
+                  f"#   I = {I:.3g} W/cm^2, Gaussian beam w0 = {a.w0:g} lambda0 = {a.w0*a.lambda0:.2f} micron\n"
+                  f"#   (1/e^2 intensity radius; intensity FWHM {a.w0*math.sqrt(2*math.log(2)):.2f} lambda0),\n"
+                  f"#   Rayleigh length zR = pi w0^2/lambda0 = {zR:.1f} lambda0 = {zR*a.lambda0:.0f} micron,\n"
+                  f"#   focused at the centre of the box; flat-topped, rise time 0.1 ps.\n"
+                  f"#   Power P = {P/1e9:.3g} GW; P/P_c(relativistic) = {P/Pc_rel:.2f},\n"
+                  f"#   P/P_c(ponderomotive, 34 MW Te[keV] nc/ne) = {P/Pc_pond:.0f}.")
+    box_text = f' = {Lx/zR:.3f} zR x {Ly/a.w0:.2f} w0'
 deck = f'''#######################################################################
 ##                                                                   ##
-##   UPIC-EMMA EXAMPLE : FILAMENTATION, ADIABATIC ELECTRONS          ##
+##   UPIC-EMMA EXAMPLE : {'PLANE-WAVE BREAKUP' if a.plane else 'FILAMENTATION'}, ADIABATIC ELECTRONS{'     ' if a.plane else '          '}##
 ##                                                                   ##
 #######################################################################
 #
 # Written by make_deck.py {' '.join(sys.argv[1:])}
 #
-# Laser: lambda0 = {a.lambda0} micron, a0 = {a.a0} at focus ({'E along z' if a.polardir == 0 else 'E along y'}),
-#   I = {I:.3g} W/cm^2, Gaussian beam w0 = {a.w0:g} lambda0 = {a.w0*a.lambda0:.2f} micron
-#   (1/e^2 intensity radius; intensity FWHM {a.w0*math.sqrt(2*math.log(2)):.2f} lambda0),
-#   Rayleigh length zR = pi w0^2/lambda0 = {zR:.1f} lambda0 = {zR*a.lambda0:.0f} micron,
-#   focused at the centre of the box; flat-topped, rise time 0.1 ps.
-#   Power P = {P/1e9:.3g} GW; P/P_c(relativistic) = {P/Pc_rel:.2f},
-#   P/P_c(ponderomotive, 34 MW Te[keV] nc/ne) = {P/Pc_pond:.0f}.
+{laser_text}
 # Plasma: n_e = {a.ne} n_c, Te = {a.Te} keV, Ti = {a.Ti} keV, A = {a.A:g}, Z = {a.Z:g};
 #   lambda_De = {lDe/lam:.4f} lambda0 = {lDe/dx:.2f} dx.
-# Box: {Lx:g} x {Ly:g} lambda0 = {Lx/zR:.3f} zR x {Ly/a.w0:.2f} w0;
+# Box: {Lx:g} x {Ly:g} lambda0 = {Lx*a.lambda0:.1f} x {Ly*a.lambda0:.1f} micron{box_text};
 #   nx x ny = {nx} x {ny} cells, dx = lambda0/{a.ppl_x}, dy = lambda0/{a.ppl_y};
-#   x (lambda0): PML 0-{lpml:g} | antenna | vacuum | ramp {x1:g}-{x2:g} |
-#   plasma | ramp {x3:g}-{x4:g} | vacuum | PML {Lx-lpml:g}-{Lx:g}; periodic in y.
+#   x (lambda0): {'absorber' if a.bcx == 2 else 'PML'} 0-{lpml:g} | antenna | vacuum | ramp {x1:g}-{x2:g} |
+#   plasma | ramp {x3:g}-{x4:g} | vacuum | {'absorber' if a.bcx == 2 else 'PML'} {Lx-lpml:g}-{Lx:g}; periodic in y.
 #   {a.ppc} ions per cell: {nx*ny*a.ppc/1e6:.0f} million ions.
 # Run: {a.t_ps} ps = {t_end:.1f} code time units (dumps every {a.dump_ps} ps).
 #
@@ -171,11 +190,11 @@ deck = f'''#####################################################################
 #Te_keV {a.Te}
 #quasineutral {'.false.' if a.poisson else '.true.'}
 #
-# laser: Gaussian beam (#shape 1), flat top of rise time #t_rise
+# laser: {'plane wave (#shape 0)' if a.plane else 'Gaussian beam (#shape 1)'}, flat top of rise time #t_rise
 #propdir 1
 #theta 0.
 #polardir {a.polardir:g}
-#shape 1
+#shape {0 if a.plane else 1}
 #tlaunch 0.
 #FWHMt {2.0*t_end:.3f}
 #t_rise {t_rise:.3f}
@@ -185,8 +204,8 @@ deck = f'''#####################################################################
 #omega0 {w0n:.6f}
 #a0 {a.a0}
 #
-# boundaries: PML in x (a whole number of cells), periodic in y
-#BCx 0
+# boundaries in x: {'one-way absorbing layers of width #L_PML (#BCx 2)' if a.bcx == 2 else 'PML (#BCx 0)'}; periodic in y
+#BCx {a.bcx}
 #BCy 1
 #PML_scheme 0
 #L_PML {lpml*a.ppl_x*dx:.8f}

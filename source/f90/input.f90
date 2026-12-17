@@ -93,6 +93,7 @@ module input
 		real, public             :: omega0, a0
 ! Boundary conditions
 		!> \#BCx, \#BCy: field boundary conditions, 1 = periodic, 0 = PML (particles are always periodic).
+		!> \#BCx 2 (with \#BCy 1): one-way absorbing layers of width \#L_PML at the x walls (vacuum there; CPU only).
 		integer, public          :: BCx, BCy
 		!> \#PML_scheme: 0 = Yee-like, 1 = implicit PML update.
 		integer, public          :: PML_scheme

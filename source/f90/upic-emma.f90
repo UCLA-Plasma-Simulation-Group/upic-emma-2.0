@@ -306,6 +306,8 @@
       real, dimension(:,:,:), allocatable    :: sigma
       complex, dimension(:,:,:), allocatable :: vpml_exyz, vpml_bxyz
       complex, dimension(:,:), allocatable   :: vpml_exyz_corr, vpml_bxyz_corr
+! owx = damping factors of the one-way absorbing boundary in x (BCx = 2)
+      real, dimension(:,:), allocatable      :: owx
       real :: wfppml = 0.0, wmppml = 0.0
       real :: wfpml = 0.0, wmpml = 0.0, wtpml = 0.0
       real :: wfsim = 0.0, wmsim = 0.0, wtsim = 0.0
@@ -640,6 +642,16 @@
 	  	                 ax,ay,dt,x,yp,delta,L_PML,n_cond_PML,ci,&
 	                     nx,ny,nxe,nye,BCx,BCy,nyp,nypmx,kxp,nvp,kstrt)
 	  end if  
+! one-way (characteristic) absorbing boundary in x: periodic field solve
+! plus absorbing layers of width L_PML at the x walls
+      if (BCx == 2) then
+         if (BCy /= 1) then
+            if (kstrt == 1) write (*,*) '#BCx 2 needs #BCy 1'
+            call PPEXIT(); stop
+         endif
+         call oneway_setup(owx,x,dt,ci,L_PML,nx,delta)
+         if (kstrt == 1) write (*,*) 'one-way absorbing layers in x, width ', L_PML
+      endif
 !
 ! nloop = number of time steps in simulation
 ! ntime = current time step
@@ -1127,6 +1139,9 @@
 ! periodic boundary conditions case
          	call mpmaxwel2(exyz,bxyz,FDTD,exyz_corr,bxyz_corr,cut,ffc,&
          	               affp,ci,dt,wf,wm,tfield,nx,ny,kstrt,kx,ky,ax,ay,psatd=psatd)
+            if (BCx == 2) call oneway_apply(exyz,bxyz,owx,ci,FDTD,kx,ky,  &
+     &tfield,ndim,nx,ny,nxe,nypmx,nyp,noff,kyp,kstrt,nvp,mixup,sct,tfft,&
+     &tfmov,nterf,ierr)
      	 endif
       endif
 !

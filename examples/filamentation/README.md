@@ -17,7 +17,7 @@ the `sbs` branch, with the CPU code `upic-emma`.
 | plasma layout | 20 λ0 linear ramps, vacuum gaps of 10 λ0 at each end |
 | power | P = 86 GW: P/P_c ≈ 130 (ponderomotive), 0.5 (relativistic) |
 | grid | 40320 × 640 cells (dx = λ0/16, dy = λ0/8); 16 ions per cell, 413 M ions |
-| boundaries | PML in x, periodic in y |
+| boundaries | one-way absorbing layers in x (`#BCx 2`, 4 λ0 wide), periodic in y |
 | run time | 10 ps, with dumps every 0.25 ps |
 | electrons | quasi-neutral (λ_De = dx/2); `--poisson` gives the full Poisson solve, which SBS needs (2k0 λ_De = 0.40) |
 
@@ -57,6 +57,58 @@ mkdir run && cd run && cp ../input_deck_filamentation input_deck
 mkdir -p results EMF e-CURRENT i-CURRENT
 mpirun -np 512 ../../../upic-emma > upic-emma.log
 ```
+
+## Plane-wave breakup deck
+
+`input_deck_plane_wave` is a plane wave in a 100 × 100 µm box, run for 2 ps,
+to watch the beam break up (filamentation and forward and backward SBS grow
+from the ion noise). It was written by
+
+```
+python3 make_deck.py --plane --Lx_um 100 --Ly_um 100 --t_ps 2 --dump_ps 0.1 > input_deck_plane_wave
+```
+
+| quantity | value |
+|---|---|
+| laser | λ0 = 0.353 µm, a0 = 0.1 (I = 1.1·10¹⁷ W/cm²), E along z, uniform in y, flat top with 0.1 ps rise |
+| plasma | as above: n_e = 0.1 n_c, T_e = 2 keV, T_i = 1 keV, hydrogen; flat from 30 λ0 to 253.5 λ0 (79 µm) |
+| grid | 4536 × 2268 cells (dx = λ0/16, dy = λ0/8); 165 M ions |
+| time step | dt = 0.059 (Courant), about 53 k steps for 2 ps (26.5 k for 1 ps) |
+| cost | about 400 core-hours for 2 ps (scaled from a 40 × 8 µm run here at 0.95 core-s per step); memory about 16 GB; 20 dumps of about 0.5 GB |
+| boundaries | one-way absorbing layers in x (`#BCx 2`), periodic in y |
+
+For 1 ps, use `--t_ps 1`. The MPI decomposition is in y, so up to 2268 ranks.
+
+## Boundaries in x
+
+The PML (`#BCx 0`) can let the backward half of the antenna's wave through:
+it crosses the left layer, wraps around the periodic box and comes back in
+from the right. In vacuum tests with a flat-topped plane wave this field
+reached about 70% of the laser amplitude (0.27 against 0.39) for dx = 0.101
+with L_PML = 5 or 6.46, for dx = 0.1 with L_PML = 5.05, and for
+dx = 0.186 and 0.054 with L_PML = 5. It did not appear for dx = 0.1 with
+L_PML = 5 or 6.4, for dx = 0.125 or 0.2 with L_PML = 5, or for dx = 0.101 with
+L_PML = 5.05. The cause is not found yet, and it was the same before the PML
+time-step fix.
+
+`#BCx 2` (with `#BCy 1`) keeps the periodic field solve and adds a one-way
+absorbing layer of width `#L_PML` at each x wall. In each layer, the part of
+the transverse field coming in through the periodic seam is damped
+(right-going at x = 0, left-going at x = Lx), and the outgoing part passes
+untouched. At normal incidence this reflects nothing (the first-order one-way
+wave equation); at angle θ the reflection is about (1 − cos θ)/(1 + cos θ).
+The layers must be in vacuum, and it is CPU only. Tests:
+
+- Flat-topped plane wave in vacuum, dx = 0.101, at t = 41: the field coming in
+  from the right is 0.002 (0.27 with the PML). The 0.001 level left is the
+  spectral solver's own fast high-k noise from the one-cell antenna, which is
+  there with the PML too.
+- The same box with the adiabatic plasma: 0.009, against 0.287 with the PML.
+- Short plane-wave pulse in vacuum (dx = 0.1, L_PML = 5, a working PML case):
+  9.2·10⁻⁷ of the peak field energy is left after the pulse exits, against
+  1.2·10⁻⁷ with the PML.
+- Strongly diverging Gaussian beam (FWHM 1.5): 1.7·10⁻³ left, against
+  2.1·10⁻³ with the PML.
 
 ## Checks
 
