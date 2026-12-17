@@ -85,6 +85,7 @@
       use diag
       use antenna
       use input
+      use modadiabatic2
 ! HDF5/OpenPMD modules
       use parallel_class
       use hdf5io_class
@@ -130,6 +131,7 @@
 ! wf/wm/wt = magnetic field/transverse electric field/total energy
 ! wsrc  = time integrated source of electrical energy in the simulation box
 ! wpsrc = time integrated source of electrical energy in the simulation box per MPI node
+      integer, dimension(2) :: ae_iter = 0, ae_itmax = 0
       real :: wke = 0.0, we = 0.0, wf = 0.0, wm = 0.0, wt = 0.0, wsrc = 0., wpsrc = 0., wl =0.0
 ! sorting tiles, should be less than or equal to 32
       integer :: mx = 8, my = 2048
@@ -653,6 +655,21 @@
       end if
 ! calculate form factors
       call mppois2_init(ffc,ax,ay,affp,nx,ny,kstrt,kx,ky)
+! adiabatic electrons: Boltzmann electron fluid, kinetic ions
+      if (adiabatic_electrons) then
+         if ((.not. plasma) .or. (.not. movion) .or. (abs(ci-1.0) > 1.e-6) &
+     &       .or. (Te_ae <= 0.)) then
+            if (kstrt==1) write (*,*) '#adiabatic_electrons needs ',     &
+     &'#plasma .true., #moving_ions .true., #units EM and #Te (or ',     &
+     &'#Te_keV) > 0'
+            call PPEXIT(); stop
+         endif
+         call ae_init(Te_ae,Up_tau,omega0,quasineutral,ae_tol,affp,ax,ay, &
+     &mixup,sct,kx,ky,nx,ny,nxe,nye,kxp,kyp,kstrt,nvp,noff,nyp,nypmx)
+         if (kstrt==1) write (*,'(a,es11.4,a,f9.4,a,f8.4,a,l2)')         &
+     &' adiabatic electrons: Te = ', Te_ae, ' m c^2 = ', Te_ae*510.99895,&
+     &' keV, Up_tau = ', Up_tau, ', quasineutral =', quasineutral
+      endif
 ! initialize electrons
       nps = 1
       npp = 0
@@ -664,7 +681,7 @@
 ! 
       npp = 0
       ierr = 0
-      if (plasma) then
+      if (plasma .and. (.not. adiabatic_electrons)) then
       call mpdistr2h(relativity,me_real,ci,part,edges,npp,nps,vtx,vty,vtz,vx0,vy0,vz0,npx,npy,&
      		        &nx,ny,ipbc,x,y,density_x,density_y,ierr,x_flip=x_collide)
       end if
@@ -698,9 +715,9 @@
       call mpdblkp2(part,kpic,npp,noff,nppmx,mx,my,mx1,delta,irc)
 ! allocate vector macro electrons data
       nppmx0 = max(1.0 + xtras, tile_density)*nppmx + 10
-      ntmaxp = xtras*nppmx
-      npbmx = xtras*nppmx
-      nbmaxp = 0.25*mx1*npbmx
+      ntmaxp = max(1,int(xtras*nppmx))
+      npbmx = max(1,int(xtras*nppmx))
+      nbmaxp = max(1,int(0.25*mx1*npbmx))
       allocate(ppart(idimp,nppmx0,mxyp1))
       allocate(ncl(8,mxyp1),ihole(2,ntmaxp+1,mxyp1))
 !
@@ -742,7 +759,7 @@
                             part_temp,x,yp,delta,tdiag)
       	deallocate(part_temp)
       	if (movion) then
-      		allocate(part_temp(idimp,nppmx0))
+      		allocate(part_temp(idimp,nppmx0i))
 			part_temp(:,:) = pparti(:,:,1)      
 			call DIAG_HISTOGRAM(ci,vtxi,vtyi,vtzi,N_histogram_ion,nppmx0i,idimp,nppmx0i,&
 		                        nxe,nypmx,part_temp,x,yp,delta,tdiag)
@@ -797,7 +814,8 @@
       	call dtimer(dtime,itime,1)
       	tdjpost = tdjpost + real(dtime)
 		cue = 0.
-		call wmpdjpost2(ppart,cue,kpic,ncl,ihole,noff,nyp,qme,dth,ci,     &
+		if (.not. adiabatic_electrons)                                 &
+		&call wmpdjpost2(ppart,cue,kpic,ncl,ihole,noff,nyp,qme,dth,ci,     &
 		                &tdjpost,nx,ny,mx,my,mx1,ipbc,relativity,list,x,y,delta,irc)
 !
 ! updates pparti and cui, and possibly ncli, iholei, irc ( M. Touati )
@@ -809,12 +827,13 @@
 !
 ! reorder particles by tile with OpenMP and MPI
 ! updates: ppart, kpic, and irc and possibly ncl and ihole
-		 call ompmove2(ppart,kpic,ncl,ihole,noff,nyp,tsort,tmov,kstrt,nvp, &
+		 if (.not. adiabatic_electrons)                                 &
+		 &call ompmove2(ppart,kpic,ncl,ihole,noff,nyp,tsort,tmov,kstrt,nvp, &
 		              &nx,ny,mx,my,npbmx,nbmaxp,mx1,list,x,y,irc)
 ! updates: pparti, kpici, and irc and possibly ncli and iholei ( M. Touati )
 	  	if (movion) then
 			call ompmove2(pparti,kpici,ncli,iholei,noff,nyp,tsort,tmov,kstrt,nvp, &
-			             &nx,ny,mx,my,npbmx,nbmaxp,mx1,list,x,y,irc)
+			             &nx,ny,mx,my,npbmxi,nbmaxpi,mx1,list,x,y,irc)
 	  	end if
 !
 ! deposit electron charge with OpenMP: updates qe
@@ -822,7 +841,8 @@
       	call dtimer(dtime,itime,1)
       	tdpost = tdpost + real(dtime)
       	qe = 0.
-     	call mppost2(ppart,qe,kpic,noff,qme,tdpost,mx,my,mx1,x,yp,delta)
+     	if (.not. adiabatic_electrons)                                 &
+     	&call mppost2(ppart,qe,kpic,noff,qme,tdpost,mx,my,mx1,x,yp,delta)
 !
 ! add guard cells with OpenMP: updates cue, qe
      	call wmpnacguard2(cue,nyp,tguard,nx,kstrt,nvp)
@@ -835,6 +855,16 @@
 	    	call wmpnacguard2(cui,nyp,tguard,nx,kstrt,nvp)
       		call wmpaguard2(qi,nyp,tguard,nx,kstrt,nvp)
 	  	end if
+! adiabatic electrons: add the fluid electron charge and current
+      if (adiabatic_electrons) then
+         call ae_step(exyz,bxyz,qi,qe,cue,dt,tfft,tfmov,ae_iter)
+         ae_itmax = max(ae_itmax,ae_iter)
+         if (store_cond .and. (kstrt==1)) then
+            write (*,'(a,2i6)') ' adiabatic electrons: max Newton and CG '&
+     &//'iterations since the last output: ', ae_itmax
+            ae_itmax = 0
+         endif
+      endif
 ! Diagnostic of the two first particle distribution moments in real space ( M Touati )
       cutot = cue
       qtot  = qe
@@ -856,6 +886,18 @@
      &   filepath='e-CURRENT/' )
 !    &   gridGlobalOffset=(/0.0d0, 0.0d0/),&
          call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
+         if (adiabatic_electrons) then
+            do ix=1,nx
+               do iy=1,nyp
+                  sfield(ix,iy) = ae_phi(ix,iy)
+               end do
+            end do
+            call file%new(iter=ntime, basePath='MS', axisLabels=(/'x','y'/), &
+     &      gridSpacing = real(delta,4), position=(/ 0.0_4, 0.0_4 /), &
+     &      gridGlobalOffset=(/ 0.0d0, 0.0d0 /) , records='phi', filenamebase = 'currents',  &
+     &      filepath='e-CURRENT/' )
+            call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
+         end if
       do ix=1,nx
              do iy=1,nyp
                  sfield(ix,iy) = cue(1,ix,iy)
@@ -1266,7 +1308,8 @@
 ! updates ppart and wke, and possibly ncl, ihole, irc
     	wke = 0.0
 !	write(*,*)' BEFORE PUSH we, CHARGE, npp, test charge =', we, qbme, npp, ppart(:,1,265)
-     	call wmpbpush2(ppart,fxyze,bxyze,kpic,ncl,ihole,noff,nyp,qbme,dt, &
+     	if (.not. adiabatic_electrons)                                 &
+     	&call wmpbpush2(ppart,fxyze,bxyze,kpic,ncl,ihole,noff,nyp,qbme,dt, &
     				  &dth,ci,wke,tpush,nx,ny,mx,my,mx1,ipbc,relativity,list,x,y,delta,  &
     				  &irc)   
 ! XX
@@ -1288,12 +1331,13 @@
     	end if
 ! reorder particles by tile with OpenMP and MPI
 ! updates: ppart, kpic, and irc and possibly ncl and ihole
-     	call ompmove2(ppart,kpic,ncl,ihole,noff,nyp,tsort,tmov,kstrt,nvp, &
+     	if (.not. adiabatic_electrons)                                 &
+     	&call ompmove2(ppart,kpic,ncl,ihole,noff,nyp,tsort,tmov,kstrt,nvp, &
     				 &nx,ny,mx,my,npbmx,nbmaxp,mx1,list,x,y,irc)
 ! updates: pparti, kpici, and irc and possibly ncli and iholei ( M. Touati )
   		if (movion) then
     		call ompmove2(pparti,kpici,ncli,iholei,noff,nyp,tsort,tmov,kstrt,nvp, &
-   						 &nx,ny,mx,my,npbmx,nbmaxp,mx1,list,x,y,irc)     
+   						 &nx,ny,mx,my,npbmxi,nbmaxpi,mx1,list,x,y,irc)     
      	end if
 !
 ! Diagnostic of macro-particle phase space ( M Touati )

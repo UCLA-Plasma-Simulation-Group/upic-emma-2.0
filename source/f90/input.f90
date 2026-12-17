@@ -153,6 +153,18 @@ module input
         !> \#counter_stream: upic-es loads half of the electrons with drift +(px0,py0,pz0)
         !> and half with the opposite drift (two-stream set-up).
         logical, public          :: counter_stream = .false.
+! adiabatic (Boltzmann) electrons with kinetic ions (SBS, filamentation)
+        !> \#adiabatic_electrons: electrons are a Boltzmann fluid, not particles.
+        logical, public          :: adiabatic_electrons = .false.
+        !> \#Te: electron temperature in m_e c^2 (or \#Te_keV in keV).
+        real, public             :: Te_ae = 0.
+        !> \#quasineutral: rho_e = -rho_i instead of the nonlinear Poisson solve.
+        logical, public          :: quasineutral = .false.
+        !> \#Up_tau: < 0 (default): cycle-averaged ponderomotive potential from A and E_T
+        !> (needs #omega0); > 0: time constant of a filter of gamma - 1; 0: instantaneous.
+        real, public             :: Up_tau = -1.
+        !> \#ae_tol: convergence of the potential, relative to Te.
+        real, public             :: ae_tol = 1.e-6
 ! test charge
         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
         real, public 			:: q_test,x1_test,x2_test
@@ -327,6 +339,18 @@ module input
 				t_drive = get_real(str(istr+1:))
 			case ('#counter_stream')
 				counter_stream = get_logical(str(istr+1:))
+			case ('#adiabatic_electrons')
+				adiabatic_electrons = get_logical(str(istr+1:))
+			case ('#Te')
+				Te_ae = get_real(str(istr+1:))
+			case ('#Te_keV')
+				Te_ae = get_real(str(istr+1:))/510.99895
+			case ('#quasineutral')
+				quasineutral = get_logical(str(istr+1:))
+			case ('#Up_tau')
+				Up_tau = get_real(str(istr+1:))
+			case ('#ae_tol')
+				ae_tol = get_real(str(istr+1:))
 
 ! Test charge (Jan. 2019):
 			case ('#q_test')

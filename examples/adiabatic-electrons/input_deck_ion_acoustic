@@ -1,0 +1,182 @@
+#######################################################################
+##                                                                   ##
+##   UPIC-EMMA EXAMPLE : ION-ACOUSTIC WAVE, ADIABATIC ELECTRONS      ##
+##                                                                   ##
+#######################################################################
+#
+# Kinetic ions (mass 0.05*1836 = 92 m_e to keep the run short, Ti = Te/10)
+# and Boltzmann electrons (Te = 10 keV) in a periodic box of length 3
+# c/omega_p with a 5% ion density perturbation at k = 2 pi/3:
+#   k lambda_De = 0.293, kinetic theory omega = 0.03508, gamma = -0.00071
+#   electron/ion density response 1/(1 + k^2 lambda_De^2) = 0.921
+# In adiabatic mode #ptx sets the ion temperature: Ti = ptx^2 m_e c^2.
+#
+#######################################################################
+#                       Simulation  parameters                        #
+#######################################################################
+#
+# N_threads : OpenMP threads per MPI rank (0 = all available)
+# FDTD      : 0 = spectral (pseudo-spectral) Maxwell solver,
+#             N = emulate an N-th order finite-difference Yee scheme
+#             (N even)
+# cfl       : time step as a fraction of the stability limit.  With
+#             absorbing (PML) boundaries the code reduces dt further.
+#
+#N_threads 4
+#
+#FDTD 0
+#
+#cfl 0.9
+#
+# relativistic must be .true. (the non-relativistic loader is broken)
+#relativistic .true.
+#
+# Mobile ions are required for a slab: an immobile background is
+# uniform over the WHOLE box, so a slab of electrons alone would not be
+# neutral.  Ions are loaded with the same profile as the electrons.
+#moving_ions .true.
+#
+#laserpulse .false.
+#
+#plasma .true.
+#
+# Cell size and box : nx = 2^indx, ny = 2^indy cells.
+# ~21 cells per vacuum wavelength (2 pi / 3 = 2.09).
+#Delta_x 0.05
+#
+#Delta_y 0.05
+#
+#indx 10
+#
+#indy 4
+#
+#t_end 600.0
+#
+# units : ES or EM (LPI is not implemented in the driver)
+#units EM
+#
+#######################################################################
+#                         Plasma properties                           #
+#######################################################################
+#
+# Hydrogen (A = 1, Z = 1, fully ionized)
+#atomic_weight 0.05
+#
+#atomic_number 1.
+#
+#ionization_state 1.
+#
+# Gaussian particle-shape half-widths (smoothing), in units of length.
+# Smoothing also lowers the launched field by exp(-(k0*ax)^2) ~ 0.91.
+#ax 0.0
+#
+#ay 0.0
+#
+# Real electrons per macro-electron (any value; physics does not
+# depend on it, it only scales the macro charge).
+#den_me 1.0
+#
+# Macro electrons per cell along x and y, averaged over the box
+# (the keyword Npic is NOT read).
+#NpicX 32.0
+#
+#NpicY 32.0
+#
+#param 1.
+#
+# Thermal momenta (cold plasma) and drift
+#ptx 0.044237
+#
+#pty 0.044237
+#
+#ptz 0.044237
+#
+#px0 0.
+#
+#py0 0.
+#
+#pz0 0.
+#
+#######################################################################
+#                      Laser pulse (antenna)                          #
+#######################################################################
+#
+# propdir  : 1 = propagate along x.  The antenna is a sheet of current
+#            one cell thick at x = L_PML + 5 cells (PML in x) or at the
+#            second cell (periodic in x).  It radiates in both
+#            directions; the backward half is absorbed by the left PML.
+# polardir : 0 -> E along z (for propdir = 1)
+# shape    : 0 = plane wave (1 = Gaussian beam, focused at
+#            xfocal, yfocal with intensity FWHM FWHMs there; see the
+#            laser-overdense-slab example)
+# tlaunch  : antenna switch-on time
+# FWHMt    : TOTAL duration of the sin^2 envelope (the intensity FWHM
+#            of the field envelope is FWHMt/2)
+# omega0   : laser frequency in units of omega_p
+# a0       : peak normalized vector potential of the vacuum wave
+#            (E0 = a0 * omega0), with the antenna fix in the patch
+#
+#propdir 1
+#
+#theta 0.
+#
+#polardir 0.
+#
+#shape 0
+#
+#tlaunch 0.
+#
+#FWHMt 20.
+#
+#xfocal 0.
+#
+#yfocal 0.
+#
+#FWHMs 1.
+#
+#omega0 3.0
+#
+#a0 0.1
+#
+#######################################################################
+#                       Boundary conditions                           #
+#######################################################################
+#
+# Fields: PML along x (BCx = 0), periodic along y (BCy = 1).
+# Particles are always periodic, so keep the plasma out of the PMLs.
+# L_PML is the PML thickness in units of length (5 = 50 cells).
+#
+#BCx 1
+#
+#BCy 1
+#
+#PML_scheme 0
+#
+#L_PML 5.
+#
+#n_cond_PML 3.5
+#
+#######################################################################
+#                            Diagnostics                              #
+#######################################################################
+#
+# Fields (EMF/), currents and densities (e-CURRENT/, i-CURRENT/) are
+# written as openPMD HDF5 files every Delta_t_diag; energies are
+# written every step in results/.
+#
+#Delta_t_diag 2.0
+#
+#######################################################################
+#                          Density profile                            #
+#######################################################################
+#
+# x1 = x, x2 = y.  step(u) = 1 for u >= 0; if(cond, a, b) also works.
+# Keep the shape in [0,1].
+#
+#density_x 1.0+0.05*cos(2.0*pi*x1/3.0)
+#density_y 1.0
+#nx 60
+#ny 4
+#adiabatic_electrons .true.
+#Te_keV 10.0
+end

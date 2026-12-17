@@ -109,3 +109,17 @@ They use `nx`/`ny` (or `indx`/`indy`), `Delta_y`, `t_end`, `N_threads`,
 In upic-es, lengths are in cells along x (dx = 1, and `Delta_x` is not read),
 `Delta_y` is dy/dx, time is in 1/ω<sub>pe</sub> and velocities are in dx ω<sub>pe</sub>
 (`ptx` = λ<sub>De</sub>/dx).
+
+## Adiabatic electrons
+
+See @ref example_ae (`examples/adiabatic-electrons/README.md`).
+
+| Keyword | Type | Meaning |
+|---|---|---|
+| `adiabatic_electrons` | logical | electrons are an isothermal Boltzmann fluid (no electron particles); needs `plasma`, `moving_ions`, `units EM` |
+| `Te`, `Te_keV` | real | electron temperature in m<sub>e</sub>c² or keV |
+| `quasineutral` | logical | ρ<sub>e</sub> = −ρ<sub>i</sub> instead of the nonlinear Poisson solve |
+| `Up_tau` | real | < 0 (default): cycle-averaged ponderomotive potential from A and E<sub>T</sub> (needs `omega0`); > 0: time filter of γ − 1; 0: instantaneous |
+| `ae_tol` | real | convergence of the potential, relative to T<sub>e</sub> (default 1e-6) |
+
+With adiabatic electrons `ptx`, `pty`, `ptz` set the ion temperature, T<sub>i</sub> = ptx² m<sub>e</sub>c².

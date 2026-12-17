@@ -105,6 +105,13 @@ also delete the object folder (`build-gpu` or `build-gpu-single`).
     ./run.sh --gpu 1 run_cuda                 # CUDA, 1 GPU
     ./run.sh --kokkos 1 run_kokkos            # Kokkos, 1 GPU
 
+## Adiabatic electrons (SBS, filamentation)
+
+With `#adiabatic_electrons .true.` and `#Te_keV` the CPU EM code runs kinetic
+ions with Boltzmann electrons: a nonlinear Poisson solve with the
+ponderomotive potential, and the electron current from canonical momentum
+(any laser polarization). See `examples/adiabatic-electrons/README.md`.
+
 ## FFT
 
 The CPU code does the 1D stages of its parallel 2D FFT with FFTW 3
