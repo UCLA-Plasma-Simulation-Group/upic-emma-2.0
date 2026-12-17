@@ -110,20 +110,18 @@ The `run.sh` script must be executable; if it isn't, run `chmod +x run.sh`.
   - For a linear response, keep the wave below E = γ²/k = 0.007
     (e0 ≤ 5·10⁻⁴), with more particles per cell.
 
-- **`input_deck_pulse_kld035`**: the same plasma, with e0 = 1.0 on
+- **`input_deck_pulse_kld035`**: the same plasma, with e0 = 1/3 on
   resonance for t < 6 only (`#t_drive 6.0`), then a free wave to t = 200
   (about 7 minutes on 2 CPU cores; dumps every 2).
-  - The drive is far into the nonlinear regime. The local amplitude is
-    about 0.5 at the beam center, giving a trapping frequency of 0.3,
-    ten times the Landau rate. The driver's work heats the electrons by
-    7% of their thermal energy.
-  - The y-averaged mode first damps at about the Landau rate
-    (γ = −0.039 for t = 7–25; theory −0.034). The trapped electrons then
-    stop the damping (γ = −0.003 for t > 60), and the frequency shifts down
-    to 1.16 and then 1.14 (theory 1.221).
-  - The wave packet spreads in y at the thermal group velocity
-    3v_te²k_y/ω. By t = 200 it has damped at the beam center but survives
-    near y = 0 = L_y.
+  - The y-averaged mode peaks at 0.13 and then damps at about the Landau
+    rate (γ = −0.041 for t = 7–25; theory −0.034; ω = 1.196, theory 1.221)
+    by a factor of about five.
+  - Its trapping frequency √(kE) at the peak is 0.15, still about four
+    times the Landau rate, so electrons trapped near the phase velocity
+    (v = 5–9) then stop the damping (γ = −0.0003 for t > 60).
+  - With e0 = 1.0 the wave reached 0.36 and also trapped electrons moving
+    in the negative direction; e0 = 1/3 avoids that.
+  - The wave packet spreads in y at the thermal group velocity 3v_te²k_y/ω.
   - `plot_es.py` fits the free decay and draws the Landau rate when
     `#t_drive` > 0. Use `--time 20` to see the trapped electrons.
 
