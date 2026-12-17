@@ -1,0 +1,82 @@
+#######################################################################
+##                                                                   ##
+##   upic-es EXAMPLE : GAUSSIAN DRIVER AT k lambda_De = 0.35         ##
+##                                                                   ##
+#######################################################################
+#
+# An external longitudinal driver with a Gaussian transverse profile
+#     E_x = e0 exp(-((y - Ly/2)/w0)^2) sin(k x - omega0 t),
+#     k = 2 pi modes / nx = 2 pi 7/256 = 0.17181
+# drives an electron plasma wave at k lambda_De = 0.350
+# (lambda_De = ptx = 2.0372 dx) in a uniform plasma, immobile ions.
+# Kinetic theory (Maxwellian electrons):
+#     omega = 1.2210 - 0.0343 i      (Bohm-Gross 1.1694)
+#     phase velocity omega/k = 7.11 dx omega_pe = 3.49 v_te
+#     linear response at omega0 = 1.221: |E_self/E_drive| = 11.7
+# The driver is on resonance.  The response field (about 0.1) gives a
+# trapping frequency sqrt(k E) of about 0.13, four times the Landau rate
+# 0.034, so electrons near v = 7.1 are trapped within a few bounce
+# periods: Landau damping switches off and the wave grows past the
+# linear steady state (dashed line in plot_es.py).  For a linear
+# response keep the wave below E = gamma^2/k = 0.007 (e0 <= 5e-4)
+# and use more particles per cell to rise above the thermal noise.
+#
+# Units of upic-es: length in cells along x (dx = 1), time in
+# 1/omega_pe (box-averaged density), velocity in dx*omega_pe, so
+# ptx = lambda_De/dx, field in m omega_pe^2 dx / e.
+#
+# Only lines of the form "#keyword value" are read.
+#
+#N_threads 4
+#
+# grid: nx, ny cells (even); dy = Delta_y in units of dx (dx = 1)
+#nx 256
+#ny 128
+#Delta_y 1.0
+#
+# time step and end, in 1/omega_pe
+#dt 0.1
+#t_end 200.
+#
+# particles: NpicX*NpicY electrons per cell on average
+#NpicX 16
+#NpicY 16
+#density_x 1.0
+#density_y 1.0
+#
+# Maxwellian, thermal velocity = lambda_De/dx; no drift
+#ptx 2.0372
+#pty 2.0372
+#ptz 2.0372
+#px0 0.0
+#py0 0.0
+#pz0 0.0
+#counter_stream .false.
+#
+# immobile ions (a background equal to the initial electron charge)
+#moving_ions .false.
+#atomic_weight 1.0
+#atomic_number 1.0
+#ionization_state 1.0
+#
+# particle shape (Gaussian smoothing half-widths, cells): 0 = none
+#ax 0.0
+#ay 0.0
+#
+# driver (e0 = 0 switches it off; modes also selects the mode
+# written to results/es_mode.dat)
+#e0 0.01
+#modes 7
+#omega0 1.221
+#w0 12.0
+#
+# output every Delta_t_diag: EMF/ (E1, E2), e-CURRENT/ (rho),
+# results/phase_x_px_ele_*.bin (x-vx phase space) when phase_space
+#Delta_t_diag 10.
+#phase_space .true.
+#phase_pmax 14.
+#phase_np 200
+#
+# particle buffer per tile, as a multiple of the initial maximum
+#tile_density 1.5
+end

@@ -72,13 +72,14 @@ cd examples/es-plasma-wave
 ./run.sh                                    # driven wave, 2 ranks, into ./run
 ./run.sh --gpu                              # the same on 1 GPU
 ./run.sh 2 run_ts input_deck_two_stream     # two-stream instability
+./run.sh 2 run_g input_deck_gaussian_driver_kld035   # Gaussian driver, k lambda_De = 0.35
 python3 plot_es.py run                      # run/es_summary.png
 python3 plot_es.py run --time 150           # snapshots at t = 150
 ```
 
 The `run.sh` script must be executable; if it isn't, run `chmod +x run.sh`.
 
-## The two decks
+## The decks
 
 - **`input_deck_driven_wave`**: a 256 × 64 grid with 128 electrons per cell
   (2.1 M electrons) and λ_De = 2 dx, run to t = 200 (about 1.5 minutes on 2
@@ -91,6 +92,21 @@ The `run.sh` script must be executable; if it isn't, run `chmod +x run.sh`.
   rises above the thermal noise.
 - **`input_deck_two_stream`**: two cold beams at ±3.12 dx ω_pe. The fastest
   mode, k v0 = 0.612, has a cold-beam growth rate γ = 0.354.
+
+- **`input_deck_gaussian_driver_kld035`**: a Gaussian driver (w0 = 12) on a
+  256 × 128 grid with 256 electrons per cell (8.4 M electrons), run to
+  t = 200 (about 6.5 minutes on 2 CPU cores).
+  - The driver is at mode 7 with λ_De = 2.0372 dx, so kλ_De = 0.350, and
+    on resonance at ω0 = 1.221. Kinetic theory gives
+    ω = 1.2210 − 0.0343i, a phase velocity of 3.49 v_te, and
+    |E_self/E_drive| = 11.7.
+  - With e0 = 0.01, the wave is confined to the driver's Gaussian profile.
+    The y-averaged mode (ky = 0) sees the averaged drive, 0.166 e0. That
+    mode grows past the linear steady state: 0.023 against 0.019 at
+    t > 120. At the center of the beam, the trapping frequency √(kE) ≈ 0.13
+    is four times the Landau rate.
+  - For a linear response, keep the wave below E = γ²/k = 0.007
+    (e0 ≤ 5·10⁻⁴), with more particles per cell.
 
 ## Tests
 
