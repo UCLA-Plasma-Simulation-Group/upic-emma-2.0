@@ -6,6 +6,8 @@ EMF/EandB*.h5, results/phase_x_px_ele_*.bin) and writes es_summary.png:
 
   (a) amplitude of the diagnostic mode (k = 2 pi modes/nx, ky = 0) of E_x
       against time, with linear theory:
+        pulsed driver (#t_drive > 0): linear Landau damping of the free wave
+            after the driver stops, and the fitted frequency and decay rate
         driven wave (e0 > 0): steady-state response |E_self| = |1/eps - 1|
             times the drive of that mode (e0 times the y-average of the
             transverse profile), eps(k, omega0) the kinetic (Maxwellian)
@@ -78,6 +80,8 @@ def main():
     vt, v0 = float(deck['ptx']), float(deck['px0'])
     e0, modes = float(deck.get('e0', 0)), int(deck.get('modes', 0))
     omega0, w0 = float(deck.get('omega0', 0)), float(deck.get('w0', 0))
+    t_drive = float(deck.get('t_drive', 0))
+    pulsed = (e0 != 0) and (t_drive > 0)
 
     mo = np.loadtxt(os.path.join(run, 'results', 'es_mode.dat'))
     with open(os.path.join(run, 'results', 'es_mode.dat')) as f:
@@ -97,7 +101,28 @@ def main():
     yy = np.arange(ny) * dy
     gbar = np.mean(np.exp(-((yy - 0.5 * ny * dy) / w0)**2)) if w0 > 0 else 1.0
     edrv = e0 * gbar
-    if e0 != 0 and modes == m:
+    decay = None
+    if pulsed and modes == m and vt > 0:
+        lt = langmuir(k, vt, omega0)
+        root = lt[0] if lt is not None else None
+        # free oscillation after the driver stops: decay rate from |E_k|,
+        # frequency from the phase of E_k (E_k ~ exp(-i omega t))
+        a0i = np.argmax(t >= t_drive + 1.0)
+        span = 40.0 if root is None else min(3.0 / abs(root.imag), 0.5 * (t[-1] - t[a0i]))
+        w = (t >= t[a0i]) & (t <= t[a0i] + span)
+        g = np.polyfit(t[w], np.log(amp[w]), 1)[0]
+        om = -np.polyfit(t[w], np.unwrap(np.angle(ek[w])), 1)[0]
+        print(f'driver on for t < {t_drive:g} (e0 = {e0:g}); free oscillation fitted over '
+              f't = {t[w][0]:.0f} to {t[w][-1]:.0f}: omega = {om:.4f}, gamma = {g:.4f}')
+        if root is not None:
+            print(f'kinetic theory (linear Landau damping): omega = {root.real:.4f}, '
+                  f'gamma = {root.imag:.4f}')
+            decay = (t[a0i], amp[a0i], root.imag)
+        amax = amp.max()
+        print(f'largest mode amplitude {amax:.3g} at t = {t[np.argmax(amp)]:.1f}; trapping '
+              f'frequency sqrt(k E) = {np.sqrt(k * amax):.3f}' +
+              (f' (|gamma_L| = {abs(root.imag):.3f})' if root is not None else ''))
+    if e0 != 0 and modes == m and not pulsed:
         lt = langmuir(k, vt, omega0) if vt > 0 else None
         if vt == 0:
             r = 1 / (omega0**2 - 1)
@@ -156,6 +181,12 @@ def main():
         ax.axhline(theory[1], color='k', ls='--', lw=1, label=theory[0])
         ax.axhline(abs(edrv), color='0.5', ls=':', lw=1,
                    label='driver (mode ky = 0)')
+    if decay:
+        tt = np.linspace(decay[0], t[-1], 100)
+        ax.semilogy(tt, decay[1] * np.exp(decay[2] * (tt - decay[0])), 'k--', lw=1,
+                    label=f'linear Landau damping, $\\gamma$ = {decay[2]:.4f}')
+        ax.set_ylim(max(amp[t > 1].min() / 3, amp.max() * 1e-4), amp.max() * 3)
+        ax.axvspan(0, t_drive, color='0.85', lw=0, label=f'driver on (t < {t_drive:g})')
     if growth:
         j = np.argmax(amp > amp.max() / 30)
         tt = np.linspace(0, t[j] + 5, 50)
@@ -206,6 +237,8 @@ def main():
     if e0 != 0:
         title += (f'driver e0 = {e0:g}, mode {modes}, $\\omega_0$ = {omega0:g}, '
                   f'w0 = {w0:g}')
+        if pulsed:
+            title += f', on for t < {t_drive:g}'
     elif flag(deck, 'counter_stream'):
         title += f'two-stream, beams $\\pm${v0:g}'
     else:

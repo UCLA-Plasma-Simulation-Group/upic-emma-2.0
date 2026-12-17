@@ -148,6 +148,8 @@ module input
         integer, public          :: modes = 0
         !> \#w0: transverse 1/e half-width of the upic-es driver in dx (0 = uniform in y).
         real, public             :: w0 = 0.
+        !> \#t_drive: the upic-es driver is on for 0 <= t < t_drive (<= 0: the whole run).
+        real, public             :: t_drive = 0.
         !> \#counter_stream: upic-es loads half of the electrons with drift +(px0,py0,pz0)
         !> and half with the opposite drift (two-stream set-up).
         logical, public          :: counter_stream = .false.
@@ -321,6 +323,8 @@ module input
 				modes = get_integer(str(istr+1:))
 			case ('#w0')
 				w0 = get_real(str(istr+1:))
+			case ('#t_drive')
+				t_drive = get_real(str(istr+1:))
 			case ('#counter_stream')
 				counter_stream = get_logical(str(istr+1:))
 

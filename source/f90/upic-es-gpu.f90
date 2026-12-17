@@ -27,7 +27,7 @@
       !> Driver: E_x(x,y,t) = e0*exp(-((y - Ly/2)/w0)**2)*sin(k x - omega0 t),
       !> k = 2 pi modes/(nx dx), added to the self-consistent field before
       !> each push (\#e0, \#modes, \#omega0, \#w0; w0 <= 0 gives a uniform
-      !> profile in y).
+      !> profile in y), for t < \#t_drive (the whole run if t_drive <= 0).
       !>
       !> Time step (n = 1 .. nloop, t = (n-1)*dt):
       !>  1. deposit the charge (mppost2), add guard cells
@@ -77,7 +77,7 @@
       real :: vtx, vty, vtz, vtxi, vtyi, vtzi
       real :: we = 0., wke = 0., wki = 0.
       real :: pmax_ps
-      double precision :: wt8
+      double precision :: wt8, drv
       double precision, dimension(8) :: wtot, work
       complex :: ek, rk
       logical :: movion, store_cond
@@ -200,6 +200,8 @@
          if (e0 /= 0.) write (*,'(a,es11.3,a,i5,a,f9.5,a,f9.5,a,f9.3)')  &
      &'  driver: e0 = ', e0, ', modes = ', modes, ', k = ', ak,           &
      &', omega0 = ', omega0, ', w0 = ', w0
+         if ((e0 /= 0.) .and. (t_drive > 0.)) write (*,'(a,f10.3)')      &
+     &'  driver on for t < ', t_drive
          write (*,'(a,i5,a,f9.5,a,f9.5)') '  diagnostic mode ', imode,   &
      &': k = ', 6.2831853*imode/nx, ', k lambda_De = ',                   &
      &6.2831853*imode/nx*vtx
@@ -412,7 +414,8 @@
       endif
 !
 ! driver, then push and sort
-      if (e0 /= 0.) then
+      if ((e0 /= 0.) .and. ((t_drive <= 0.) .or.                         &
+     &    (real(ntime)*dt < t_drive))) then
          call cgpu_es_driver(g_fxyze,nx,nyp,noff,nxe,delta(1),delta(2),  &
      &e0,ak,real(cos(dble(omega0)*dble(ntime)*dble(dt))),                 &
      &real(sin(dble(omega0)*dble(ntime)*dble(dt))),yc,w0)
@@ -444,10 +447,13 @@
       wtot(6) = real(rk); wtot(7) = aimag(rk)
       call PPDSUM(wtot,work,8)
       if (kstrt==1) then
+         drv = 0.d0
+         if ((t_drive <= 0.) .or. (real(ntime)*dt < t_drive))             &
+     &      drv = e0*sin(-dble(omega0)*dble(ntime)*dble(dt))
          wt8 = wtot(1) + wtot(2) + wtot(3)
          write (uen,'(5es16.8)') phtime, wtot(1), wtot(2), wtot(3), wt8
          write (umo,'(6es16.8)') phtime, wtot(4), wtot(5), wtot(6),       &
-     &wtot(7), e0*sin(-dble(omega0)*dble(ntime)*dble(dt))
+     &wtot(7), drv
       endif
       phtime = phtime + dt
       enddo

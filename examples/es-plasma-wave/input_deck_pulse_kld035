@@ -1,0 +1,81 @@
+#######################################################################
+##                                                                   ##
+##   upic-es EXAMPLE : SHORT STRONG DRIVE AT k lambda_De = 0.35      ##
+##                                                                   ##
+#######################################################################
+#
+# The deck input_deck_gaussian_driver_kld035 with a short, strong drive:
+# e0 = 1.0 on resonance (omega0 = 1.221) for t < 6 (#t_drive 6.0), then
+# the wave is free, to t = 200.  Linear theory (kinetic, Maxwellian):
+#     omega = 1.2210 - 0.0343 i,  k lambda_De = 0.350
+# The drive puts the wave far into the nonlinear regime (local amplitude
+# about 0.5 at y = Ly/2; trapping frequency sqrt(k E) = 0.3, ten times
+# the Landau rate) and heats the electrons (the driver does work equal to
+# 7% of the thermal energy).  The y-averaged mode first damps at about
+# the Landau rate (t = 7..25: gamma = -0.039), then the trapped electrons
+# stop the damping (t > 60: gamma = -0.003); the frequency is shifted
+# down (1.16 then 1.14).  The wave packet also spreads in y (thermal
+# group velocity 3 v_te^2 k_y/omega): at t = 200 the wave sits near
+# y = 0 = Ly (periodic) and has damped at y = Ly/2.
+# Dumps every 2: plot_es.py run --time 20 shows the trapped electrons.
+#
+# Units of upic-es: length in cells along x (dx = 1), time in
+# 1/omega_pe (box-averaged density), velocity in dx*omega_pe, so
+# ptx = lambda_De/dx, field in m omega_pe^2 dx / e.
+#
+# Only lines of the form "#keyword value" are read.
+#
+#N_threads 4
+#
+# grid: nx, ny cells (even); dy = Delta_y in units of dx (dx = 1)
+#nx 256
+#ny 128
+#Delta_y 1.0
+#
+# time step and end, in 1/omega_pe
+#dt 0.1
+#t_end 200.
+#
+# particles: NpicX*NpicY electrons per cell on average
+#NpicX 16
+#NpicY 16
+#density_x 1.0
+#density_y 1.0
+#
+# Maxwellian, thermal velocity = lambda_De/dx; no drift
+#ptx 2.0372
+#pty 2.0372
+#ptz 2.0372
+#px0 0.0
+#py0 0.0
+#pz0 0.0
+#counter_stream .false.
+#
+# immobile ions (a background equal to the initial electron charge)
+#moving_ions .false.
+#atomic_weight 1.0
+#atomic_number 1.0
+#ionization_state 1.0
+#
+# particle shape (Gaussian smoothing half-widths, cells): 0 = none
+#ax 0.0
+#ay 0.0
+#
+# driver (e0 = 0 switches it off; modes also selects the mode
+# written to results/es_mode.dat); on for t < t_drive
+#e0 1.0
+#modes 7
+#omega0 1.221
+#w0 12.0
+#
+# output every Delta_t_diag: EMF/ (E1, E2), e-CURRENT/ (rho),
+# results/phase_x_px_ele_*.bin (x-vx phase space) when phase_space
+#Delta_t_diag 2.
+#phase_space .true.
+#phase_pmax 14.
+#phase_np 200
+#
+# particle buffer per tile, as a multiple of the initial maximum
+#tile_density 1.5
+#t_drive 6.0
+end

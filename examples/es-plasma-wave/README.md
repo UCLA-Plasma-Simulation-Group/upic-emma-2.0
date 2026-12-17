@@ -44,6 +44,7 @@ The driver is added to the self-consistent field before every push. The
 | `#modes` | mode number along x. This mode (kx, ky = 0) of E_x and of the charge density is written to `results/es_mode.dat` every step, with or without a driver |
 | `#omega0` | driver frequency, in ω_pe |
 | `#w0` | 1/e half-width of the transverse profile, in dx; 0 = uniform in y |
+| `#t_drive` | the driver is on for 0 ≤ t < t_drive; 0 (default) = the whole run |
 
 Other ES keywords: `#dt` (the time step), and `#counter_stream .true.`, which
 gives half of the electrons the drift +(px0,py0,pz0) and half the opposite drift
@@ -73,6 +74,7 @@ cd examples/es-plasma-wave
 ./run.sh --gpu                              # the same on 1 GPU
 ./run.sh 2 run_ts input_deck_two_stream     # two-stream instability
 ./run.sh 2 run_g input_deck_gaussian_driver_kld035   # Gaussian driver, k lambda_De = 0.35
+./run.sh 2 run_p input_deck_pulse_kld035             # short strong drive, then free damping
 python3 plot_es.py run                      # run/es_summary.png
 python3 plot_es.py run --time 150           # snapshots at t = 150
 ```
@@ -107,6 +109,23 @@ The `run.sh` script must be executable; if it isn't, run `chmod +x run.sh`.
     is four times the Landau rate.
   - For a linear response, keep the wave below E = γ²/k = 0.007
     (e0 ≤ 5·10⁻⁴), with more particles per cell.
+
+- **`input_deck_pulse_kld035`**: the same plasma, with e0 = 1.0 on
+  resonance for t < 6 only (`#t_drive 6.0`), then a free wave to t = 200
+  (about 7 minutes on 2 CPU cores; dumps every 2).
+  - The drive is far into the nonlinear regime. The local amplitude is
+    about 0.5 at the beam center, giving a trapping frequency of 0.3,
+    ten times the Landau rate. The driver's work heats the electrons by
+    7% of their thermal energy.
+  - The y-averaged mode first damps at about the Landau rate
+    (γ = −0.039 for t = 7–25; theory −0.034). The trapped electrons then
+    stop the damping (γ = −0.003 for t > 60), and the frequency shifts down
+    to 1.16 and then 1.14 (theory 1.221).
+  - The wave packet spreads in y at the thermal group velocity
+    3v_te²k_y/ω. By t = 200 it has damped at the beam center but survives
+    near y = 0 = L_y.
+  - `plot_es.py` fits the free decay and draws the Landau rate when
+    `#t_drive` > 0. Use `--time 20` to see the trapped electrons.
 
 ## Tests
 
