@@ -39,11 +39,12 @@ These figures are extrapolated from a scaled-down run (w0 = 4 λ0) on this
 machine. Grid operations cost about 2.6 core-µs per cell per step, and the
 ions about 40 ns per ion per step.
 
-- **Time step.** With PML boundaries, `setup_pml` divides dt by
-  σ_m = 0.8(n+1) = 3.6, so dt = 0.0175 (about 115 steps per laser period)
-  instead of the Courant limit 0.063. The full run takes 955 k steps.
-- **CPU time.** About 22,000 core-hours, roughly 44 h on 512 cores. At the
-  Courant-limited dt it would be about 6,200 core-hours.
+- **Time step.** dt = 0.063 (0.9 of the Courant limit, about 31 steps per
+  laser period). The full run takes about 265 k steps. This needs the PML
+  time-step fix in `modmpfieldpml2.f90` (patch 0010): before it, `setup_pml`
+  divided dt by σ_m = 0.8(n+1) = 3.6, giving dt = 0.0175 and 955 k steps.
+- **CPU time.** About 6,100 core-hours, roughly 12 h on 512 cores (about
+  22,000 core-hours without the PML fix).
 - **Memory.** About 40 GB in total.
 - **MPI layout.** The decomposition is in y, so use at most ny = 640 ranks,
   with OpenMP threads for the remaining cores.

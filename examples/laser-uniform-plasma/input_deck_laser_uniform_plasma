@@ -37,7 +37,8 @@
 #             N = emulate an N-th order finite-difference Yee scheme
 #             (N even)
 # cfl       : time step as a fraction of the stability limit.  With
-#             absorbing (PML) boundaries the code reduces dt further.
+#             PML boundaries dt is also kept <= 1/sigma_PML
+#             (no change at these cell sizes).
 #
 #N_threads 4
 #

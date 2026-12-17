@@ -119,8 +119,11 @@ module modmpfieldpml2
 		sigma_m = 0.8 * real(n_cond_PML + 1) / ci
 ! More general formula for getting R=10^-15 in theory at normal incidence
 		!sigma_m = 15.*log(10.)*real(n_cond_PML + 1) / (2.*ci*L_PML)
-! Modify the time step
-		dt = min(dt,dt/sigma_m)
+! Resolve the damping time of the PML: sigma_m*dt <= 1 (the damping is
+! applied implicitly, f/(1 + sigma dt), so this is for accuracy, not
+! stability).  This was dt = min(dt,dt/sigma_m), which mixes units and cut
+! dt by sigma_m (3.6 for n_cond_PML = 3.5) in every run with a PML.
+		dt = min(dt,1./sigma_m)
 ! Setup PML conductivity
         allocate(sigma(2,nxe,nypmx))
         call setup_sigma(sigma,ax,ay,dt,x,yp,delta,sigma_m,L_PML,n_cond_PML,&
