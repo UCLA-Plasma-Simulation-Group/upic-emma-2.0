@@ -3,12 +3,12 @@
 #   ./run.sh [--gpu|--kokkos] [MPI ranks] [run folder] [deck]
 #   defaults: 2 ranks, ./run, input_deck_driven_wave
 #   e.g.      ./run.sh 4
-#             ./run.sh 2 run_ts input_deck_two_stream
+#             ./run.sh 2 run_p input_deck_pulse_kld035
 #   --gpu     run on GPUs: one MPI rank per GPU, default 1 rank,
 #             executable ../../upic-es-gpu
 #   --kokkos  the same with ../../upic-es-kokkos
 #   e.g.      ./run.sh --gpu
-#             ./run.sh --gpu 1 run_ts input_deck_two_stream
+#             ./run.sh --gpu 1 run_p input_deck_pulse_kld035
 # The ranks must divide ny (GPU version) and be at most ny.  The
 # executable is ../../upic-es (top of the repository) unless UPIC_ES
 # points elsewhere.

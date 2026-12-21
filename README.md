@@ -43,8 +43,10 @@ E_x = e0 exp(−((y − Ly/2)/w0)²) sin(kx − ω0 t) can drive plasma waves:
     make -f makefile-gpu upic-es-gpu          # GPU (double precision)
     make -f makefile-kokkos upic-es-kokkos    # Kokkos (single precision; PRECISION=double)
 
-See `examples/es-plasma-wave/README.md` for the units, the keywords, the
-examples (a driven plasma wave and the two-stream instability) and the tests.
+See `examples/es-plasma-wave/README.md` for the units, the keywords and the
+tests. The examples are `examples/es-plasma-wave` (driven plasma waves),
+`examples/es-two-stream` (two-stream instability) and
+`examples/es-landau-damping` (linear Landau damping).
 
 ## FFT
 

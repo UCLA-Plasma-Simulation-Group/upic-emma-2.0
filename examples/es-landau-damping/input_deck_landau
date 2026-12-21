@@ -1,0 +1,64 @@
+#######################################################################
+##                                                                   ##
+##   upic-es EXAMPLE : LINEAR LANDAU DAMPING, k lambda_De = 0.5      ##
+##                                                                   ##
+#######################################################################
+#
+# A short, weak driver (t < 4) at the Langmuir frequency starts a plasma
+# wave with mode 5 of nx = 128, k = 0.2454, k lambda_De = 0.500; the wave
+# is then free and Landau damps.  Linear kinetic theory (Maxwellian):
+#     omega = 1.4157 - 0.1534 i
+# The wave stays linear: its trapping frequency sqrt(k E) is 0.06 at the
+# peak (E = 0.014), well below the damping rate.
+# run.sh runs this deck twice, with the driver and with e0 = 0, and
+# plot_landau.py subtracts the second run, which has the same random
+# numbers, so that the thermal noise (E about 0.002) cancels.
+#
+# Units of upic-es: length in cells along x (dx = 1), time in
+# 1/omega_pe, velocity in dx*omega_pe, so ptx = lambda_De/dx, field in
+# m omega_pe^2 dx / e.  Only lines of the form "#keyword value" are read.
+#
+#N_threads 4
+#
+# grid, time step and end
+#nx 128
+#ny 32
+#Delta_y 1.0
+#dt 0.1
+#t_end 30.
+#
+# 1024 electrons per cell, Maxwellian, no drift
+#NpicX 32
+#NpicY 32
+#density_x 1.0
+#density_y 1.0
+#ptx 2.0372
+#pty 2.0372
+#ptz 2.0372
+#px0 0.0
+#py0 0.0
+#pz0 0.0
+#counter_stream .false.
+#
+# immobile ions
+#moving_ions .false.
+#atomic_weight 1.0
+#atomic_number 1.0
+#ionization_state 1.0
+#
+# no particle smoothing
+#ax 0.0
+#ay 0.0
+#
+# driver, uniform in y, on for t < t_drive
+#e0 0.01
+#modes 5
+#omega0 1.4157
+#w0 0.0
+#t_drive 4.0
+#
+# output
+#Delta_t_diag 10.
+#phase_space .false.
+#tile_density 1.5
+end

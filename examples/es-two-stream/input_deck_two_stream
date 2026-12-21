@@ -12,14 +12,14 @@
 # growth rate gamma = 1/(2 sqrt 2) = 0.354.  Mode 4 of nx = 128,
 # k = 0.196, sits at the maximum.  No driver (e0 = 0).
 #
-# Units: see input_deck_driven_wave.
+# Units: see ../es-plasma-wave/README.md.
 #
 #N_threads 4
 #nx 128
 #ny 32
 #Delta_y 1.0
 #dt 0.1
-#t_end 80.
+#t_end 60.
 #NpicX 16
 #NpicY 4
 #density_x 1.0
@@ -41,7 +41,7 @@
 #modes 4
 #omega0 0.0
 #w0 0.0
-#Delta_t_diag 5.
+#Delta_t_diag 2.
 #phase_space .true.
 #phase_pmax 8.
 #phase_np 200

@@ -74,7 +74,6 @@ cd examples/es-plasma-wave
 ./run.sh                                    # driven wave, 2 ranks, into ./run
 ./run.sh --gpu                              # the same on 1 GPU
 ./run.sh --kokkos                           # the same with upic-es-kokkos
-./run.sh 2 run_ts input_deck_two_stream     # two-stream instability
 ./run.sh 2 run_g input_deck_gaussian_driver_kld035   # Gaussian driver, k lambda_De = 0.35
 ./run.sh 2 run_p input_deck_pulse_kld035             # short strong drive, then free damping
 python3 plot_es.py run                      # run/es_summary.png
@@ -85,6 +84,9 @@ The `run.sh` script must be executable; if it isn't, run `chmod +x run.sh`.
 
 ## The decks
 
+The two-stream instability and linear Landau damping have their own folders,
+`examples/es-two-stream` and `examples/es-landau-damping`.
+
 - **`input_deck_driven_wave`**: a 256 × 64 grid with 128 electrons per cell
   (2.1 M electrons) and λ_De = 2 dx, run to t = 200 (about 1.5 minutes on 2
   CPU cores). A driver at mode 6 (kλ_De = 0.295) with e0 = 0.01, ω0 = 1.15 and
@@ -94,9 +96,6 @@ The `run.sh` script must be executable; if it isn't, run `chmod +x run.sh`.
   shows trapped electrons at the phase velocity ω0/k = 7.8. For a linear
   response, use e0 ≤ 0.0005 and more particles per cell, so that the wave
   rises above the thermal noise.
-- **`input_deck_two_stream`**: two cold beams at ±3.12 dx ω_pe. The fastest
-  mode, k v0 = 0.612, has a cold-beam growth rate γ = 0.354.
-
 - **`input_deck_gaussian_driver_kld035`**: a Gaussian driver (w0 = 12) on a
   256 × 128 grid with 256 electrons per cell (8.4 M electrons), run to
   t = 200 (about 6.5 minutes on 2 CPU cores).
