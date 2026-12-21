@@ -221,12 +221,12 @@ $(OBJ_DIR)fftw2.o : $(SRC_PATH_C)fftw2.c | $(OBJ_DIR)
 # tests #
 #########
 # test_gpu compares every GPU routine with the CPU routine it replaces
-TESTOBJS = $(OBJ_DIR)test_util.o $(OBJ_DIR)test_gpu.o $(F90OBJS) $(F77OBJS) $(OBJ_DIR)dtimer.o
+TESTOBJS = $(OBJ_DIR)test_util.o $(OBJ_DIR)test_gpu.o $(OBJ_DIR)modmpespush2.o $(F90OBJS) $(F77OBJS) $(OBJ_DIR)dtimer.o
 
 $(OBJ_DIR)test_util.o : $(SRC_PATH_TST)test_util.f90 | $(OBJ_DIR)
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -o $@ -c $<
 
-$(OBJ_DIR)test_gpu.o : $(SRC_PATH_TST)test_gpu.f90 $(OBJ_DIR)test_util.o $(F90OBJS)
+$(OBJ_DIR)test_gpu.o : $(SRC_PATH_TST)test_gpu.f90 $(OBJ_DIR)test_util.o $(OBJ_DIR)modmpespush2.o $(F90OBJS)
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -o $@ -c $<
 
 test_gpu_emu : $(TESTOBJS) $(EMUOBJS)

@@ -27,6 +27,8 @@
   gpu2ppdeposit2l<DEP_RMJ>     PPGRMJPPOST2L  (mpgrmjpost2)
   gpupppfnd2l + gpupppmov2l + nciscan2 + gpupppbuf2l   PPPORDER2LA
   gpupppord2l                  PPPORDER2LB
+  gpuppgppush2l                mpespushf2 (upic-es, electrostatic push)
+  gpu_es_driver                es_driver_add (upic-es driver field)
 ---------------------------------------------------------------------*/
 #include "kkdefs.h"
 
@@ -1095,6 +1097,128 @@ KOKKOS_INLINE_FUNCTION void gpupppord2l(const kk_team &team, char *kk_shm,
    return;
 }
 
+/*--------------------------------------------------------------------*/
+KOKKOS_INLINE_FUNCTION void gpuppgppush2l(const kk_team &team, char *kk_shm,
+                              real_t ppart[], const real_t fxy[],
+                              const int kpic[], int noff, int nyp,
+                              real_t qbm, real_t dt, real_t ek[],
+                              int idimp, int nppmx, int nx, int ny,
+                              int mx, int my, int nxv, int nypmx,
+                              int mx1, int mxyp1, real_t dlx,
+                              real_t dly) {
+/* electrostatic leap-frog push of one tile per block (upic-es),     */
+/* linear interpolation of fxy(1:2); vz is not changed.  Energy of    */
+/* tile k is returned in ek[k]:                                       */
+/* sum(0.125*((vx+vx')**2 + (vy+vy')**2) + 0.5*vz**2).                */
+/* Particles leaving the tile are moved by gpupppfnd2l and friends.   */
+   int noffp, moffp, npoff, nppp, mxv, i, j, k, ii, nn, mm, mnoff;
+   real_t qtm, dxp, dyp, amx, amy, fx, fy, vx, vy, vz, xx, yy;
+   double sum1;
+   real_t *sfxy;
+   double *sred;
+   double *shm = (double *) kk_shm;
+   mxv = mx + 1;
+/* shared memory: team.team_size() doubles for the energy sum, then E_x, E_y */
+   sred = shm;
+   sfxy = (real_t *) &shm[team.team_size()];
+   qtm = qbm*dt;
+   sum1 = 0.0;
+   k = team.league_rank();
+   if (k < mxyp1) {
+      noffp = k/mx1;
+      moffp = my*noffp;
+      noffp = mx*(k - mx1*noffp);
+      nppp = kpic[k];
+      mnoff = moffp + noff;
+      npoff = idimp*nppmx*k;
+      nn = (mx < nx-noffp ? mx : nx-noffp) + 1;
+      mm = (my < nyp-moffp ? my : nyp-moffp) + 1;
+      ii = team.team_rank();
+      while (ii < mxv*(my+1)) {
+         j = ii/mxv;
+         i = ii - mxv*j;
+         if ((i < nn) && (j < mm)) {
+            sfxy[2*ii]   = fxy[3*(i+noffp+nxv*(j+moffp))];
+            sfxy[1+2*ii] = fxy[1+3*(i+noffp+nxv*(j+moffp))];
+         }
+         ii += team.team_size();
+      }
+   }
+   team.team_barrier();
+   if (k < mxyp1) {
+      j = team.team_rank();
+      while (j < nppp) {
+         xx = ppart[j+npoff];
+         yy = ppart[j+nppmx+npoff];
+         nn = 1 + (int) floor(xx/dlx);
+         mm = 1 + (int) floor(yy/dly);
+         dxp = (xx - (real_t) (nn-1)*dlx)/dlx;
+         dyp = (yy - (real_t) (mm-1)*dly)/dly;
+         nn = nn - 1 - noffp;
+         mm = mm - 1 - mnoff;
+/* keep the cell inside the tile (see gpuppgbppush23l); dxp, dyp are   */
+/* in units of the cell size here                                     */
+         if (nn > mx-1) { nn = mx - 1; dxp += RL(1.0); }
+         else if (nn < 0) { nn = 0; dxp -= RL(1.0); }
+         if (mm > my-1) { mm = my - 1; dyp += RL(1.0); }
+         else if (mm < 0) { mm = 0; dyp -= RL(1.0); }
+         amx = RL(1.0) - dxp;
+         amy = RL(1.0) - dyp;
+         ii = 2*(nn + mxv*mm);
+         fx = amy*(amx*sfxy[ii] + dxp*sfxy[ii+2])
+            + dyp*(amx*sfxy[ii+2*mxv] + dxp*sfxy[ii+2*mxv+2]);
+         fy = amy*(amx*sfxy[ii+1] + dxp*sfxy[ii+3])
+            + dyp*(amx*sfxy[ii+2*mxv+1] + dxp*sfxy[ii+2*mxv+3]);
+         vx = ppart[j+2*nppmx+npoff];
+         vy = ppart[j+3*nppmx+npoff];
+         vz = ppart[j+4*nppmx+npoff];
+         fx = vx + qtm*fx;
+         fy = vy + qtm*fy;
+         sum1 += 0.25*((double) (vx + fx)*(double) (vx + fx)
+                     + (double) (vy + fy)*(double) (vy + fy))
+                 + (double) vz*(double) vz;
+         ppart[j+2*nppmx+npoff] = fx;
+         ppart[j+3*nppmx+npoff] = fy;
+         ppart[j+npoff] = xx + fx*dt;
+         ppart[j+nppmx+npoff] = yy + fy*dt;
+         j += team.team_size();
+      }
+   }
+   sum1 = block_sum(team,sum1,sred);
+   if ((k < mxyp1) && (team.team_rank()==0)) {
+      ek[k] = RL(0.5)*sum1;
+   }
+   return;
+}
+
+/*--------------------------------------------------------------------*/
+KOKKOS_INLINE_FUNCTION void gpu_es_driver(const kk_team &team, char *kk_shm,
+                              real_t fxy[], int nx, int nyp, int noff,
+                              int nxv, real_t dlx, real_t dly, real_t e0,
+                              real_t ak, real_t cwt, real_t swt,
+                              real_t yc, real_t w0) {
+/* adds e0*g(y)*sin(k x - omega0 t) to E_x at the grid points          */
+/* i = 0..nx, j = 0..nyp (guard cells included), g = exp(-((y-yc)/w0)**2) */
+/* (1 if w0 <= 0); cwt, swt = cos and sin of omega0 t                 */
+   int n, i, j, ntot;
+   real_t g, ph, y;
+   ntot = (nx + 1)*(nyp + 1);
+   n = team.team_rank() + team.team_size()*team.league_rank();
+   while (n < ntot) {
+      j = n/(nx + 1);
+      i = n - (nx + 1)*j;
+      g = RL(1.0);
+      if (w0 > RL(0.0)) {
+         y = ((real_t) (noff + j)*dly - yc)/w0;
+         g = exp(-y*y);
+      }
+      ph = ak*(real_t) i*dlx;
+      fxy[3*(i + nxv*j)] += e0*g*(sin(ph)*cwt - cos(ph)*swt);
+      n += team.team_size()*team.league_size();
+   }
+   return;
+}
+
 /*====================================================================*/
 /* host functions, called from Fortran through iso_c_binding          */
 /*====================================================================*/
@@ -1291,4 +1415,42 @@ extern "C" void gpu_ppart_copyout(real_t *ppart, const real_t *g_ppart,
       }
    }
    free(t);
+}
+
+/*--------------------------------------------------------------------*/
+extern "C" void cgpuppgppush2l(real_t *ppart, real_t *fxy, int *kpic,
+                               int noff, int nyp, real_t qbm, real_t dt,
+                               real_t *ek, int idimp, int nppmx, int nx,
+                               int ny, int mx, int my, int nxv,
+                               int nypmx, int mx1, int mxyp1,
+                               real_t dlx, real_t dly) {
+/* electrostatic push of upic-es; ek(mxyp1) receives the kinetic      */
+/* energy of each tile                                                */
+   dim3 dimBlock(nblock_size);
+   dim3 dimGrid;
+   size_t ns;
+   tile_grid(mxyp1,&dimGrid);
+   ns = 2*(mx+1)*(my+1)*sizeof(real_t) + nblock_size*sizeof(double);
+   kk_launch("gpuppgppush2l",dimGrid,dimBlock,ns,
+      KOKKOS_LAMBDA(const kk_team &team, char *kk_shm) {
+      gpuppgppush2l(team,kk_shm,ppart,fxy,kpic,noff,nyp,qbm,dt,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,dlx,dly);
+   });
+   return;
+}
+
+/*--------------------------------------------------------------------*/
+extern "C" void cgpu_es_driver(real_t *fxy, int nx, int nyp, int noff,
+                               int nxv, real_t dlx, real_t dly,
+                               real_t e0, real_t ak, real_t cwt,
+                               real_t swt, real_t yc, real_t w0) {
+/* driver field of upic-es, added to E_x on the device                */
+   dim3 dimBlock(nblock_size);
+   int nb = ((nx + 1)*(nyp + 1) - 1)/nblock_size + 1;
+   if (nb > maxgsx) nb = maxgsx;
+   dim3 dimGrid(nb);
+   kk_launch("gpu_es_driver",dimGrid,dimBlock,0,
+      KOKKOS_LAMBDA(const kk_team &team, char *kk_shm) {
+      gpu_es_driver(team,kk_shm,fxy,nx,nyp,noff,nxv,dlx,dly,e0,ak,cwt,swt,yc,w0);
+   });
+   return;
 }

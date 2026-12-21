@@ -8,6 +8,7 @@
 ##  The Fortran is the same as for makefile-gpu.                   ##
 ##                                                                 ##
 ##  make -f makefile-kokkos             builds upic-emma-kokkos     ##
+##  make -f makefile-kokkos upic-es-kokkos   the electrostatic code ##
 ##  make -f makefile-kokkos test        builds and runs the kernel  ##
 ##                                      tests (test_gpu_kokkos)     ##
 ##                                                                 ##
@@ -58,12 +59,36 @@ ifeq ($(PRECISION),single)
 REALOPTS =
 PRECOPTS = -DGPU_SINGLE
 FFTWLIB = -lfftw3f
+FFTWPREC = -DUPIC_SINGLE
 OBJ_DIR := $(OBJ_DIR)-single/
 else
 REALOPTS = -fdefault-real-8 -fdefault-double-8
 PRECOPTS =
 FFTWLIB = -lfftw3
+FFTWPREC =
 OBJ_DIR := $(OBJ_DIR)/
+endif
+
+############
+# host FFT #
+############
+# FFT = fftw     host FFT stages with FFTW 3 (source/c/fftw2.c), any even
+#                nx, ny; the default
+# FFT = builtin  the original radix-2 stages (source/f77/libmpfft2x.f),
+#                powers of two only, no FFTW needed
+# FFTW_DIR: where FFTW 3 is installed (include/ and lib/), if not in a
+# standard place
+FFT ?= fftw
+FFTW_DIR ?=
+comma := ,
+FFTW_INC = $(if $(FFTW_DIR),-I$(FFTW_DIR)/include)
+FFTW_LDIR = $(if $(FFTW_DIR),-L$(FFTW_DIR)/lib -Wl$(comma)-rpath$(comma)$(FFTW_DIR)/lib)
+ifeq ($(FFT),builtin)
+HOSTFFT = libmpfft2x
+HOSTFFTLIB =
+else
+HOSTFFT = fftw2
+HOSTFFTLIB = $(FFTW_LDIR) $(FFTWLIB)
 endif
 
 #################
@@ -127,9 +152,9 @@ FINC =
 #############
 # shortcuts #
 #############
-F77SRC = libmpinit2 libmpsort2 libmpgard2 libmpfft2 libmpfft2x libmpfield2 \
+F77SRC = libmpinit2 libmpsort2 libmpgard2 libmpfft2 libmpfield2 \
          libmpfieldpml2 libmpbpush2 libmpcurd2
-F77OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F77SRC)))
+F77OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F77SRC) $(HOSTFFT)))
 
 # Fortran 90 sources in dependency order
 F90SRC = upic-params mpplib2 mppmod2 omplib libmpinit2_h libmpbpush2_h \
@@ -149,11 +174,18 @@ KKHDRS = $(SRC_PATH_KK)kkdefs.h $(KOKKOS_CONFIG)
 #####################
 # Compilation rules #
 #####################
-all : upic-emma-kokkos
+all : upic-emma-kokkos upic-es-kokkos
 
 upic-emma-kokkos : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(KKOBJS) $(OBJ_DIR)dtimer.o
-	$(MPIFC) $(OPTSF90) -o upic-emma-kokkos $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(KKLIBS)
+	$(MPIFC) $(OPTSF90) -o upic-emma-kokkos $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(KKLIBS)
 	@echo "upic-emma-kokkos: Kokkos $(KKBACKEND) backend, $(PRECISION) precision"
+
+# electrostatic code: the Fortran of upic-es-gpu with the Kokkos kernels
+ESOBJS = $(OBJ_DIR)upic-es-gpu.o $(OBJ_DIR)modmpespush2.o $(F90OBJS) $(F77OBJS) $(OBJ_DIR)dtimer.o
+
+upic-es-kokkos : $(ESOBJS) $(KKOBJS)
+	$(MPIFC) $(OPTSF90) -o upic-es-kokkos $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(KKLIBS)
+	@echo "upic-es-kokkos: Kokkos $(KKBACKEND) backend, $(PRECISION) precision"
 
 $(OBJ_DIR) :
 	mkdir -p $(OBJ_DIR)
@@ -168,6 +200,12 @@ $(OBJ_DIR)%.o : $(SRC_PATH_F90)%.f90 | $(OBJ_DIR)
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
 
 $(OBJ_DIR)upic-emma-gpu.o : $(SRC_PATH_F90)upic-emma-gpu.f90 $(F90OBJS)
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
+
+$(OBJ_DIR)modmpespush2.o : $(SRC_PATH_F90)modmpespush2.f90 $(OBJ_DIR)modmpinit2.o
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
+
+$(OBJ_DIR)upic-es-gpu.o : $(SRC_PATH_F90)upic-es-gpu.f90 $(F90OBJS) $(OBJ_DIR)modmpespush2.o
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
 
 # Fortran modules must be built in order
@@ -201,27 +239,33 @@ $(OBJ_DIR)kkfield2_kk.o : $(SRC_PATH_KK)kkfield2_hand.cpp
 $(OBJ_DIR)dtimer.o : $(SRC_PATH_C)dtimer.c | $(OBJ_DIR)
 	$(CC) $(OPTSCC) -o $@ -c $<
 
+$(OBJ_DIR)fftw2.o : $(SRC_PATH_C)fftw2.c | $(OBJ_DIR)
+	$(MPICC) $(OPTSCC) $(FFTWPREC) $(FFTW_INC) -o $@ -c $<
+
 #########
 # tests #
 #########
 # test_gpu compares every GPU routine with the CPU routine it replaces
-TESTOBJS = $(OBJ_DIR)test_util.o $(OBJ_DIR)test_gpu.o $(F90OBJS) $(F77OBJS) $(OBJ_DIR)dtimer.o
+TESTOBJS = $(OBJ_DIR)test_util.o $(OBJ_DIR)test_gpu.o $(OBJ_DIR)modmpespush2.o $(F90OBJS) $(F77OBJS) $(OBJ_DIR)dtimer.o
 
 $(OBJ_DIR)test_util.o : $(SRC_PATH_TST)test_util.f90 | $(OBJ_DIR)
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -o $@ -c $<
 
-$(OBJ_DIR)test_gpu.o : $(SRC_PATH_TST)test_gpu.f90 $(OBJ_DIR)test_util.o $(F90OBJS)
+$(OBJ_DIR)test_gpu.o : $(SRC_PATH_TST)test_gpu.f90 $(OBJ_DIR)test_util.o $(OBJ_DIR)modmpespush2.o $(F90OBJS)
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -o $@ -c $<
 
 test_gpu_kokkos : $(TESTOBJS) $(KKOBJS)
-	$(MPIFC) $(OPTSF90) -o $@ $^ $(KKLIBS)
+	$(MPIFC) $(OPTSF90) -o $@ $^ $(HOSTFFTLIB) $(KKLIBS)
 
 # GPURUN: MPI launcher for the tests, followed by the process count
 GPURUN ?= mpirun -np
 
+# TESTGRID: a second grid for the tests, not a power of two (FFT=fftw)
+TESTGRID ?= 48 24
 test : test_gpu_kokkos
 	$(GPURUN) 1 ./test_gpu_kokkos
 	$(GPURUN) 2 ./test_gpu_kokkos
+	$(if $(filter fftw,$(FFT)),$(GPURUN) 2 ./test_gpu_kokkos $(TESTGRID))
 
 clean :
-	rm -rf build-kokkos-* upic-emma-kokkos test_gpu_kokkos
+	rm -rf build-kokkos-* upic-emma-kokkos upic-es-kokkos test_gpu_kokkos

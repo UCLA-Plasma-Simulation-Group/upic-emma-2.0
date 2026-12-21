@@ -132,14 +132,14 @@ static void make_plans(int nd) {
 }
 
 /*--------------------------------------------------------------------*/
-extern "C" void gpufft2_init(int indx, int indy, int kstrt, int nvp,
+extern "C" void gpufft2_init(int nx, int ny, int kstrt, int nvp,
                              int kxp, int kyp, int nxvh, int nyv,
                              int ndmax, int *irc) {
 /* prepare work arrays for transforms of up to ndmax components       */
    long n;
    *irc = 0;
-   fnx = 1L << indx;
-   fny = 1L << indy;
+   fnx = nx;
+   fny = ny;
    fnxh = fnx/2;
    fnyh = fny/2 > 1 ? fny/2 : 1;
    fkxp = kxp;

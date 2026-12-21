@@ -20,3 +20,7 @@ build-gpu-single/
 build-kokkos-*/
 upic-emma-kokkos
 test_gpu_kokkos
+upic-es
+upic-es-gpu
+upic-es-gpu-emu
+upic-es-kokkos

@@ -24,6 +24,7 @@
       use modmpfieldpml2
       use diag, only: UPDATE_POYNTING
       use antenna, only: LaunchLaser
+      use modmpespush2, only: mpespushf2, es_driver_add
       implicit none
       integer, parameter :: ndim = 3, idimp = 5, idps = 2
       integer :: nx = 32, ny = 32
@@ -214,6 +215,12 @@
       allocate(ppart(idimp,nppmx0,mxyp1),ppart2(idimp,nppmx0,mxyp1))
       allocate(ncl(8,mxyp1),ihole(2,ntmaxp+1,mxyp1))
       call mpmovin2(part,ppart,kpic,npp,noff,mx,my,mx1,delta,irc)
+! one particle per tile just below the upper x edge, where x/dx can
+! round up to the edge cell
+      do k = 1, mxyp1
+         i = min(mx*(mod(k-1,mx1)+1),nx)
+         if (kpic(k) > 0) ppart(1,1,k) = nearest(x(i+1),-1.0)
+      enddo
       call mpcheck2(ppart,kpic,noff,nyp,nx,mx,my,mx1,nypmx,x,yp,irc)
       if (irc /= 0) write (*,*) 'mpcheck2 error, irc = ', irc
 !
@@ -310,6 +317,51 @@
       call check_tiles(label('deposit + reorder',relativity),ppart,kpic,&
      &ppart2,kpic2,idimp,mxyp1)
       enddo
+! electrostatic code (upic-es): push + reorder, driver field
+      call random_number(f)
+      f = f - 0.5
+      call wmpncguard2(f,nyp,tguard,nx,kstrt,nvp)
+      call gpu_copyin(g_f,f,nbr(ndim*nxe*nypmx))
+      irc = 0
+      call mpmovin2(part,ppart,kpic,npp,noff,mx,my,mx1,delta,irc)
+! one particle per tile just below the upper x edge, where x/dx can
+! round up to the edge cell
+      do k = 1, mxyp1
+         i = min(mx*(mod(k-1,mx1)+1),nx)
+         if (kpic(k) > 0) ppart(1,1,k) = nearest(x(i+1),-1.0)
+      enddo
+      call gpu_ppart_copyin(ppart,g_ppart,idimp,nppmx0,mxyp1)
+      call gpu_copyin(g_kpic,kpic,nbi(mxyp1))
+      wke = 0.0
+      call mpespushf2(ppart,f,kpic,ncl,ihole,noff,nyp,qbm,dt,wke,tpush, &
+     &nx,ny,mx,my,mx1,x,y,delta,irc)
+      call cgpuppgppush2l(g_ppart,g_f,g_kpic,noff,nyp,qbm,dt,g_ek,idimp,&
+     &nppmx0,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2))
+      wkeg = gpu_dsum(g_ek,int(mxyp1,c_long))
+      call check_s('ES push energy',wke,wkeg)
+      call ompmove2(ppart,kpic,ncl,ihole,noff,nyp,tsort,tmov,kstrt,nvp, &
+     &nx,ny,mx,my,npbmx,nbmaxp,mx1,.true.,x,y,irc)
+      call GPU_PORDER2L(g_ppart,g_kpic,noff,nyp,kstrt,nvp,idimp,nppmx0, &
+     &nx,ny,mx,my,mx1,myp1,npbmx,ntmaxp,nbmaxp,delta,tsort,tmov)
+      call gpu_copyout(kpic2,g_kpic,nbi(mxyp1))
+      call gpu_ppart_copyout(ppart2,g_ppart,idimp,nppmx0,mxyp1)
+      call check_tiles('ES push + reorder',ppart,kpic,ppart2,kpic2,     &
+     &idimp,mxyp1)
+      do i = 0, 1
+! i = 0: uniform in y, i = 1: Gaussian profile in y
+      call gpu_copyin(g_f,f,nbr(ndim*nxe*nypmx))
+      f2 = f
+      tt = i*0.2*ny*delta(2)
+      call es_driver_add(f2,nx,nyp,noff,delta,0.7,                      &
+     &6.2831853*3.0/(nx*delta(1)),cos(1.1),sin(1.1),0.5*ny*delta(2),tt)
+      call cgpu_es_driver(g_f,nx,nyp,noff,nxe,delta(1),delta(2),0.7,    &
+     &6.2831853*3.0/(nx*delta(1)),cos(1.1),sin(1.1),0.5*ny*delta(2),tt)
+      call gpu_copyout(cu2,g_f,nbr(ndim*nxe*nypmx))
+      call check_r3(merge('ES driver, Gaussian in y','ES driver, uniform in y ',&
+     &i==1),f2(:,:,1:nyp+1),                                            &
+     &cu2(:,:,1:nyp+1))
+      enddo
+!
 
 ! ------------------------------------------------------------------
 ! 4. Fourier space field solvers (generated kernels)

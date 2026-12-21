@@ -1143,6 +1143,12 @@ __global__ void gpuppgppush2l(real_t ppart[], const real_t fxy[],
          dyp = (yy - (real_t) (mm-1)*dly)/dly;
          nn = nn - 1 - noffp;
          mm = mm - 1 - mnoff;
+/* keep the cell inside the tile (see gpuppgbppush23l); dxp, dyp are   */
+/* in units of the cell size here                                     */
+         if (nn > mx-1) { nn = mx - 1; dxp += RL(1.0); }
+         else if (nn < 0) { nn = 0; dxp -= RL(1.0); }
+         if (mm > my-1) { mm = my - 1; dyp += RL(1.0); }
+         else if (mm < 0) { mm = 0; dyp -= RL(1.0); }
          amx = RL(1.0) - dxp;
          amy = RL(1.0) - dyp;
          ii = 2*(nn + mxv*mm);

@@ -32,7 +32,7 @@ doxygen Doxyfile
 
 ## Electrostatic code (upic-es)
 
-`upic-es` (CPU) and `upic-es-gpu` (GPU) are 2D electrostatic versions of the
+`upic-es` (CPU), `upic-es-gpu` (CUDA) and `upic-es-kokkos` (Kokkos) are 2D electrostatic versions of the
 code. They have no Maxwell solver or magnetic field, use periodic boundaries,
 and take the time step `#dt` from the deck. Lengths are in cells along x
 (dx = 1, and dy may differ), and time is in 1/ω_pe. An external field
@@ -41,6 +41,7 @@ E_x = e0 exp(−((y − Ly/2)/w0)²) sin(kx − ω0 t) can drive plasma waves:
     make -f makefile-tp12 upic-es             # CPU
     make -f makefile-tp12-gpu upic-es-gpu     # tp12 GPU (single precision)
     make -f makefile-gpu upic-es-gpu          # GPU (double precision)
+    make -f makefile-kokkos upic-es-kokkos    # Kokkos (single precision; PRECISION=double)
 
 See `examples/es-plasma-wave/README.md` for the units, the keywords, the
 examples (a driven plasma wave and the two-stream instability) and the tests.

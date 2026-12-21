@@ -67,11 +67,13 @@ keywords are not used.
 make -f makefile-tp12 upic-es              # CPU (FFTW)
 make -f makefile-tp12-gpu upic-es-gpu      # tp12 GPU, single precision
 make -f makefile-gpu upic-es-gpu           # GPU, double precision
+make -f makefile-kokkos upic-es-kokkos     # Kokkos, single precision (PRECISION=double)
 make -f makefile-gpu es-emu                # GPU code emulated on the CPU (testing)
 
 cd examples/es-plasma-wave
 ./run.sh                                    # driven wave, 2 ranks, into ./run
 ./run.sh --gpu                              # the same on 1 GPU
+./run.sh --kokkos                           # the same with upic-es-kokkos
 ./run.sh 2 run_ts input_deck_two_stream     # two-stream instability
 ./run.sh 2 run_g input_deck_gaussian_driver_kld035   # Gaussian driver, k lambda_De = 0.35
 ./run.sh 2 run_p input_deck_pulse_kld035             # short strong drive, then free damping

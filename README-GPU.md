@@ -94,6 +94,7 @@ With CUDA 12.4-12.6 set `NVCC_WRAPPER_DEFAULT_COMPILER=g++-13` (or another suppo
 
 ```
 make -f makefile-kokkos                  # -> upic-emma-kokkos, Kokkos from $HOME/software/kokkos-install
+make -f makefile-kokkos upic-es-kokkos   # the electrostatic code only (default target: both codes)
 make -f makefile-kokkos test             # kernel tests, 1 and 2 MPI ranks
 make -f makefile-kokkos KOKKOS_HOME=<other Kokkos install>
 mpirun -np <number of GPUs> ./upic-emma-kokkos
