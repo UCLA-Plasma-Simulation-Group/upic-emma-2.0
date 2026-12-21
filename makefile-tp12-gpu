@@ -1,0 +1,65 @@
+#####################################################################
+##                                                                 ##
+##   Makefile for the GPU version of UPIC-EMMA on tp12             ##
+##   (NVIDIA GeForce RTX 2060, Turing, compute capability 7.5),    ##
+##   in single precision                                           ##
+##                                                                 ##
+#####################################################################
+#
+# Usage (from the top of the repository):
+#   make -f makefile-tp12-gpu              build ./upic-emma-gpu
+#   make -f makefile-tp12-gpu test-cuda    kernel tests on the GPU
+#   mpirun -np 1 ./upic-emma-gpu           run (one MPI process per GPU)
+#
+# Everything (Fortran and CUDA) is built in single precision: GeForce
+# cards run double precision at 1/32 of the single precision rate.  For
+# double precision use makefile-gpu (PRECISION=double).  The CPU build
+# of tp12 (makefile-tp12) is not affected.
+#
+# Needs, besides the packages of makefile-tp12: the CUDA toolkit.
+# CUDA 12.x does not accept gcc 14 or newer: an older g++ (sudo apt
+# install g++-13) is used automatically when installed; or set
+# NVCC_CCBIN.  With glibc 2.41 or newer, CUDA older than 13.2 needs the
+# noexcept patch of crt/math_functions.h (see README-GPU.md).
+#
+# Objects and .mod files go to build-gpu-single/.
+
+PRECISION = single
+GPUARCH = sm_75
+CUDA_PATH ?= /usr/local/cuda
+
+include makefile-gpu
+
+# HDF5 and openPMD writer as in makefile-tp12
+HDF5_DIR ?= /usr/lib/x86_64-linux-gnu/hdf5/openmpi
+HDF_LIBPATH = -L$(HDF5_DIR)/lib -Wl,-rpath,$(HDF5_DIR)/lib \
+              -lhdf5_fortran -lhdf5_hl -lhdf5
+CUDALIBS = -L$(CUDA_PATH)/lib64 -Wl,-rpath,$(CUDA_PATH)/lib64 \
+           -lcufft -lcudart -lstdc++
+FINC = -I$(HDF5_DIR)/include
+
+OPENPMD_SRC ?= $(patsubst %/,%,$(dir $(firstword \
+                 $(wildcard ../Fortran-OpenPMD-File-Writers/hdf5io_class.f \
+                            ../../Fortran-OpenPMD-File-Writers/hdf5io_class.f) \
+                 external/Fortran-OpenPMD-File-Writers/hdf5io_class.f)))
+OPENPMD_URL ?= https://github.com/UCLA-Plasma-Simulation-Group/Fortran-OpenPMD-File-Writers.git
+# the writer objects and modules are built into the object directory
+OPENPMD_PATH = $(OBJ_DIR)
+OPENPMD_MODS = $(OBJ_DIR)parallel_class.o $(OBJ_DIR)hdf5io_class.o
+PMDFLAGS = -O2 -fopenmp -ffree-form
+
+$(OPENPMD_SRC)/hdf5io_class.f :
+	@echo "openPMD writer not found: cloning into external/"
+	rm -rf external/Fortran-OpenPMD-File-Writers
+	mkdir -p external
+	git clone --depth 1 $(OPENPMD_URL) external/Fortran-OpenPMD-File-Writers
+$(OPENPMD_SRC)/parallel_class.f : $(OPENPMD_SRC)/hdf5io_class.f
+
+$(OBJ_DIR)parallel_class.o : $(OPENPMD_SRC)/parallel_class.f | $(OBJ_DIR)
+	$(MPIFC) $(PMDFLAGS) -J$(OBJ_DIR) $(FINC) -c $< -o $@
+$(OBJ_DIR)hdf5io_class.o : $(OPENPMD_SRC)/hdf5io_class.f $(OBJ_DIR)parallel_class.o | $(OBJ_DIR)
+	$(MPIFC) $(PMDFLAGS) -J$(OBJ_DIR) $(FINC) -c $< -o $@
+
+# the writer is compiled before the Fortran sources that use it
+$(F90OBJS) $(OBJ_DIR)upic-emma-gpu.o : | $(OPENPMD_MODS)
+upic-emma-gpu upic-emma-gpu-emu : | $(OPENPMD_MODS)

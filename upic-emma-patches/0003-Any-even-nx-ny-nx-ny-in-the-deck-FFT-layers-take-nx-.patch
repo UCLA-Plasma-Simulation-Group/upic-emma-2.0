@@ -1,0 +1,3670 @@
+From aeecc2f33b0b2212848f9ce8e556b99172a823f9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 01:12:28 -0800
+Subject: [PATCH 3/4] Any even nx, ny: #nx/#ny in the deck, FFT layers take nx,
+ ny
+
+- input: #nx, #ny (override #indx/#indy); grid_cells() and an even-size
+  check in both main programs; Ndiag default nx*nx-1 (same as before)
+- libmpfft2.f wrappers, modmpfft2, ompplib2 (wmpfft2r/rn lose the
+  duplicate ny), PML solvers: nx, ny instead of indx, indy
+- built-in FFT (libmpfft2x.f) takes nx, ny and stops if not a power of
+  two (LOG2EXACT); its table setup WPFFT2RINIT moved there
+- fftw2.c: any even nx, ny; own WPFFT2RINIT checks the sizes
+- GPU: gpufft2_init(nx, ny) for cuFFT; makefile-gpu FFT option for the
+  host FFT (default fftw; FFTW single with PRECISION=single); test_gpu
+  takes nx ny, make test also runs 48x24
+- tests: test_fft nx ny, compare_fft.py --numpy; test-fft target
+- power-of-two runs bit-identical to the previous commit
+---
+ README.md                     |  44 ++++---
+ examples/perlmutter-job.sh    |   2 +-
+ makefile-gpu                  |  47 ++++++-
+ makefile-perlmutter           |   6 +-
+ makefile-tp12                 |  13 +-
+ source/c/fftw2.c              |  54 +++++---
+ source/cuda/gpufft2.cu        |   6 +-
+ source/f77/libmpfft2.f        | 174 ++++++++-----------------
+ source/f77/libmpfft2x.f       | 232 +++++++++++++++++++++++-----------
+ source/f90/antenna.f90        |   6 +-
+ source/f90/diag.f90           |  10 +-
+ source/f90/diag_hdf5.f90      |  10 +-
+ source/f90/gpulib2_c.f90      |   4 +-
+ source/f90/input.f90          |  44 ++++++-
+ source/f90/libmpfft2_h.f90    |  58 ++++-----
+ source/f90/modmpbpush2.f90    |  22 ++--
+ source/f90/modmpcurd2.f90     |  20 +--
+ source/f90/modmpfft2.f90      |  36 +++---
+ source/f90/modmpfield2.f90    | 110 ++++++++--------
+ source/f90/modmpfieldpml2.f90 | 126 +++++++++---------
+ source/f90/modmpgard2.f90     |   8 +-
+ source/f90/modmpinit2.f90     |  14 +-
+ source/f90/modmpsort2.f90     |   4 +-
+ source/f90/mpplib2.f90        |  28 ++--
+ source/f90/mppmod2.f90        |   8 +-
+ source/f90/ompplib2.f90       |  50 ++++----
+ source/f90/upic-emma-gpu.f90  |  23 +++-
+ source/f90/upic-emma.f90      |  53 +++++---
+ source/test/compare_fft.py    | 123 ++++++++++++++----
+ source/test/test_fft.f90      |  35 +++--
+ source/test/test_gpu.f90      |  35 +++--
+ 31 files changed, 814 insertions(+), 591 deletions(-)
+
+diff --git a/README.md b/README.md
+index 2e4da93..5c96eb9 100644
+--- a/README.md
++++ b/README.md
+@@ -43,10 +43,30 @@ unchanged.  The CPU makefiles (`makefile-tp12`, `makefile-gnu`,
+     make -f makefile-tp12 FFTW_DIR=/path      # FFTW installed in /path/include, /path/lib
+     make -f makefile-tp12 test-fft            # FFTW against the built-in FFT
+ 
++### Grid size
++
++With FFTW the grid can be any even size, set in the input deck with
++
++    #nx 1536
++    #ny 192
++
++`#indx`/`#indy` (nx = 2**indx, ny = 2**indy) still work and are used
++when `#nx`/`#ny` are not given.  nx and ny must be even (the Fourier-space
++layout keeps the kx = nx/2 mode in the kx = 0 column), and FFTW is
++fastest when they have only small prime factors (2, 3, 5, 7).  The
++built-in FFT (`FFT=builtin`) needs powers of two and stops otherwise.
++`make -f makefile-tp12 test-fft` also checks FFTW against numpy on grids
++that are not powers of two.  The PML absorbs properly only when its
++thickness `#L_PML` is a whole number of cells (`#L_PML`/`#Delta_x`); keep
++it so when choosing `#Delta_x`.
++
+ The plans use `FFTW_ESTIMATE`, so repeated runs give identical results;
+ `export UPIC_FFTW_MEASURE=1` lets FFTW time its algorithms instead
+ (slightly faster, but the last bits can then change from run to run).
+-The GPU build (`README-GPU.md`) uses cuFFT and is not affected.
++The GPU build (`README-GPU.md`) does its transforms with cuFFT, which
++also takes any even nx and ny; its host-side code (setup, and the CPU
++reference in its tests) uses FFTW too, or the built-in FFT with
++`make -f makefile-gpu FFT=builtin` (powers of two only).
+ 
+ 
+ 
+@@ -59,21 +79,13 @@ The GPU build (`README-GPU.md`) uses cuFFT and is not affected.
+ * relativistic (logical): if relativistic = .TRUE., then relativity is turned on for orbit integration
+ * moving_ions (logical): if moving_ions = .TRUE., then ions are mobile and have mass, if .FALSE., then ions are treated as immobile fluid
+ * Delta_x, Delta_y   = spatial cells dimension in units of (Delta)
+-* indx, indy = spatial dimensions of the simulation box   
+-                      along the x and y axis. Pay attention :   
+-                      The number of gridpoints Nx and Ny            
+-                      along x and y axis must be a power of 2 due   
+-                      to the FFT algorithm. We impose so :          
+-                      Nx = 2^indx and Ny = 2^indy where             
+-                      indx = 1 + floor(ln(Lx/Delta_x)/ln(2)) and
+-                      indy = 1 + floor(ln(Ly/Delta_y)/ln(2))
+-                      such that Lx = 2^indx and Ly = 2^indy
+-                      For example, with Delta = 1. :
+-                      Lx = 2, 4, 16 , 32, 64, 128, 256, 512, 1024,  
+-                           2048, 4096, 8192, 16384, 32768, 65536,   
+-                           131072, ... with                         
+-                      indx = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 
+-                             13, 14, 15, 16, 17, ... respectively  
++* nx, ny = number of cells along x and y: any even numbers with the
++                      FFTW build (the default), powers of 2 with
++                      FFT=builtin.  The box is Lx = nx*Delta_x,
++                      Ly = ny*Delta_y.  See "Grid size" above.
++* indx, indy = the older way to give the grid: nx = 2^indx, ny = 2^indy,
++                      used when nx/ny are not given.  For example,
++                      with Delta = 1., indx = 10 gives Lx = 1024.
+ 
+ * t_end = time at end of simulation, in units of              
+                       (/ omega_p) or (/ omega_0) depending on units
+diff --git a/examples/perlmutter-job.sh b/examples/perlmutter-job.sh
+index 46ceda0..21a7517 100755
+--- a/examples/perlmutter-job.sh
++++ b/examples/perlmutter-job.sh
+@@ -13,7 +13,7 @@
+ #SBATCH -c 32                   # CPU cores per process
+ #SBATCH -J upic-emma-gpu
+ 
+-module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel
++module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel cray-fftw
+ 
+ EXE=${UPIC_EMMA_GPU:-$HOME/upic-emma-2.0/upic-emma-gpu}
+ mkdir -p results EMF e-CURRENT i-CURRENT
+diff --git a/makefile-gpu b/makefile-gpu
+index bc0929a..d5aa02a 100644
+--- a/makefile-gpu
++++ b/makefile-gpu
+@@ -15,6 +15,10 @@
+ ##  precision, e.g. for GeForce cards; default: double, as the CPU ##
+ ##  code.  Each precision has its own object directory.            ##
+ ##                                                                 ##
++##  The GPU transforms use cuFFT (any even nx, ny).  FFT=fftw      ##
++##  (default) or FFT=builtin chooses the host FFT, used for setup  ##
++##  and as the tests' CPU reference; builtin needs powers of two.  ##
++##                                                                 ##
+ #####################################################################
+ 
+ #############
+@@ -25,14 +29,38 @@ ifeq ($(PRECISION),single)
+ REALOPTS =
+ PRECOPTS = -DGPU_SINGLE
+ FFTWLIB = -lfftw3f
++FFTWPREC = -DUPIC_SINGLE
+ OBJ_DIR = build-gpu-single/
+ else
+ REALOPTS = -fdefault-real-8 -fdefault-double-8
+ PRECOPTS =
+ FFTWLIB = -lfftw3
++FFTWPREC =
+ OBJ_DIR = build-gpu/
+ endif
+ 
++############
++# host FFT #
++############
++# FFT = fftw     host FFT stages with FFTW 3 (source/c/fftw2.c), any even
++#                nx, ny; the default
++# FFT = builtin  the original radix-2 stages (source/f77/libmpfft2x.f),
++#                powers of two only, no FFTW needed
++# FFTW_DIR: where FFTW 3 is installed (include/ and lib/), if not in a
++# standard place
++FFT ?= fftw
++FFTW_DIR ?=
++comma := ,
++FFTW_INC = $(if $(FFTW_DIR),-I$(FFTW_DIR)/include)
++FFTW_LDIR = $(if $(FFTW_DIR),-L$(FFTW_DIR)/lib -Wl$(comma)-rpath$(comma)$(FFTW_DIR)/lib)
++ifeq ($(FFT),builtin)
++HOSTFFT = libmpfft2x
++HOSTFFTLIB =
++else
++HOSTFFT = fftw2
++HOSTFFTLIB = $(FFTW_LDIR) $(FFTWLIB)
++endif
++
+ #################
+ # GNU compilers #
+ #################
+@@ -88,9 +116,9 @@ FINC =
+ #############
+ # shortcuts #
+ #############
+-F77SRC = libmpinit2 libmpsort2 libmpgard2 libmpfft2 libmpfft2x libmpfield2 \
++F77SRC = libmpinit2 libmpsort2 libmpgard2 libmpfft2 libmpfield2 \
+          libmpfieldpml2 libmpbpush2 libmpcurd2
+-F77OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F77SRC)))
++F77OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F77SRC) $(HOSTFFT)))
+ 
+ # Fortran 90 sources in dependency order
+ F90SRC = upic-params mpplib2 mppmod2 omplib libmpinit2_h libmpbpush2_h \
+@@ -114,12 +142,12 @@ CUHDRS = $(SRC_PATH_CU)gpu_compat.h
+ all : upic-emma-gpu
+ 
+ upic-emma-gpu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(CUOBJS) $(OBJ_DIR)dtimer.o
+-	$(MPIFC) $(OPTSF90) -o upic-emma-gpu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(CUDALIBS)
++	$(MPIFC) $(OPTSF90) -o upic-emma-gpu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(CUDALIBS) $(HOSTFFTLIB)
+ 
+ emu : upic-emma-gpu-emu
+ 
+ upic-emma-gpu-emu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(EMUOBJS) $(OBJ_DIR)dtimer.o
+-	$(MPIFC) $(OPTSF90) -o upic-emma-gpu-emu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(EMULIBS)
++	$(MPIFC) $(OPTSF90) -o upic-emma-gpu-emu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(EMULIBS)
+ 
+ $(OBJ_DIR) :
+ 	mkdir -p $(OBJ_DIR)
+@@ -169,6 +197,9 @@ $(OBJ_DIR)%_emu.o : $(SRC_PATH_CU)%.cu $(CUHDRS) | $(OBJ_DIR)
+ $(OBJ_DIR)dtimer.o : $(SRC_PATH_C)dtimer.c | $(OBJ_DIR)
+ 	$(CC) $(OPTSCC) -o $@ -c $<
+ 
++$(OBJ_DIR)fftw2.o : $(SRC_PATH_C)fftw2.c | $(OBJ_DIR)
++	$(MPICC) $(OPTSCC) $(FFTWPREC) $(FFTW_INC) -o $@ -c $<
++
+ #########
+ # tests #
+ #########
+@@ -182,14 +213,17 @@ $(OBJ_DIR)test_gpu.o : $(SRC_PATH_TST)test_gpu.f90 $(OBJ_DIR)test_util.o $(F90OB
+ 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -o $@ -c $<
+ 
+ test_gpu_emu : $(TESTOBJS) $(EMUOBJS)
+-	$(MPIFC) $(OPTSF90) -o $@ $^ $(EMULIBS)
++	$(MPIFC) $(OPTSF90) -o $@ $^ $(HOSTFFTLIB) $(EMULIBS)
+ 
+ test_gpu : $(TESTOBJS) $(CUOBJS)
+-	$(MPIFC) $(OPTSF90) -o $@ $^ $(CUDALIBS)
++	$(MPIFC) $(OPTSF90) -o $@ $^ $(CUDALIBS) $(HOSTFFTLIB)
+ 
++# TESTGRID: a second grid for the tests, not a power of two (FFT=fftw)
++TESTGRID ?= 48 24
+ test : test_gpu_emu
+ 	mpirun -np 1 ./test_gpu_emu
+ 	mpirun -np 2 --oversubscribe ./test_gpu_emu
++	$(if $(filter fftw,$(FFT)),mpirun -np 2 --oversubscribe ./test_gpu_emu $(TESTGRID))
+ 
+ # GPURUN: MPI launcher for the GPU tests, followed by the process count
+ GPURUN ?= mpirun -np
+@@ -197,6 +231,7 @@ GPURUN ?= mpirun -np
+ test-cuda : test_gpu
+ 	$(GPURUN) 1 ./test_gpu
+ 	$(GPURUN) 2 ./test_gpu
++	$(if $(filter fftw,$(FFT)),$(GPURUN) 2 ./test_gpu $(TESTGRID))
+ 
+ clean :
+ 	rm -rf build-gpu build-gpu-single upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu
+diff --git a/makefile-perlmutter b/makefile-perlmutter
+index 81c8a9f..da8d8a6 100644
+--- a/makefile-perlmutter
++++ b/makefile-perlmutter
+@@ -7,7 +7,7 @@
+ #
+ # Environment (GNU compilers + CUDA):
+ #
+-#    module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel
++#    module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel cray-fftw
+ #
+ # craype-accel-nvidia80 (GPU-aware MPI) is not needed: data that crosses
+ # MPI processes is staged through host memory.
+@@ -29,6 +29,10 @@
+ # Everything else (sources, dependencies, targets) is in makefile-gpu.
+ 
+ include makefile-gpu
++# host FFT: FFTW from the cray-fftw module (module load cray-fftw), whose
++# compiler wrappers add its paths; FFTW_DIR, which the module may set to
++# its lib directory, is not used here
++FFTW_DIR =
+ 
+ # Cray compiler wrappers: MPI and HDF5 (cray-hdf5-parallel) flags are
+ # added by the wrappers
+diff --git a/makefile-tp12 b/makefile-tp12
+index 0da9f82..7604b94 100644
+--- a/makefile-tp12
++++ b/makefile-tp12
+@@ -8,7 +8,7 @@
+ #   make -f makefile-tp12            build ./upic-emma
+ #   make -f makefile-tp12 -j8        parallel build
+ #   make -f makefile-tp12 check      show the compilers and libraries found
+-#   make -f makefile-tp12 test-fft   check the FFTW FFT against the built-in one
++#   make -f makefile-tp12 test-fft   check the FFTW FFT (built-in FFT, numpy)
+ #   make -f makefile-tp12 FFT=builtin  build with the original FFT instead of FFTW
+ #   make -f makefile-tp12 doc        build the Doxygen documentation (html/)
+ #   make -f makefile-tp12 clean      remove build/ and the executable
+@@ -174,16 +174,21 @@ $(B)/upic-emma.o:     $(F90_OBJS) $(OPENPMD_OBJS)
+ ##########
+ 
+ # Built-in and FFTW transforms of random data of 1 to 5 components, on
+-# 1 and 2 ranks and two grid shapes: round trips and agreement (1e-12)
++# 1 and 2 ranks: round trips, agreement of the two (1e-12) on power-of-two
++# grids, and FFTW against numpy on grids that are not powers of two
+ TESTFFT_RUN ?= mpirun -np
+ test-fft: $(B)/libmpfft2.o $(B)/libmpfft2x.o $(B)/fftw2.o $(B)/mpplib2.o
+ 	$(MPIFC) $(FFLAGS) $(MODFLAGS) -c source/test/test_fft.f90 -o $(B)/test_fft.o
+ 	$(MPIFC) $(FFLAGS) -o $(B)/test_fft_builtin $(B)/test_fft.o $(B)/libmpfft2.o $(B)/libmpfft2x.o $(B)/mpplib2.o
+ 	$(MPIFC) $(FFLAGS) -o $(B)/test_fft_fftw $(B)/test_fft.o $(B)/libmpfft2.o $(B)/fftw2.o $(B)/mpplib2.o $(FFTW_LIBS)
+-	@cd $(B) && for g in "7 6" "5 7"; do for n in 1 2; do rm -f fft_*.bin; \
++	@cd $(B) && for g in "128 64" "32 128"; do for n in 1 2; do rm -f fft_*.bin; \
+ 	  $(TESTFFT_RUN) $$n ./test_fft_builtin builtin $$g || exit 1; \
+ 	  $(TESTFFT_RUN) $$n ./test_fft_fftw fftw $$g || exit 1; \
+-	  echo "grid $$g, $$n ranks:"; python3 ../source/test/compare_fft.py builtin fftw | tail -1 || exit 1; \
++	  echo "grid $$g, $$n ranks, built-in vs FFTW:"; python3 ../source/test/compare_fft.py builtin fftw | tail -1 || exit 1; \
++	  done; done; \
++	 for g in "100 50" "96 40"; do for n in 1 2; do rm -f fft_*.bin; \
++	  $(TESTFFT_RUN) $$n ./test_fft_fftw fftw $$g || exit 1; \
++	  echo "grid $$g, $$n ranks, FFTW vs numpy:"; python3 ../source/test/compare_fft.py --numpy fftw $$g $$n | tail -1 || exit 1; \
+ 	  done; done; rm -f fft_*.bin
+ 
+ check:
+diff --git a/source/c/fftw2.c b/source/c/fftw2.c
+index b18b07b..c0493f3 100644
+--- a/source/c/fftw2.c
++++ b/source/c/fftw2.c
+@@ -7,7 +7,9 @@
+   names, arguments, data layout and normalization, so the wrappers
+   WPPFFT2RM, WPPFFT2RM2, WPPFFT2RM3, WPPFFT2RMN (libmpfft2.f), the MPI
+   transposes and all field solvers are unchanged.  The tables mixup and
+-  sct are accepted and ignored.
++  sct are accepted and ignored.  nx and ny can be any even numbers
++  (the built-in stages need powers of two); FFTW is fastest when they
++  have only small prime factors (2, 3, 5, 7).
+ 
+   Layout (Fortran indices, nxh = nx/2, ks = kstrt - 1):
+     x stage, f(ndim,nxvh,kypd):
+@@ -166,9 +168,9 @@ static void setup(int nx, int ny, int ndim) {
+ 
+ /*--------------------------------------------------------------------*/
+ /* x stage for rows kypi..kypi+kypp-1 of f(ndim,nxvh,kypd)            */
+-static void fft_x(real_t *f, int isign, int indx, int indy, int kstrt,
++static void fft_x(real_t *f, int isign, int nx, int ny, int kstrt,
+                   int kypi, int kypp, int nxvh, int ndim) {
+-   int nx = 1 << indx, ny = 1 << indy, nxh = nx/2;
++   int nxh = nx/2;
+    int i;
+    long nxe = 2L*nxvh;               /* reals per component row      */
+    real_t ani = (real_t) (1.0/((double) nx*(double) ny));
+@@ -220,9 +222,9 @@ static void fft_x(real_t *f, int isign, int indx, int indy, int kstrt,
+ 
+ /*--------------------------------------------------------------------*/
+ /* y stage for columns kxpi..kxpi+kxpp-1 of g(ndim,nyv,kxp)           */
+-static void fft_y(real_t *g, int isign, int indx, int indy, int kstrt,
++static void fft_y(real_t *g, int isign, int nx, int ny, int kstrt,
+                   int kxpi, int kxpp, int nyv, int ndim) {
+-   int nx = 1 << indx, ny = 1 << indy, nxh = nx/2, nyh = ny/2;
++   int nxh = nx/2, nyh = ny/2;
+    int ny2 = ny + 2;
+    int j, c, k;
+    int ks = kstrt - 1;
+@@ -278,58 +280,68 @@ static void fft_y(real_t *g, int isign, int indx, int indy, int kstrt,
+ /*--------------------------------------------------------------------*/
+ /* Fortran entry points, same arguments as in libmpfft2x.f            */
+ 
++/* the built-in FFT's tables are not needed: only check the sizes     */
++void FNAME(wpfft2rinit)(int *mixup, real_t *sct, int *nx, int *ny,
++                        int *nxhyd, int *nxyhd) {
++   if (*nx < 2 || *ny < 2 || *nx % 2 != 0 || *ny % 2 != 0) {
++      fprintf(stderr,"fftw2: nx = %d and ny = %d must be even and at "
++              "least 2\n",*nx,*ny);
++      exit(1);
++   }
++}
++
+ void FNAME(ppfft2rmxx)(real_t *f, int *isign, int *mixup, real_t *sct,
+-                       int *indx, int *indy, int *kstrt, int *kypi,
++                       int *nx, int *ny, int *kstrt, int *kypi,
+                        int *kypp, int *nxvh, int *kypd, int *nxhyd,
+                        int *nxyhd) {
+-   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,1);
++   fft_x(f,*isign,*nx,*ny,*kstrt,*kypi,*kypp,*nxvh,1);
+ }
+ 
+ void FNAME(ppfft2rmxy)(real_t *g, int *isign, int *mixup, real_t *sct,
+-                       int *indx, int *indy, int *kstrt, int *kxpi,
++                       int *nx, int *ny, int *kstrt, int *kxpi,
+                        int *kxpp, int *nyv, int *kxp, int *nxhyd,
+                        int *nxyhd) {
+-   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,1);
++   fft_y(g,*isign,*nx,*ny,*kstrt,*kxpi,*kxpp,*nyv,1);
+ }
+ 
+ void FNAME(ppfft2rm2xx)(real_t *f, int *isign, int *mixup, real_t *sct,
+-                        int *indx, int *indy, int *kstrt, int *kypi,
++                        int *nx, int *ny, int *kstrt, int *kypi,
+                         int *kypp, int *nxvh, int *kypd, int *nxhyd,
+                         int *nxyhd) {
+-   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,2);
++   fft_x(f,*isign,*nx,*ny,*kstrt,*kypi,*kypp,*nxvh,2);
+ }
+ 
+ void FNAME(ppfft2rm2xy)(real_t *g, int *isign, int *mixup, real_t *sct,
+-                        int *indx, int *indy, int *kstrt, int *kxpi,
++                        int *nx, int *ny, int *kstrt, int *kxpi,
+                         int *kxpp, int *nyv, int *kxp, int *nxhyd,
+                         int *nxyhd) {
+-   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,2);
++   fft_y(g,*isign,*nx,*ny,*kstrt,*kxpi,*kxpp,*nyv,2);
+ }
+ 
+ void FNAME(ppfft2rm3xx)(real_t *f, int *isign, int *mixup, real_t *sct,
+-                        int *indx, int *indy, int *kstrt, int *kypi,
++                        int *nx, int *ny, int *kstrt, int *kypi,
+                         int *kypp, int *nxvh, int *kypd, int *nxhyd,
+                         int *nxyhd) {
+-   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,3);
++   fft_x(f,*isign,*nx,*ny,*kstrt,*kypi,*kypp,*nxvh,3);
+ }
+ 
+ void FNAME(ppfft2rm3xy)(real_t *g, int *isign, int *mixup, real_t *sct,
+-                        int *indx, int *indy, int *kstrt, int *kxpi,
++                        int *nx, int *ny, int *kstrt, int *kxpi,
+                         int *kxpp, int *nyv, int *kxp, int *nxhyd,
+                         int *nxyhd) {
+-   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,3);
++   fft_y(g,*isign,*nx,*ny,*kstrt,*kxpi,*kxpp,*nyv,3);
+ }
+ 
+ void FNAME(ppfft2rmnxx)(real_t *f, real_t *ss, int *isign, int *mixup,
+-                        real_t *sct, int *indx, int *indy, int *kstrt,
++                        real_t *sct, int *nx, int *ny, int *kstrt,
+                         int *kypi, int *kypp, int *nxvh, int *kypd,
+                         int *ndim, int *nxhyd, int *nxyhd) {
+-   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,*ndim);
++   fft_x(f,*isign,*nx,*ny,*kstrt,*kypi,*kypp,*nxvh,*ndim);
+ }
+ 
+ void FNAME(ppfft2rmnxy)(real_t *g, int *isign, int *mixup, real_t *sct,
+-                        int *indx, int *indy, int *kstrt, int *kxpi,
++                        int *nx, int *ny, int *kstrt, int *kxpi,
+                         int *kxpp, int *nyv, int *kxp, int *ndim,
+                         int *nxhyd, int *nxyhd) {
+-   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,*ndim);
++   fft_y(g,*isign,*nx,*ny,*kstrt,*kxpi,*kxpp,*nyv,*ndim);
+ }
+diff --git a/source/cuda/gpufft2.cu b/source/cuda/gpufft2.cu
+index 0436bb7..036e8d1 100644
+--- a/source/cuda/gpufft2.cu
++++ b/source/cuda/gpufft2.cu
+@@ -122,14 +122,14 @@ static void make_plans(int nd) {
+ }
+ 
+ /*--------------------------------------------------------------------*/
+-extern "C" void gpufft2_init(int indx, int indy, int kstrt, int nvp,
++extern "C" void gpufft2_init(int nx, int ny, int kstrt, int nvp,
+                              int kxp, int kyp, int nxvh, int nyv,
+                              int ndmax, int *irc) {
+ /* prepare work arrays for transforms of up to ndmax components       */
+    long n;
+    *irc = 0;
+-   fnx = 1L << indx;
+-   fny = 1L << indy;
++   fnx = nx;
++   fny = ny;
+    fnxh = fnx/2;
+    fnyh = fny/2 > 1 ? fny/2 : 1;
+    fkxp = kxp;
+diff --git a/source/f77/libmpfft2.f b/source/f77/libmpfft2.f
+index 8a5c7ca..4efc6bb 100644
+--- a/source/f77/libmpfft2.f
++++ b/source/f77/libmpfft2.f
+@@ -1,13 +1,13 @@
+ !> @file libmpfft2.f
+ !> @brief Parallel 2D real-to-complex FFTs (Fortran 77).
+-!> @details Table setup and MPI/OpenMP real-to-complex FFTs for scalar, 2-, 3- and n-component arrays.
++!> @details MPI/OpenMP real-to-complex FFTs for scalar, 2-, 3- and n-component arrays
++!> on any even nx by ny grid (powers of two for the built-in FFT stages).
+ !> Data are distributed in y in real space and in x (kx) in Fourier space; the wrappers call the
+ !> x and y transforms and the transpose.  Each routine keeps its original comment block (algorithm, equations and the meaning of every argument) at the start of its body; it is shown on the routine's source page.
+ 
+ !-----------------------------------------------------------------------
+ ! Fortran Library for performing Fast Fourier Transforms
+ ! 2D MPI/OpenMP PIC Code:
+-! WPFFT2RINIT calculates tables needed by 2d FFTs
+ ! WPPFFT2RM wrapper function for scalar 2d real/complex FFT
+ ! WPPFFT2RM2 wrapper function for 2 component vector 2d real/complex FFT
+ ! WPPFFT2RM3 wrapper function for 3 component vector 2d real/complex FFT
+@@ -19,68 +19,6 @@
+ ! copyright 2016, regents of the university of california
+ ! update: january 20, 2016
+ !-----------------------------------------------------------------------
+-!> @brief Calculates tables needed by a two dimensional real to complex fast
+-!> fourier transform and its inverse
+-!>
+-!> @param[out] mixup array of bit reversed addresses
+-!> @param[out] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+-!> @param[in] nxyhd one half of maximum of (nx,ny)
+-!>
+-!> @author Viktor k. decyk, ucla
+-      subroutine WPFFT2RINIT(mixup,sct,indx,indy,nxhyd,nxyhd)
+-! this subroutine calculates tables needed by a two dimensional
+-! real to complex fast fourier transform and its inverse.
+-! input: indx, indy, nxhyd, nxyhd
+-! output: mixup, sct
+-! mixup = array of bit reversed addresses
+-! sct = sine/cosine table
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
+-! nxhyd = maximum of (nx/2,ny)
+-! nxyhd = one half of maximum of (nx,ny)
+-! written by viktor k. decyk, ucla
+-      implicit none
+-      integer indx, indy, nxhyd, nxyhd
+-      integer mixup
+-      complex sct
+-      dimension mixup(nxhyd), sct(nxyhd)
+-! local data
+-      integer indx1, indx1y, nx, ny, nxy, nxhy, nxyh
+-      integer j, k, lb, ll, jb, it
+-      real dnxy, arg
+-      indx1 = indx - 1
+-      indx1y = max0(indx1,indy)
+-      nx = 2**indx
+-      ny = 2**indy
+-      nxy = max0(nx,ny)
+-      nxhy = 2**indx1y
+-! bit-reverse index table: mixup(j) = 1 + reversed bits of (j - 1)
+-      do 20 j = 1, nxhy
+-      lb = j - 1
+-      ll = 0
+-      do 10 k = 1, indx1y
+-      jb = lb/2
+-      it = lb - 2*jb
+-      lb = jb
+-      ll = 2*ll + it
+-   10 continue
+-      mixup(j) = ll + 1
+-   20 continue
+-! sine/cosine table for the angles 2*n*pi/nxy
+-      nxyh = nxy/2
+-      dnxy = 6.28318530717959/real(nxy)
+-      do 30 j = 1, nxyh
+-      arg = dnxy*real(j - 1)
+-      sct(j) = cmplx(cos(arg),-sin(arg))
+-   30 continue
+-      return
+-      end
+-!-----------------------------------------------------------------------
+ !> @brief Wrapper function for parallel real to complex fft parallelized with
+ !> OpenMP
+ !>
+@@ -95,10 +33,10 @@
+ !> @param mixup array of bit reversed addresses
+ !> @param sct sine/cosine table
+ !> @param ttp accumulated time spent in the transpose
+-!> @param indx exponent which determines length in x direction, where nx=2**indx,
+-!>        ny=2**indy
+-!> @param indy exponent which determines length in y direction, where nx=2**indx,
+-!>        ny=2**indy
++!> @param nx number of grid points in x (even; a power of two for the
++!>        built-in FFT)
++!> @param ny number of grid points in y (even; a power of two for the
++!>        built-in FFT)
+ !> @param kstrt starting data block number, i.e. MPI rank + 1
+ !> @param nvp number of MPI processes
+ !> @param nxvh first dimension of f, must be \>= nx/2
+@@ -110,12 +48,12 @@
+ !> @param kypd second dimension of f, must be \>= kyp
+ !> @param nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+ !> @param nxyhd one half of maximum of (nx,ny)
+-      subroutine WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,   &
+-     &indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
++      subroutine WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,     &
++     &ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+ ! wrapper function for parallel real to complex fft
+ ! parallelized with OpenMP
+       implicit none
+-      integer isign, ntpose, indx, indy, kstrt, nvp, nxvh, nyv, kxp, kyp
++      integer isign, ntpose, nx, ny, kstrt, nvp, nxvh, nyv, kxp, kyp
+       integer kypd, nxhyd, nxyhd, mixup
+       real ttp
+       complex f, g, bs, br, sct
+@@ -123,20 +61,19 @@
+       dimension bs(kxp,kyp), br(kxp,kyp)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer nxh, ny, kxpi, kypi, ks, kxpp, kypp
++      integer nxh, kxpi, kypi, ks, kxpp, kypp
+       real tf
+       double precision dtime
+       data kxpi, kypi /1,1/
+ ! calculate range of indices
+-      nxh = 2**(indx - 1)
+-      ny = 2**indy
++      nxh = nx/2
+       ks = kstrt - 1
+       kxpp = min(kxp,max(0,nxh-kxp*ks))
+       kypp = min(kyp,max(0,ny-kyp*ks))
+ ! inverse fourier transform
+       if (isign.lt.0) then
+ ! perform x fft
+-         call PPFFT2RMXX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp,   &
++         call PPFFT2RMXX(f,isign,mixup,sct,nx,ny,kstrt,kypi,kypp,       &
+      &nxvh,kypd,nxhyd,nxyhd)
+ ! transpose f array to g
+          call PWTIMERA(-1,ttp,dtime)
+@@ -144,7 +81,7 @@
+      &kypd)
+          call PWTIMERA(1,ttp,dtime)
+ ! perform y fft
+-         call PPFFT2RMXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,nyv&
++         call PPFFT2RMXY(g,isign,mixup,sct,nx,ny,kstrt,kxpi,kxpp,nyv    &
+      &,kxp,nxhyd,nxyhd)
+ ! transpose g array to f
+          if (ntpose.eq.0) then
+@@ -163,7 +100,7 @@
+             call PWTIMERA(1,tf,dtime)
+          endif
+ ! perform y fft
+-         call PPFFT2RMXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,nyv&
++         call PPFFT2RMXY(g,isign,mixup,sct,nx,ny,kstrt,kxpi,kxpp,nyv    &
+      &,kxp,nxhyd,nxyhd)
+ ! transpose g array to f
+          call PWTIMERA(-1,ttp,dtime)
+@@ -171,7 +108,7 @@
+      &kxp)
+          call PWTIMERA(1,ttp,dtime)
+ ! perform x fft
+-         call PPFFT2RMXX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp,   &
++         call PPFFT2RMXX(f,isign,mixup,sct,nx,ny,kstrt,kypi,kypp,       &
+      &nxvh,kypd,nxhyd,nxyhd)
+       endif
+       if (ntpose.eq.0) ttp = ttp + tf
+@@ -192,10 +129,10 @@
+ !> @param mixup array of bit reversed addresses
+ !> @param sct sine/cosine table
+ !> @param ttp accumulated time spent in the transpose
+-!> @param indx exponent which determines length in x direction, where nx=2**indx,
+-!>        ny=2**indy
+-!> @param indy exponent which determines length in y direction, where nx=2**indx,
+-!>        ny=2**indy
++!> @param nx number of grid points in x (even; a power of two for the
++!>        built-in FFT)
++!> @param ny number of grid points in y (even; a power of two for the
++!>        built-in FFT)
+ !> @param kstrt starting data block number, i.e. MPI rank + 1
+ !> @param nvp number of MPI processes
+ !> @param nxvh first dimension of f, must be \>= nx/2
+@@ -207,12 +144,12 @@
+ !> @param kypd second dimension of f, must be \>= kyp
+ !> @param nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+ !> @param nxyhd one half of maximum of (nx,ny)
+-      subroutine WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,  &
+-     &indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
++      subroutine WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,    &
++     &ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+ ! wrapper function for 2 component parallel real to complex fft
+ ! parallelized with OpenMP
+       implicit none
+-      integer isign, ntpose, indx, indy, kstrt, nvp, nxvh, nyv, kxp, kyp
++      integer isign, ntpose, nx, ny, kstrt, nvp, nxvh, nyv, kxp, kyp
+       integer kypd, nxhyd, nxyhd, mixup
+       real ttp
+       complex f, g, bs, br, sct
+@@ -220,20 +157,19 @@
+       dimension bs(2,kxp,kyp), br(2,kxp,kyp)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer nxh, ny, kxpi, kypi, ks, kxpp, kypp
++      integer nxh, kxpi, kypi, ks, kxpp, kypp
+       real tf
+       double precision dtime
+       data kxpi, kypi /1,1/
+ ! calculate range of indices
+-      nxh = 2**(indx - 1)
+-      ny = 2**indy
++      nxh = nx/2
+       ks = kstrt - 1
+       kxpp = min(kxp,max(0,nxh-kxp*ks))
+       kypp = min(kyp,max(0,ny-kyp*ks))
+ ! inverse fourier transform
+       if (isign.lt.0) then
+ ! perform x fft
+-         call PPFFT2RM2XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp,  &
++         call PPFFT2RM2XX(f,isign,mixup,sct,nx,ny,kstrt,kypi,kypp,      &
+      &nxvh,kypd,nxhyd,nxyhd)
+ ! transpose f array to g
+          call PWTIMERA(-1,ttp,dtime)
+@@ -241,7 +177,7 @@
+      &,kypd)
+          call PWTIMERA(1,ttp,dtime)
+ ! perform y fft
+-         call PPFFT2RM2XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,  &
++         call PPFFT2RM2XY(g,isign,mixup,sct,nx,ny,kstrt,kxpi,kxpp,      &
+      &nyv,kxp,nxhyd,nxyhd)
+ ! transpose g array to f
+          if (ntpose.eq.0) then
+@@ -260,7 +196,7 @@
+             call PWTIMERA(1,tf,dtime)
+          endif
+ ! perform y fft
+-         call PPFFT2RM2XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,  &
++         call PPFFT2RM2XY(g,isign,mixup,sct,nx,ny,kstrt,kxpi,kxpp,      &
+      &nyv,kxp,nxhyd,nxyhd)
+ ! transpose g array to f
+          call PWTIMERA(-1,ttp,dtime)
+@@ -268,7 +204,7 @@
+      &kypd,kxp)
+          call PWTIMERA(1,ttp,dtime)
+ ! perform x fft
+-         call PPFFT2RM2XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp,  &
++         call PPFFT2RM2XX(f,isign,mixup,sct,nx,ny,kstrt,kypi,kypp,      &
+      &nxvh,kypd,nxhyd,nxyhd)
+       endif
+       if (ntpose.eq.0) ttp = ttp + tf
+@@ -289,10 +225,10 @@
+ !> @param mixup array of bit reversed addresses
+ !> @param sct sine/cosine table
+ !> @param ttp accumulated time spent in the transpose
+-!> @param indx exponent which determines length in x direction, where nx=2**indx,
+-!>        ny=2**indy
+-!> @param indy exponent which determines length in y direction, where nx=2**indx,
+-!>        ny=2**indy
++!> @param nx number of grid points in x (even; a power of two for the
++!>        built-in FFT)
++!> @param ny number of grid points in y (even; a power of two for the
++!>        built-in FFT)
+ !> @param kstrt starting data block number, i.e. MPI rank + 1
+ !> @param nvp number of MPI processes
+ !> @param nxvh first dimension of f, must be \>= nx/2
+@@ -304,12 +240,12 @@
+ !> @param kypd second dimension of f, must be \>= kyp
+ !> @param nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+ !> @param nxyhd one half of maximum of (nx,ny)
+-      subroutine WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,  &
+-     &indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
++      subroutine WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,    &
++     &ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+ ! wrapper function for 3 component parallel real to complex fft
+ ! parallelized with OpenMP
+       implicit none
+-      integer isign, ntpose, indx, indy, kstrt, nvp, nxvh, nyv, kxp, kyp
++      integer isign, ntpose, nx, ny, kstrt, nvp, nxvh, nyv, kxp, kyp
+       integer kypd, nxhyd, nxyhd, mixup
+       real ttp
+       complex f, g, bs, br, sct
+@@ -317,20 +253,19 @@
+       dimension bs(3,kxp,kyp), br(3,kxp,kyp)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer nxh, ny, kxpi, kypi, ks, kxpp, kypp
++      integer nxh, kxpi, kypi, ks, kxpp, kypp
+       real tf
+       double precision dtime
+       data kxpi, kypi /1,1/
+ ! calculate range of indices
+-      nxh = 2**(indx - 1)
+-      ny = 2**indy
++      nxh = nx/2
+       ks = kstrt - 1
+       kxpp = min(kxp,max(0,nxh-kxp*ks))
+       kypp = min(kyp,max(0,ny-kyp*ks))
+ ! inverse fourier transform
+       if (isign.lt.0) then
+ ! perform x fft
+-         call PPFFT2RM3XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp,  &
++         call PPFFT2RM3XX(f,isign,mixup,sct,nx,ny,kstrt,kypi,kypp,      &
+      &nxvh,kypd,nxhyd,nxyhd)
+ ! transpose f array to g
+          call PWTIMERA(-1,ttp,dtime)
+@@ -338,7 +273,7 @@
+      &,kypd)
+          call PWTIMERA(1,ttp,dtime)
+ ! perform y fft
+-         call PPFFT2RM3XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,  &
++         call PPFFT2RM3XY(g,isign,mixup,sct,nx,ny,kstrt,kxpi,kxpp,      &
+      &nyv,kxp,nxhyd,nxyhd)
+ ! transpose g array to f
+          if (ntpose.eq.0) then
+@@ -357,7 +292,7 @@
+             call PWTIMERA(1,tf,dtime)
+          endif
+ ! perform y fft
+-         call PPFFT2RM3XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,  &
++         call PPFFT2RM3XY(g,isign,mixup,sct,nx,ny,kstrt,kxpi,kxpp,      &
+      &nyv,kxp,nxhyd,nxyhd)
+ ! transpose g array to f
+          call PWTIMERA(-1,ttp,dtime)
+@@ -365,7 +300,7 @@
+      &kypd,kxp)
+          call PWTIMERA(1,ttp,dtime)
+ ! perform x fft
+-         call PPFFT2RM3XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp,  &
++         call PPFFT2RM3XX(f,isign,mixup,sct,nx,ny,kstrt,kypi,kypp,      &
+      &nxvh,kypd,nxhyd,nxyhd)
+       endif
+       if (ntpose.eq.0) ttp = ttp + tf
+@@ -387,10 +322,10 @@
+ !> @param mixup array of bit reversed addresses
+ !> @param sct sine/cosine table
+ !> @param ttp accumulated time spent in the transpose
+-!> @param indx exponent which determines length in x direction, where nx=2**indx,
+-!>        ny=2**indy
+-!> @param indy exponent which determines length in y direction, where nx=2**indx,
+-!>        ny=2**indy
++!> @param nx number of grid points in x (even; a power of two for the
++!>        built-in FFT)
++!> @param ny number of grid points in y (even; a power of two for the
++!>        built-in FFT)
+ !> @param kstrt starting data block number, i.e. MPI rank + 1
+ !> @param nvp number of MPI processes
+ !> @param nxvh first dimension of f, must be \>= nx/2
+@@ -404,12 +339,12 @@
+ !>        arrays)
+ !> @param nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+ !> @param nxyhd one half of maximum of (nx,ny)
+-      subroutine WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,indx&
+-     &,indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
++      subroutine WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,nx  &
++     &,ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
+ ! wrapper function for n component parallel real to complex fft
+ ! parallelized with OpenMP
+       implicit none
+-      integer isign, ntpose, indx, indy, kstrt, nvp, nxvh, nyv, kxp, kyp
++      integer isign, ntpose, nx, ny, kstrt, nvp, nxvh, nyv, kxp, kyp
+       integer kypd, ndim, nxhyd, nxyhd, mixup
+       real ttp
+       complex f, g, bs, br, ss, sct
+@@ -418,20 +353,19 @@
+       dimension ss(ndim*nxvh,kypd)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer nxh, ny, kxpi, kypi, ks, kxpp, kypp
++      integer nxh, kxpi, kypi, ks, kxpp, kypp
+       real tf
+       double precision dtime
+       data kxpi, kypi /1,1/
+ ! calculate range of indices
+-      nxh = 2**(indx - 1)
+-      ny = 2**indy
++      nxh = nx/2
+       ks = kstrt - 1
+       kxpp = min(kxp,max(0,nxh-kxp*ks))
+       kypp = min(kyp,max(0,ny-kyp*ks))
+ ! inverse fourier transform
+       if (isign.lt.0) then
+ ! perform x fft
+-         call PPFFT2RMNXX(f,ss,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
++         call PPFFT2RMNXX(f,ss,isign,mixup,sct,nx,ny,kstrt,kypi,kypp    &
+      &,nxvh,kypd,ndim,nxhyd,nxyhd)
+ ! transpose f array to g
+          call PWTIMERA(-1,ttp,dtime)
+@@ -439,7 +373,7 @@
+      &kxp,kypd)
+          call PWTIMERA(1,ttp,dtime)
+ ! perform y fft
+-         call PPFFT2RMNXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,  &
++         call PPFFT2RMNXY(g,isign,mixup,sct,nx,ny,kstrt,kxpi,kxpp,      &
+      &nyv,kxp,ndim,nxhyd,nxyhd)
+ ! transpose g array to f
+          if (ntpose.eq.0) then
+@@ -458,7 +392,7 @@
+             call PWTIMERA(1,tf,dtime)
+          endif
+ ! perform y fft
+-         call PPFFT2RMNXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,  &
++         call PPFFT2RMNXY(g,isign,mixup,sct,nx,ny,kstrt,kxpi,kxpp,      &
+      &nyv,kxp,ndim,nxhyd,nxyhd)
+ ! transpose g array to f
+          call PWTIMERA(-1,ttp,dtime)
+@@ -466,7 +400,7 @@
+      &kypd,kxp)
+          call PWTIMERA(1,ttp,dtime)
+ ! perform x fft
+-         call PPFFT2RMNXX(f,ss,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
++         call PPFFT2RMNXX(f,ss,isign,mixup,sct,nx,ny,kstrt,kypi,kypp    &
+      &,nxvh,kypd,ndim,nxhyd,nxyhd)
+       endif
+       if (ntpose.eq.0) ttp = ttp + tf
+diff --git a/source/f77/libmpfft2x.f b/source/f77/libmpfft2x.f
+index 4777a99..5cea023 100644
+--- a/source/f77/libmpfft2x.f
++++ b/source/f77/libmpfft2x.f
+@@ -9,6 +9,8 @@
+ !-----------------------------------------------------------------------
+ ! Fortran Library for performing Fast Fourier Transforms
+ ! 2D MPI/OpenMP PIC Code (moved here from libmpfft2.f):
++! WPFFT2RINIT calculates tables needed by 2d FFTs
++! LOG2EXACT gives the exponent of a power of two, or stops
+ ! PPFFT2RMXX performs x part of scalar 2d real/complex FFT
+ ! PPFFT2RMXY performs y part of scalar 2d real/complex FFT
+ ! PPFFT2RM2XX performs x part of 2 component vector 2d real/complex FFT
+@@ -22,6 +24,92 @@
+ ! copyright 2016, regents of the university of california
+ ! update: january 20, 2016
+ !-----------------------------------------------------------------------
++!> @brief Calculates tables needed by a two dimensional real to complex fast
++!> fourier transform and its inverse
++!>
++!> @param[out] mixup array of bit reversed addresses
++!> @param[out] sct sine/cosine table
++!> @param[in] nxi number of grid points in x, nx (a power of two)
++!> @param[in] nyi number of grid points in y, ny (a power of two)
++!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
++!> @param[in] nxyhd one half of maximum of (nx,ny)
++!>
++!> @author Viktor k. decyk, ucla
++      subroutine WPFFT2RINIT(mixup,sct,nxi,nyi,nxhyd,nxyhd)
++! this subroutine calculates tables needed by a two dimensional
++! real to complex fast fourier transform and its inverse.
++! input: nxi, nyi, nxhyd, nxyhd
++! output: mixup, sct
++! mixup = array of bit reversed addresses
++! sct = sine/cosine table
++! nxi/nyi = length in x/y direction, nx and ny (powers of two)
++! nxhyd = maximum of (nx/2,ny)
++! nxyhd = one half of maximum of (nx,ny)
++! written by viktor k. decyk, ucla
++      implicit none
++      integer nxi, nyi, nxhyd, nxyhd
++      integer mixup
++      complex sct
++      dimension mixup(nxhyd), sct(nxyhd)
++! local data
++      integer indx, indy, indx1, indx1y, nx, ny, nxy, nxhy, nxyh
++      integer LOG2EXACT
++      integer j, k, lb, ll, jb, it
++      real dnxy, arg
++      indx = LOG2EXACT(nxi,'nx')
++      indy = LOG2EXACT(nyi,'ny')
++      indx1 = indx - 1
++      indx1y = max0(indx1,indy)
++      nx = 2**indx
++      ny = 2**indy
++      nxy = max0(nx,ny)
++      nxhy = 2**indx1y
++! bit-reverse index table: mixup(j) = 1 + reversed bits of (j - 1)
++      do 20 j = 1, nxhy
++      lb = j - 1
++      ll = 0
++      do 10 k = 1, indx1y
++      jb = lb/2
++      it = lb - 2*jb
++      lb = jb
++      ll = 2*ll + it
++   10 continue
++      mixup(j) = ll + 1
++   20 continue
++! sine/cosine table for the angles 2*n*pi/nxy
++      nxyh = nxy/2
++      dnxy = 6.28318530717959/real(nxy)
++      do 30 j = 1, nxyh
++      arg = dnxy*real(j - 1)
++      sct(j) = cmplx(cos(arg),-sin(arg))
++   30 continue
++      return
++      end
++!-----------------------------------------------------------------------
++!> @brief Exponent k of n = 2**k; stops with a message when n is not a
++!> power of two of at least 2, which the built-in FFT needs (build with
++!> FFT=fftw for other even sizes).
++!> @param[in] n length of the transform
++!> @param[in] name name of the length, for the message
++      function LOG2EXACT(n,name)
++      implicit none
++      integer LOG2EXACT, n
++      character*(*) name
++      integer k
++      k = 0
++   10 if (2**(k+1).le.n) then
++         k = k + 1
++         go to 10
++      endif
++      if ((n.lt.2).or.(2**k.ne.n)) then
++         write (*,*) 'built-in FFT: ', name, ' = ', n,                  &
++     &   ' is not a power of two; build with FFT=fftw for other sizes'
++         stop 1
++      endif
++      LOG2EXACT = k
++      return
++      end
++!-----------------------------------------------------------------------
+ !> @brief Performs the x part of a two dimensional real to complex fast fourier
+ !> transform and its inverse, for a subset of y, using complex arithmetic, with
+ !> OpenMP, for data which is distributed in blocks
+@@ -31,10 +119,8 @@
+ !>        Fourier space to real space
+ !> @param[in] mixup array of bit reversed addresses
+ !> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
++!> @param nxi number of grid points in x, nx (a power of two)
++!> @param nyi number of grid points in y, ny (a power of two)
+ !> @param[in] kstrt starting data block number
+ !> @param[in] kypi initial y index used
+ !> @param[in] kypp number of y indices used
+@@ -44,7 +130,7 @@
+ !> @param[in] nxyhd one half of maximum of (nx,ny)
+ !>
+ !> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RMXX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp,&
++      subroutine PPFFT2RMXX(f,isign,mixup,sct,nxi,nyi,kstrt,kypi,kypp,  &
+      &nxvh,kypd,nxhyd,nxyhd)
+ ! this subroutine performs the x part of a two dimensional real to
+ ! complex fast fourier transform and its inverse, for a subset of y,
+@@ -54,8 +140,7 @@
+ ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+ ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+ ! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
++! nxi/nyi = length in x/y direction, nx and ny (powers of two)
+ ! if isign = -1, an inverse fourier transform is performed
+ ! f(n,m) = (1/nx*ny)*sum(f(j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
+ ! if isign = 1, a forward fourier transform is performed
+@@ -81,17 +166,20 @@
+ ! written by viktor k. decyk, ucla
+ ! parallel, RISC optimized version
+       implicit none
+-      integer isign, indx, indy, kstrt, nxvh, kypi, kypp, kypd
++      integer isign, nxi, nyi, kstrt, nxvh, kypi, kypp, kypd
+       integer nxhyd, nxyhd, mixup
+       complex f, sct
+       dimension f(nxvh,kypd)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
++      integer LOG2EXACT
++      integer indx, indy, indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+       integer nxy, nxhy, kypt, j, k, nrx
+       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
+       real ani
+       complex s, t, t1
++      indx = LOG2EXACT(nxi,'nx')
++      indy = LOG2EXACT(nyi,'ny')
+       indx1 = indx - 1
+       indx1y = max0(indx1,indy)
+       nx = 2**indx
+@@ -218,10 +306,8 @@
+ !>        Fourier space to real space
+ !> @param[in] mixup array of bit reversed addresses
+ !> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
++!> @param nxi number of grid points in x, nx (a power of two)
++!> @param nyi number of grid points in y, ny (a power of two)
+ !> @param[in] kstrt starting data block number
+ !> @param[in] kxpi initial x index used
+ !> @param[in] kxpp number of x indices used
+@@ -232,7 +318,7 @@
+ !> @param[in] nxyhd one half of maximum of (nx,ny)
+ !>
+ !> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RMXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,&
++      subroutine PPFFT2RMXY(g,isign,mixup,sct,nxi,nyi,kstrt,kxpi,kxpp,  &
+      &nyv,kxp,nxhyd,nxyhd)
+ ! this subroutine performs the y part of a two dimensional real to
+ ! complex fast fourier transform and its inverse, for a subset of x,
+@@ -242,8 +328,7 @@
+ ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+ ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+ ! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
++! nxi/nyi = length in x/y direction, nx and ny (powers of two)
+ ! if isign = -1, an inverse fourier transform is performed
+ ! g(m,n) = sum(g(k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
+ ! if isign = 1, a forward fourier transform is performed
+@@ -270,16 +355,19 @@
+ ! written by viktor k. decyk, ucla
+ ! parallel, RISC optimized version
+       implicit none
+-      integer isign, indx, indy, kstrt, kxpi, kxpp, nyv, kxp
++      integer isign, nxi, nyi, kstrt, kxpi, kxpp, nyv, kxp
+       integer nxhyd, nxyhd, mixup
+       complex g, sct
+       dimension g(nyv,kxp)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
++      integer LOG2EXACT
++      integer indx, indy, indx1, indx1y, nx, nxh, ny, nyh, ny2
+       integer nxy, nxhy, ks, kxpt, j, k, nry
+       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
+       complex s, t
++      indx = LOG2EXACT(nxi,'nx')
++      indy = LOG2EXACT(nyi,'ny')
+       indx1 = indx - 1
+       indx1y = max0(indx1,indy)
+       nx = 2**indx
+@@ -394,10 +482,8 @@
+ !>        Fourier space to real space
+ !> @param[in] mixup array of bit reversed addresses
+ !> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
++!> @param nxi number of grid points in x, nx (a power of two)
++!> @param nyi number of grid points in y, ny (a power of two)
+ !> @param[in] kstrt starting data block number
+ !> @param[in] kypi initial y index used
+ !> @param[in] kypp number of y indices used
+@@ -407,7 +493,7 @@
+ !> @param[in] nxyhd one half of maximum of (nx,ny)
+ !>
+ !> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RM2XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
++      subroutine PPFFT2RM2XX(f,isign,mixup,sct,nxi,nyi,kstrt,kypi,kypp  &
+      &,nxvh,kypd,nxhyd,nxyhd)
+ ! this subroutine performs the x part of 2 two dimensional real to
+ ! complex fast fourier transforms and their inverses, for a subset of y,
+@@ -417,8 +503,7 @@
+ ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+ ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+ ! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
++! nxi/nyi = length in x/y direction, nx and ny (powers of two)
+ ! if isign = -1, an inverse fourier transform is performed
+ ! f(1:2,n,m) = (1/nx*ny)*sum(f(1:2,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
+ ! if isign = 1, a forward fourier transform is performed
+@@ -445,17 +530,20 @@
+ ! written by viktor k. decyk, ucla
+ ! parallel, RISC optimized version
+       implicit none
+-      integer isign, indx, indy, kstrt, nxvh, kypi, kypp, kypd
++      integer isign, nxi, nyi, kstrt, nxvh, kypi, kypp, kypd
+       integer nxhyd, nxyhd, mixup
+       complex f, sct
+       dimension f(2,nxvh,kypd)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
++      integer LOG2EXACT
++      integer indx, indy, indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+       integer nxy, nxhy, kypt, j, k, nrx
+       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
+       real ani, at1
+       complex s, t, t1, t2
++      indx = LOG2EXACT(nxi,'nx')
++      indy = LOG2EXACT(nyi,'ny')
+       indx1 = indx - 1
+       indx1y = max0(indx1,indy)
+       nx = 2**indx
+@@ -612,10 +700,8 @@
+ !>        Fourier space to real space
+ !> @param[in] mixup array of bit reversed addresses
+ !> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
++!> @param nxi number of grid points in x, nx (a power of two)
++!> @param nyi number of grid points in y, ny (a power of two)
+ !> @param[in] kstrt starting data block number
+ !> @param[in] kxpi initial x index used
+ !> @param[in] kxpp number of x indices used
+@@ -625,7 +711,7 @@
+ !> @param[in] nxyhd one half of maximum of (nx,ny)
+ !>
+ !> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RM2XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
++      subroutine PPFFT2RM2XY(g,isign,mixup,sct,nxi,nyi,kstrt,kxpi,kxpp  &
+      &,nyv,kxp,nxhyd,nxyhd)
+ ! this subroutine performs the y part of 2 two dimensional real to
+ ! complex fast fourier transforms and their inverses, for a subset of x,
+@@ -635,8 +721,7 @@
+ ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+ ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+ ! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
++! nxi/nyi = length in x/y direction, nx and ny (powers of two)
+ ! if isign = -1, an inverse fourier transform is performed
+ ! g(1:2,m,n) = sum(g(1:2,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
+ ! if isign = 1, a forward fourier transform is performed
+@@ -662,16 +747,19 @@
+ ! written by viktor k. decyk, ucla
+ ! parallel, RISC optimized version
+       implicit none
+-      integer isign, indx, indy, kstrt, kxpi, kxpp, nyv, kxp
++      integer isign, nxi, nyi, kstrt, kxpi, kxpp, nyv, kxp
+       integer nxhyd, nxyhd, mixup
+       complex g, sct
+       dimension g(2,nyv,kxp)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
++      integer LOG2EXACT
++      integer indx, indy, indx1, indx1y, nx, nxh, ny, nyh, ny2
+       integer nxy, nxhy, ks, kxpt, j, k, nry
+       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
+       complex s, t1, t2
++      indx = LOG2EXACT(nxi,'nx')
++      indy = LOG2EXACT(nyi,'ny')
+       indx1 = indx - 1
+       indx1y = max0(indx1,indy)
+       nx = 2**indx
+@@ -803,10 +891,8 @@
+ !>        Fourier space to real space
+ !> @param[in] mixup array of bit reversed addresses
+ !> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
++!> @param nxi number of grid points in x, nx (a power of two)
++!> @param nyi number of grid points in y, ny (a power of two)
+ !> @param[in] kstrt starting data block number
+ !> @param[in] kypi initial y index used
+ !> @param[in] kypp number of y indices used
+@@ -816,7 +902,7 @@
+ !> @param[in] nxyhd one half of maximum of (nx,ny)
+ !>
+ !> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RM3XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
++      subroutine PPFFT2RM3XX(f,isign,mixup,sct,nxi,nyi,kstrt,kypi,kypp  &
+      &,nxvh,kypd,nxhyd,nxyhd)
+ ! this subroutine performs the x part of 3 two dimensional real to
+ ! complex fast fourier transforms and their inverses, for a subset of y,
+@@ -826,8 +912,7 @@
+ ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+ ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+ ! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
++! nxi/nyi = length in x/y direction, nx and ny (powers of two)
+ ! if isign = -1, an inverse fourier transform is performed
+ ! f(1:3,n,m) = (1/nx*ny)*sum(f(1:3,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
+ ! if isign = 1, a forward fourier transform is performed
+@@ -854,17 +939,20 @@
+ ! written by viktor k. decyk, ucla
+ ! parallel, RISC optimized version
+       implicit none
+-      integer isign, mixup, indx, indy, kstrt, nxvh, kypi, kypp
++      integer isign, mixup, nxi, nyi, kstrt, nxvh, kypi, kypp
+       integer kypd, nxhyd, nxyhd
+       complex f, sct
+       dimension f(3,nxvh,kypd)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
++      integer LOG2EXACT
++      integer indx, indy, indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+       integer nxy, nxhy, kypt, j, k, nrx
+       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
+       real ani, at1, at2
+       complex s, t, t1, t2, t3
++      indx = LOG2EXACT(nxi,'nx')
++      indy = LOG2EXACT(nyi,'ny')
+       indx1 = indx - 1
+       indx1y = max0(indx1,indy)
+       nx = 2**indx
+@@ -1037,10 +1125,8 @@
+ !>        Fourier space to real space
+ !> @param[in] mixup array of bit reversed addresses
+ !> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
++!> @param nxi number of grid points in x, nx (a power of two)
++!> @param nyi number of grid points in y, ny (a power of two)
+ !> @param[in] kstrt starting data block number
+ !> @param[in] kxpi initial x index used
+ !> @param[in] kxpp number of x indices used
+@@ -1050,7 +1136,7 @@
+ !> @param[in] nxyhd one half of maximum of (nx,ny)
+ !>
+ !> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RM3XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
++      subroutine PPFFT2RM3XY(g,isign,mixup,sct,nxi,nyi,kstrt,kxpi,kxpp  &
+      &,nyv,kxp,nxhyd,nxyhd)
+ ! this subroutine performs the y part of 3 two dimensional real to
+ ! complex fast fourier transforms and their inverses, for a subset of x,
+@@ -1060,8 +1146,7 @@
+ ! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+ ! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+ ! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
++! nxi/nyi = length in x/y direction, nx and ny (powers of two)
+ ! if isign = -1, an inverse fourier transform is performed
+ ! g(1:3,m,n) = sum(g(1:3,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
+ ! if isign = 1, a forward fourier transform is performed
+@@ -1087,16 +1172,19 @@
+ ! written by viktor k. decyk, ucla
+ ! parallel, RISC optimized version
+       implicit none
+-      integer isign, mixup, indx, indy, kstrt, kxpi, kxpp, nyv
++      integer isign, mixup, nxi, nyi, kstrt, kxpi, kxpp, nyv
+       integer kxp, nxhyd, nxyhd
+       complex g, sct
+       dimension g(3,nyv,kxp)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
++      integer LOG2EXACT
++      integer indx, indy, indx1, indx1y, nx, nxh, ny, nyh, ny2
+       integer nxy, nxhy, ks, kxpt, j, k, nry
+       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
+       complex s, t1, t2, t3
++      indx = LOG2EXACT(nxi,'nx')
++      indy = LOG2EXACT(nyi,'ny')
+       indx1 = indx - 1
+       indx1y = max0(indx1,indy)
+       nx = 2**indx
+@@ -1241,10 +1329,8 @@
+ !>        Fourier space to real space
+ !> @param[in] mixup array of bit reversed addresses
+ !> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
++!> @param nxi number of grid points in x, nx (a power of two)
++!> @param nyi number of grid points in y, ny (a power of two)
+ !> @param[in] kstrt starting data block number
+ !> @param[in] kypi initial y index used
+ !> @param[in] kypp number of y indices used
+@@ -1255,7 +1341,7 @@
+ !> @param[in] nxyhd one half of maximum of (nx,ny)
+ !>
+ !> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RMNXX(f,ss,isign,mixup,sct,indx,indy,kstrt,kypi, &
++      subroutine PPFFT2RMNXX(f,ss,isign,mixup,sct,nxi,nyi,kstrt,kypi,   &
+      &kypp,nxvh,kypd,ndim,nxhyd,nxyhd)
+ ! this subroutine performs the x part of N two dimensional real to
+ ! complex fast fourier transforms and their inverses, for a subset of y,
+@@ -1265,8 +1351,7 @@
+ ! for isign = -1, approximate flop count: M*(5*log2(M) + 10)/nvp
+ ! for isign = 1,  approximate flop count: M*(5*log2(M) + 8)/nvp
+ ! where M = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
++! nxi/nyi = length in x/y direction, nx and ny (powers of two)
+ ! if isign = -1, an inverse fourier transform is performed
+ ! f(1:N,n,m) = (1/nx*ny)*sum(f(1:N,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
+ ! if isign = 1, a forward fourier transform is performed
+@@ -1295,17 +1380,20 @@
+ ! written by viktor k. decyk, ucla
+ ! parallel, RISC optimized version
+       implicit none
+-      integer isign, mixup, indx, indy, kstrt, nxvh, kypi, kypp
++      integer isign, mixup, nxi, nyi, kstrt, nxvh, kypi, kypp
+       integer kypd, ndim, nxhyd, nxyhd
+       complex f, ss, sct
+       dimension f(ndim,nxvh,kypd), ss(ndim*nxvh,kypd)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
++      integer LOG2EXACT
++      integer indx, indy, indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+       integer nxy, nxhy, kypt, j, k, nrx
+       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, jj, nrxb
+       real ani
+       complex s, t, t1
++      indx = LOG2EXACT(nxi,'nx')
++      indy = LOG2EXACT(nyi,'ny')
+       indx1 = indx - 1
+       indx1y = max0(indx1,indy)
+       nx = 2**indx
+@@ -1450,10 +1538,8 @@
+ !>        Fourier space to real space
+ !> @param[in] mixup array of bit reversed addresses
+ !> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
++!> @param nxi number of grid points in x, nx (a power of two)
++!> @param nyi number of grid points in y, ny (a power of two)
+ !> @param[in] kstrt starting data block number
+ !> @param[in] kxpi initial x index used
+ !> @param[in] kxpp number of x indices used
+@@ -1464,7 +1550,7 @@
+ !> @param[in] nxyhd one half of maximum of (nx,ny)
+ !>
+ !> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RMNXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
++      subroutine PPFFT2RMNXY(g,isign,mixup,sct,nxi,nyi,kstrt,kxpi,kxpp  &
+      &,nyv,kxp,ndim,nxhyd,nxyhd)
+ ! this subroutine performs the y part of N two dimensional real to
+ ! complex fast fourier transforms and their inverses, for a subset of x,
+@@ -1474,8 +1560,7 @@
+ ! for isign = -1, approximate flop count: M*(5*log2(M) + 10)/nvp
+ ! for isign = 1,  approximate flop count: M*(5*log2(M) + 8)/nvp
+ ! where M = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
++! nxi/nyi = length in x/y direction, nx and ny (powers of two)
+ ! if isign = -1, an inverse fourier transform is performed
+ ! g(1:N,m,n) = sum(g(1:N,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
+ ! if isign = 1, a forward fourier transform is performed
+@@ -1502,16 +1587,19 @@
+ ! written by viktor k. decyk, ucla
+ ! parallel, RISC optimized version
+       implicit none
+-      integer isign, mixup, indx, indy, kstrt, kxpi, kxpp, nyv
++      integer isign, mixup, nxi, nyi, kstrt, kxpi, kxpp, nyv
+       integer kxp, ndim, nxhyd, nxyhd
+       complex g, sct
+       dimension g(ndim,nyv,kxp)
+       dimension mixup(nxhyd), sct(nxyhd)
+ ! local data
+-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
++      integer LOG2EXACT
++      integer indx, indy, indx1, indx1y, nx, nxh, ny, nyh, ny2
+       integer nxy, nxhy, ks, kxpt, j, k, nry
+       integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, jj, nryb
+       complex s, t1
++      indx = LOG2EXACT(nxi,'nx')
++      indy = LOG2EXACT(nyi,'ny')
+       indx1 = indx - 1
+       indx1y = max0(indx1,indy)
+       nx = 2**indx
+diff --git a/source/f90/antenna.f90 b/source/f90/antenna.f90
+index b54a6b8..fddc164 100644
+--- a/source/f90/antenna.f90
++++ b/source/f90/antenna.f90
+@@ -48,7 +48,7 @@ module antenna
+ 	!>        (PML)
+ 	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+ 	!>        (PML)
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++	!> @param[in] nx number of grid points (cells) in x
+ 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+ 	!>        partition
+ 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+@@ -132,7 +132,7 @@ module antenna
+ 	!>        (PML)
+ 	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+ 	!>        (PML)
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++	!> @param[in] nx number of grid points (cells) in x
+ 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+ 	!>        partition
+ 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+@@ -303,7 +303,7 @@ module antenna
+ 	!>        (PML)
+ 	!> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+ 	!>        (PML)
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++	!> @param[in] nx number of grid points (cells) in x
+ 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+ 	!>        partition
+ 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+diff --git a/source/f90/diag.f90 b/source/f90/diag.f90
+index 673b4f9..208782d 100644
+--- a/source/f90/diag.f90
++++ b/source/f90/diag.f90
+@@ -489,7 +489,7 @@ module diag
+       !>        jz)
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+       !>        cells)
+       !> @param[in] nypmx maximum size of the particle partition in y, including guard
+@@ -732,8 +732,8 @@ module diag
+ 	  !>        (PML)
+ 	  !> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+ 	  !>        (PML)
+-	  !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-	  !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++	  !> @param[in] nx number of grid points (cells) in x
++	  !> @param[in] ny number of grid points (cells) in y
+ 	  !> @param[in] nyp number of primary (complete) grid points in y in this particle
+ 	  !>        partition
+ 	  !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+@@ -828,7 +828,7 @@ module diag
+       !>        cells
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] de number of real electrons per macro electron (den_me)
+       !> @param[in] phtime physical time
+       !> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+@@ -916,7 +916,7 @@ module diag
+       !>        cells
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] de number of real electrons per macro electron (den_me)
+       !> @param[in] phtime physical time
+       !> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+diff --git a/source/f90/diag_hdf5.f90 b/source/f90/diag_hdf5.f90
+index 9556d52..0f4c890 100644
+--- a/source/f90/diag_hdf5.f90
++++ b/source/f90/diag_hdf5.f90
+@@ -486,7 +486,7 @@ module diag
+       !>        jz)
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+       !>        cells)
+       !> @param[in] nypmx maximum size of the particle partition in y, including guard
+@@ -729,8 +729,8 @@ module diag
+ 	  !>        (PML)
+ 	  !> @param[in] BCy field boundary condition in y: 1 = periodic, 0 = absorbing
+ 	  !>        (PML)
+-	  !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-	  !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++	  !> @param[in] nx number of grid points (cells) in x
++	  !> @param[in] ny number of grid points (cells) in y
+ 	  !> @param[in] nyp number of primary (complete) grid points in y in this particle
+ 	  !>        partition
+ 	  !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+@@ -825,7 +825,7 @@ module diag
+       !>        cells
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] de number of real electrons per macro electron (den_me)
+       !> @param[in] phtime physical time
+       !> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+@@ -913,7 +913,7 @@ module diag
+       !>        cells
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] de number of real electrons per macro electron (den_me)
+       !> @param[in] phtime physical time
+       !> @param[in] yp yp(j) = y(j+noff), y position of local grid point j of this
+diff --git a/source/f90/gpulib2_c.f90 b/source/f90/gpulib2_c.f90
+index 9c2dce6..bcc085f 100644
+--- a/source/f90/gpulib2_c.f90
++++ b/source/f90/gpulib2_c.f90
+@@ -205,10 +205,10 @@
+ ! ------------------------------------------------------------------
+ ! FFT (gpufft2.cu)
+ ! ------------------------------------------------------------------
+-         subroutine gpufft2_init(indx,indy,kstrt,nvp,kxp,kyp,nxvh,nyv,  &
++         subroutine gpufft2_init(nx,ny,kstrt,nvp,kxp,kyp,nxvh,nyv,  &
+      &ndmax,irc) bind(C,name='gpufft2_init')
+          import :: c_int
+-         integer(c_int), value :: indx, indy, kstrt, nvp, kxp, kyp
++         integer(c_int), value :: nx, ny, kstrt, nvp, kxp, kyp
+          integer(c_int), value :: nxvh, nyv, ndmax
+          integer(c_int) :: irc
+          end subroutine
+diff --git a/source/f90/input.f90 b/source/f90/input.f90
+index 0aaf19e..6a30739 100644
+--- a/source/f90/input.f90
++++ b/source/f90/input.f90
+@@ -14,7 +14,7 @@
+ module input
+ 
+ 	implicit none
+-	public :: read_input_deck
++	public :: read_input_deck, grid_cells
+ 	
+ !=====================================================================================
+ !                      Public variables known in the whole code 
+@@ -41,10 +41,15 @@ module input
+ 		real, public             :: delta_x
+ 		!> \#Delta_y: cell size in y.
+ 		real, public             :: delta_y
+-      	        !> \#indx: nx = 2**indx cells in x.
+-      	        integer, public          :: indx
+-      	        !> \#indy: ny = 2**indy cells in y (MPI decomposition is along y).
+-      	        integer, public          :: indy
++      	        !> \#nx, \#ny: number of cells in x and y (MPI decomposition is along y).
++      	        !> Any even numbers with the FFTW build, powers of two with
++      	        !> FFT=builtin; FFTW is fastest when they have only small prime factors.
++      	        !> When given, they override \#indx and \#indy.
++      	        integer, public          :: nx_cells = 0, ny_cells = 0
++      	        !> \#indx: nx = 2**indx cells in x (if \#nx is not given).
++      	        integer, public          :: indx = 0
++      	        !> \#indy: ny = 2**indy cells in y (if \#ny is not given).
++      	        integer, public          :: indy = 0
+ 		!> \#t_end: end time of the simulation.
+ 		real, public             :: t_end
+ 		!> \#units: ES (Debye length, 1/omega_p) or EM (c/omega_p, 1/omega_p).
+@@ -131,7 +136,7 @@ module input
+         integer, public          :: phase_np = 400
+         !> \#Ndiag: stride of the raw particle samples in results/ele_px_vs_xy\<rank\>.dat
+         !> and the like (every Ndiag-th particle slot of each tile); 0 (default) =
+-        !> 4**indx - 1, which keeps about one particle per tile.
++        !> nx*nx - 1, which keeps about one particle per tile.
+         integer, public          :: Ndiag_in = 0
+ ! test charge
+         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
+@@ -197,6 +202,10 @@ module input
+ 				indx = get_real(str(istr+1:))
+ 			case ('#indy')
+ 				indy = get_real(str(istr+1:))
++			case ('#nx')
++				nx_cells = get_integer(str(istr+1:))
++			case ('#ny')
++				ny_cells = get_integer(str(istr+1:))
+ 			case ('#t_end')
+ 				t_end = get_real(str(istr+1:))
+ 			case ('#units')
+@@ -310,6 +319,29 @@ module input
+ 		close(1)
+ 	end subroutine read_input_deck
+ 
++	!> @brief Grid size from the deck: \#nx and \#ny, or 2**indx and
++	!> 2**indy when they are not given.
++	!> @param[out] nx number of cells in x
++	!> @param[out] ny number of cells in y
++	!> @param[out] ierr 0, or 1 if nx or ny is not an even number of at
++	!>        least 2 (the code's Fourier-space layout needs even sizes)
++	subroutine grid_cells(nx,ny,ierr)
++		implicit none
++		integer, intent(out) :: nx, ny, ierr
++		if (nx_cells > 0) then
++			nx = nx_cells
++		else
++			nx = 2**indx
++		end if
++		if (ny_cells > 0) then
++			ny = ny_cells
++		else
++			ny = 2**indy
++		end if
++		ierr = 0
++		if ((nx < 2) .or. (ny < 2) .or. (mod(nx,2) /= 0) .or. (mod(ny,2) /= 0)) ierr = 1
++	end subroutine grid_cells
++
+ 	!> @brief Reads the next line of unit 1 (left-adjusted); returns 'end' at end of
+ 	!> file.
+ 	!>
+diff --git a/source/f90/libmpfft2_h.f90 b/source/f90/libmpfft2_h.f90
+index 8dee779..8efc14a 100644
+--- a/source/f90/libmpfft2_h.f90
++++ b/source/f90/libmpfft2_h.f90
+@@ -9,9 +9,9 @@
+ !
+       interface
+          !> @brief Explicit interface to WPFFT2RINIT (source/f77/libmpfft2.f).
+-         subroutine WPFFT2RINIT(mixup,sct,indx,indy,nxhyd,nxyhd)
++         subroutine WPFFT2RINIT(mixup,sct,nx,ny,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: indx, indy, nxhyd, nxyhd
++         integer, intent(in) :: nx, ny, nxhyd, nxyhd
+          integer, dimension(nxhyd), intent(inout) :: mixup
+          complex, dimension(nxyhd), intent(inout) :: sct
+          end subroutine
+@@ -19,10 +19,10 @@
+ !
+       interface
+          !> @brief Explicit interface to WPPFFT2RM (source/f77/libmpfft2.f).
+-         subroutine WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,&
+-     &indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
++         subroutine WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,&
++     &ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, ntpose, indx, indy, kstrt, nvp
++         integer, intent(in) :: isign, ntpose, nx, ny, kstrt, nvp
+          integer, intent(in) :: nxvh, nyv, kxp, kyp, kypd, nxhyd, nxyhd
+          real, intent(inout) :: ttp
+          real, dimension(2*nxvh,kypd), intent(inout) :: f
+@@ -35,10 +35,10 @@
+ !
+       interface
+          !> @brief Explicit interface to WPPFFT2RM2 (source/f77/libmpfft2.f).
+-         subroutine WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx&
+-     &,indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
++         subroutine WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx&
++     &,ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, ntpose, indx, indy, kstrt, nvp
++         integer, intent(in) :: isign, ntpose, nx, ny, kstrt, nvp
+          integer, intent(in) :: nxvh, nyv, kxp, kyp, kypd, nxhyd, nxyhd
+          real, intent(inout) :: ttp
+          real, dimension(2,2*nxvh,kypd), intent(inout) :: f
+@@ -51,10 +51,10 @@
+ !
+       interface
+          !> @brief Explicit interface to WPPFFT2RM3 (source/f77/libmpfft2.f).
+-         subroutine WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx&
+-     &,indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
++         subroutine WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx&
++     &,ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, ntpose, indx, indy, kstrt, nvp
++         integer, intent(in) :: isign, ntpose, nx, ny, kstrt, nvp
+          integer, intent(in) :: nxvh, nyv, kxp, kyp, kypd, nxhyd, nxyhd
+          real, intent(inout) :: ttp
+          real, dimension(3,2*nxvh,kypd), intent(inout) :: f
+@@ -68,9 +68,9 @@
+       interface
+          !> @brief Explicit interface to WPPFFT2RMN (source/f77/libmpfft2.f).
+          subroutine WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp, &
+-     &indx,indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
++     &nx,ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, ntpose, indx, indy, kstrt, nvp
++         integer, intent(in) :: isign, ntpose, nx, ny, kstrt, nvp
+          integer, intent(in) :: nxvh, nyv, kxp, kyp, kypd, ndim
+          integer, intent(in) :: nxhyd, nxyhd
+          real, intent(inout) :: ttp
+@@ -85,10 +85,10 @@
+ !
+       interface
+          !> @brief Explicit interface to PPFFT2RMXX (source/f77/libmpfft2.f).
+-         subroutine PPFFT2RMXX(f,isign,mixup,sct,indx,indy,kstrt,kypi,  &
++         subroutine PPFFT2RMXX(f,isign,mixup,sct,nx,ny,kstrt,kypi,  &
+      &kypp,nxvh,kypd,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, indx, indy, kstrt, kypi, kypp
++         integer, intent(in) :: isign, nx, ny, kstrt, kypi, kypp
+          integer, intent(in) :: nxvh, kypd, nxhyd, nxyhd
+          real, dimension(2*nxvh,kypd), intent(inout) :: f
+          integer, dimension(nxhyd), intent(in) :: mixup
+@@ -98,10 +98,10 @@
+ !
+       interface
+          !> @brief Explicit interface to PPFFT2RMXY (source/f77/libmpfft2.f).
+-         subroutine PPFFT2RMXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,  &
++         subroutine PPFFT2RMXY(g,isign,mixup,sct,nx,ny,kstrt,kxpi,  &
+      &kxpp,nyv,kxp,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, indx, indy, kstrt, kxpi, kxpp
++         integer, intent(in) :: isign, nx, ny, kstrt, kxpi, kxpp
+          integer, intent(in) :: nyv, kxp, nxhyd, nxyhd
+          complex, dimension(nyv,kxp), intent(inout) :: g
+          integer, dimension(nxhyd), intent(in) :: mixup
+@@ -111,10 +111,10 @@
+ !
+       interface
+          !> @brief Explicit interface to PPFFT2RM2XX (source/f77/libmpfft2.f).
+-         subroutine PPFFT2RM2XX(f,isign,mixup,sct,indx,indy,kstrt,kypi, &
++         subroutine PPFFT2RM2XX(f,isign,mixup,sct,nx,ny,kstrt,kypi, &
+      &kypp,nxvh,kypd,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, indx, indy, kstrt, kypi, kypp
++         integer, intent(in) :: isign, nx, ny, kstrt, kypi, kypp
+          integer, intent(in) :: nxvh, kypd, nxhyd, nxyhd
+          real, dimension(2,2*nxvh,kypd), intent(inout) :: f
+          integer, dimension(nxhyd), intent(in) :: mixup
+@@ -124,10 +124,10 @@
+ !
+       interface
+          !> @brief Explicit interface to PPFFT2RM2XY (source/f77/libmpfft2.f).
+-         subroutine PPFFT2RM2XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi, &
++         subroutine PPFFT2RM2XY(g,isign,mixup,sct,nx,ny,kstrt,kxpi, &
+      &kxpp,nyv,kxp,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, indx, indy, kstrt, kxpi, kxpp
++         integer, intent(in) :: isign, nx, ny, kstrt, kxpi, kxpp
+          integer, intent(in) :: nyv, kxp, nxhyd, nxyhd
+          complex, dimension(2,nyv,kxp), intent(inout) :: g
+          integer, dimension(nxhyd), intent(in) :: mixup
+@@ -137,10 +137,10 @@
+ !
+       interface
+          !> @brief Explicit interface to PPFFT2RM3XX (source/f77/libmpfft2.f).
+-         subroutine PPFFT2RM3XX(f,isign,mixup,sct,indx,indy,kstrt,kypi, &
++         subroutine PPFFT2RM3XX(f,isign,mixup,sct,nx,ny,kstrt,kypi, &
+      &kypp,nxvh,kypd,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, indx, indy, kstrt, kypi, kypp
++         integer, intent(in) :: isign, nx, ny, kstrt, kypi, kypp
+          integer, intent(in) :: nxvh, kypd, nxhyd, nxyhd
+          real, dimension(3,2*nxvh,kypd), intent(inout) :: f
+          integer, dimension(nxhyd), intent(in) :: mixup
+@@ -150,10 +150,10 @@
+ !
+       interface
+          !> @brief Explicit interface to PPFFT2RM3XY (source/f77/libmpfft2.f).
+-         subroutine PPFFT2RM3XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi, &
++         subroutine PPFFT2RM3XY(g,isign,mixup,sct,nx,ny,kstrt,kxpi, &
+      &kxpp,nyv,kxp,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, indx, indy, kstrt, kxpi, kxpp
++         integer, intent(in) :: isign, nx, ny, kstrt, kxpi, kxpp
+          integer, intent(in) :: nyv, kxp, nxhyd, nxyhd
+          complex, dimension(3,nyv,kxp), intent(inout) :: g
+          integer, dimension(nxhyd), intent(in) :: mixup
+@@ -163,10 +163,10 @@
+ !
+       interface
+          !> @brief Explicit interface to PPFFT2RMNXX (source/f77/libmpfft2.f).
+-         subroutine PPFFT2RMNXX(f,ss,isign,mixup,sct,indx,indy,kstrt,   &
++         subroutine PPFFT2RMNXX(f,ss,isign,mixup,sct,nx,ny,kstrt,   &
+      &kypi,kypp,nxvh,kypd,ndim,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, indx, indy, kstrt, kypi, kypp
++         integer, intent(in) :: isign, nx, ny, kstrt, kypi, kypp
+          integer, intent(in) :: nxvh, kypd, ndim, nxhyd, nxyhd
+          real, dimension(ndim,2*nxvh,kypd), intent(inout) :: f
+          complex, dimension(ndim*nxvh,kypd), intent(inout) :: ss
+@@ -177,10 +177,10 @@
+ !
+       interface
+          !> @brief Explicit interface to PPFFT2RMNXY (source/f77/libmpfft2.f).
+-         subroutine PPFFT2RMNXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi, &
++         subroutine PPFFT2RMNXY(g,isign,mixup,sct,nx,ny,kstrt,kxpi, &
+      &kxpp,nyv,kxp,ndim,nxhyd,nxyhd)
+          implicit none
+-         integer, intent(in) :: isign, indx, indy, kstrt, kxpi, kxpp
++         integer, intent(in) :: isign, nx, ny, kstrt, kxpi, kxpp
+          integer, intent(in) :: nyv, kxp, ndim, nxhyd, nxyhd
+          complex, dimension(ndim,nyv,kxp), intent(inout) :: g
+          integer, dimension(nxhyd), intent(in) :: mixup
+diff --git a/source/f90/modmpbpush2.f90 b/source/f90/modmpbpush2.f90
+index ba18933..7f8fa04 100644
+--- a/source/f90/modmpbpush2.f90
++++ b/source/f90/modmpbpush2.f90
+@@ -137,7 +137,7 @@
+       !> @param[in] noff lowermost global grid point (in y) of this particle partition
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+@@ -247,8 +247,8 @@
+       !> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
+       !>        out)
+       !> @param[in,out] tpush accumulated time spent in the particle push
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+@@ -316,8 +316,8 @@
+       !> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
+       !>        out)
+       !> @param[in,out] tpush accumulated time spent in the particle push
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+@@ -385,8 +385,8 @@
+       !> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
+       !>        out)
+       !> @param[in,out] tpush accumulated time spent in the particle push
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+@@ -454,8 +454,8 @@
+       !> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
+       !>        out)
+       !> @param[in,out] tpush accumulated time spent in the particle push
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+@@ -527,8 +527,8 @@
+       !> @param[in,out] ek kinetic energy of the particles, accumulated (mass factored
+       !>        out)
+       !> @param[in,out] tpush accumulated time spent in the particle push
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+diff --git a/source/f90/modmpcurd2.f90 b/source/f90/modmpcurd2.f90
+index 66e992e..19b77ab 100644
+--- a/source/f90/modmpcurd2.f90
++++ b/source/f90/modmpcurd2.f90
+@@ -61,8 +61,8 @@
+       !> @param[in] qm charge per particle, in units of e (negative for electrons)
+       !> @param[in] dt time step
+       !> @param[in,out] tdjpost accumulated time spent in the current deposit
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+@@ -124,8 +124,8 @@
+       !> @param[in] qm charge per particle, in units of e (negative for electrons)
+       !> @param[in] dt time step
+       !> @param[in,out] tdjpost accumulated time spent in the current deposit
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+@@ -191,8 +191,8 @@
+       !> @param[in] dt time step
+       !> @param[in] ci reciprocal of the speed of light, 1/c
+       !> @param[in,out] tdjpost accumulated time spent in the current deposit
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+@@ -255,8 +255,8 @@
+       !> @param[in] dt time step
+       !> @param[in] ci reciprocal of the speed of light, 1/c
+       !> @param[in,out] tdjpost accumulated time spent in the current deposit
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+@@ -444,8 +444,8 @@
+       !> @param[in] dt time step
+       !> @param[in] ci reciprocal of the speed of light, 1/c
+       !> @param[in,out] tdjpost accumulated time spent in the current deposit
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] mx1 number of tiles in x, (nx - 1)/mx + 1
+diff --git a/source/f90/modmpfft2.f90 b/source/f90/modmpfft2.f90
+index 2301ab4..1d4e2d7 100644
+--- a/source/f90/modmpfft2.f90
++++ b/source/f90/modmpfft2.f90
+@@ -45,12 +45,12 @@
+       !>
+       !> @param[in,out] mixup bit-reversed address table for the FFT
+       !> @param[in,out] sct sine/cosine table for the FFT
+-      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+-      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+-      subroutine mpfft2_init(mixup,sct,indx,indy)
++      !> @param[in] nx number of grid points in x (even)
++      !> @param[in] ny number of grid points in y (even)
++      subroutine mpfft2_init(mixup,sct,nx,ny)
+ ! calculates tables needed by 2d FFTs
+       implicit none
+-      integer, intent(in) :: indx, indy
++      integer, intent(in) :: nx, ny
+       integer, dimension(:), intent(inout) :: mixup
+       complex, dimension(:), intent(inout) :: sct
+ ! local data
+@@ -58,7 +58,7 @@
+ ! extract dimensions
+       nxhyd = size(mixup,1); nxyhd = size(sct,1)
+ ! call low level procedure
+-      call WPFFT2RINIT(mixup,sct,indx,indy,nxhyd,nxyhd)
++      call WPFFT2RINIT(mixup,sct,nx,ny,nxhyd,nxyhd)
+       end subroutine
+ !
+ !-----------------------------------------------------------------------
+@@ -72,17 +72,17 @@
+       !> @param[in] sct sine/cosine table for the FFT
+       !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
+       !>        transpose time
+-      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+-      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
++      !> @param[in] nx number of grid points in x (even)
++      !> @param[in] ny number of grid points in y (even)
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+       !>        - 1)/nvp + 1
+-      subroutine mpfft2r(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp,  &
++      subroutine mpfft2r(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp,  &
+      &kyp)
+ ! wrapper function for scalar 2d real/complex FFT
+       implicit none
+-      integer, intent(in) :: isign, indx, indy, kstrt, nvp, kyp
++      integer, intent(in) :: isign, nx, ny, kstrt, nvp, kyp
+       real, dimension(:,:), intent(inout) :: f
+       complex, dimension(:,:), intent(inout) :: g
+       integer, dimension(:), intent(in) :: mixup
+@@ -107,7 +107,7 @@
+ ! initialize timer
+       call dtimer(dtime,itime,-1)
+ ! call low level procedure
+-      call WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy,    &
++      call WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny,    &
+      &kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+ ! record time
+       call dtimer(dtime,itime,1)
+@@ -126,17 +126,17 @@
+       !> @param[in] sct sine/cosine table for the FFT
+       !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
+       !>        transpose time
+-      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+-      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
++      !> @param[in] nx number of grid points in x (even)
++      !> @param[in] ny number of grid points in y (even)
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+       !>        - 1)/nvp + 1
+-      subroutine mpfft2rn(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp, &
++      subroutine mpfft2rn(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp, &
+      &kyp)
+ ! wrapper function for n component vector 2d real/complex FFT
+       implicit none
+-      integer, intent(in) :: isign, indx, indy, kstrt, nvp, kyp
++      integer, intent(in) :: isign, nx, ny, kstrt, nvp, kyp
+       real, dimension(:,:,:), intent(inout) :: f
+       complex, dimension(:,:,:), intent(inout) :: g
+       integer, dimension(:), intent(in) :: mixup
+@@ -163,10 +163,10 @@
+ ! call low level procedure
+       select case(ndim)
+       case (2)
+-         call WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy,&
++         call WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny,&
+      &kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+       case (3)
+-         call WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy,&
++         call WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny,&
+      &kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+       case default
+ ! check if required size of buffer has increased
+@@ -176,8 +176,8 @@
+             allocate(ss(ndim*nxvh,kypd))
+             szss = ndim*nxvh*kypd
+          endif
+-         call WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,indx,  &
+-     &indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
++         call WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,nx,  &
++     &ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
+       end select
+ ! record time
+       call dtimer(dtime,itime,1)
+diff --git a/source/f90/modmpfield2.f90 b/source/f90/modmpfield2.f90
+index 2de0ba8..ba9c988 100644
+--- a/source/f90/modmpfield2.f90
++++ b/source/f90/modmpfield2.f90
+@@ -139,8 +139,8 @@
+       !>        length)
+       !> @param[in] affp normalization constant of the field solvers (cell area /
+       !>        (macro particles per cell * den_me))
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+@@ -176,8 +176,8 @@
+       !>        g(k), imaginary part = particle shape factor s(k)
+       !> @param[in,out] we electrostatic field energy
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+@@ -229,8 +229,8 @@
+       !> @param[in] FDTD Maxwell solver: 0 = spectral (pseudo-spectral), N \> 0 =
+       !>        emulate an N-th order finite-difference (Yee) scheme
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+@@ -272,8 +272,8 @@
+       !> @param[in] ci reciprocal of the speed of light, 1/c
+       !> @param[in,out] wm magnetic field energy
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+@@ -375,8 +375,8 @@
+       !> @param[in,out] wf transverse electric field energy
+       !> @param[in,out] wm magnetic field energy
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+@@ -578,8 +578,8 @@
+       !> @param[in] ay half-width of the Gaussian particle shape in y (smoothing
+       !>        length)
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpemfield2(fxy,exy,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
+ ! adds and smooths or copies and smooths complex vector fields in
+@@ -620,8 +620,8 @@
+       !>        components
+       !> @param[in,out] exy transverse electric field in Fourier space, exy(1:3,ky,kx)
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mplsremfield2(fxy,exy,tfield,nx,ny,kstrt)
+ ! adds and smooths or copies and smooths complex vector fields in
+@@ -656,7 +656,7 @@
+       !> @param[in] omx external magnetic field in x (as a cyclotron frequency)
+       !> @param[in] omy external magnetic field in y (as a cyclotron frequency)
+       !> @param[in] omz external magnetic field in z (as a cyclotron frequency)
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       subroutine mpbaddext2(bxy,nyp,tfield,omx,omy,omz,nx)
+ ! adds constant to magnetic field for 2-1/2d code
+       implicit none
+@@ -718,8 +718,8 @@
+       !> @param[in] ci reciprocal of the speed of light, 1/c
+       !> @param[in,out] wm magnetic field energy
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpbbpois2(cu,bxy,ffc,ci,wm,tfield,nx,ny,kstrt)
+ ! solves 2-1/2d poisson's equation in fourier space for smoothed
+@@ -757,8 +757,8 @@
+       !> @param[in] amu momentum flux tensor components (xx-yy, xy, zx, zy) with guard
+       !>        cells
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+       !> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+@@ -796,8 +796,8 @@
+       !> @param[in] amu momentum flux tensor components (xx-yy, xy, zx, zy) with guard
+       !>        cells
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpadcuperp2(dcu,amu,tfield,nx,ny,kstrt)
+ ! calculates transverse part of the derivative of the current density
+@@ -836,8 +836,8 @@
+       !>        (macro particles per cell * den_me))
+       !> @param[in] wp0 normalized total plasma frequency squared
+       !> @param[in] ci reciprocal of the speed of light, 1/c
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpepois2_init(ffe,ax,ay,affp,wp0,ci,nx,ny,kstrt)
+ ! calculates table needed by 2-1/2d poisson solver for transverse
+@@ -871,8 +871,8 @@
+       !> @param[in] ci reciprocal of the speed of light, 1/c
+       !> @param[in,out] wf transverse electric field energy
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpepois2(dcu,exy,ffe,affp,ci,wf,tfield,nx,ny,kstrt)
+ ! solves 2-1/2d poisson's equation for smoothed transverse electric
+@@ -912,8 +912,8 @@
+       !>        imaginary part = particle shape factor s(k)
+       !> @param[in,out] we electrostatic field energy
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mppot2(q,pot,ffc,we,tfield,nx,ny,kstrt)
+ ! solves 2d poisson's equation for potential
+@@ -950,8 +950,8 @@
+       !>        g(k), imaginary part = particle shape factor s(k)
+       !> @param[in,out] we electrostatic field energy
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpelfield2(q,fxy,ffc,we,tfield,nx,ny,kstrt)
+ ! solves 2d or 2-1/2d poisson's equation for unsmoothed longitudinal
+@@ -991,8 +991,8 @@
+       !> @param[in] f field array (see the routine description for its layout)
+       !> @param[in,out] df divergence in Fourier space
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpdivf2(f,df,tfield,nx,ny,kstrt)
+ ! calculates the divergence in fourier space
+@@ -1022,8 +1022,8 @@
+       !> @param[in] df divergence in Fourier space
+       !> @param[in,out] f field array (see the routine description for its layout)
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpgradf2(df,f,tfield,nx,ny,kstrt)
+ ! calculates the gradient in fourier space
+@@ -1054,8 +1054,8 @@
+       !> @param[in] f field array (see the routine description for its layout)
+       !> @param[in,out] g second field array (see the routine description)
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpcurlf2(f,g,tfield,nx,ny,kstrt)
+ ! calculates the curl in fourier space
+@@ -1085,8 +1085,8 @@
+       !> @param[in] bxy magnetic field, bxy(1:3,...) = x, y, z components
+       !> @param[in,out] axy vector potential in Fourier space
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpavpot2(bxy,axy,tfield,nx,ny,kstrt)
+ ! calculates 2-1/2d vector potential from magnetic field
+@@ -1122,8 +1122,8 @@
+       !>        (macro particles per cell * den_me))
+       !> @param[in] ci reciprocal of the speed of light, 1/c
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpavrpot2(axy,bxy,ffc,affp,ci,tfield,nx,ny,kstrt)
+ ! solves 2-1/2d poisson's equation for the radiative part of the vector
+@@ -1161,8 +1161,8 @@
+       !> @param[in] ci reciprocal of the speed of light, 1/c
+       !> @param[in,out] wm magnetic field energy
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpapot2(cu,axy,ffc,ci,wm,tfield,nx,ny,kstrt)
+ ! solves 2-1/2d poisson's equation in fourier space for vector potential
+@@ -1203,8 +1203,8 @@
+       !> @param[in] ci reciprocal of the speed of light, 1/c
+       !> @param[in,out] wf transverse electric field energy
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpetfield2(dcu,exy,ffe,affp,ci,wf,tfield,nx,ny,kstrt)
+ ! solves 2-1/2d poisson's equation for unsmoothed transverse electric
+@@ -1240,8 +1240,8 @@
+       !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+       !>        imaginary part = particle shape factor s(k)
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpsmooth2(q,qs,ffc,tfield,nx,ny,kstrt)
+ ! provides a 2d scalar smoothing function
+@@ -1274,8 +1274,8 @@
+       !> @param[in] ffc form factor array: real part = potential Green's function g(k),
+       !>        imaginary part = particle shape factor s(k)
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       subroutine mpsmooth23(cu,cus,ffc,tfield,nx,ny,kstrt)
+ ! provides a 2d vector smoothing function
+@@ -1307,8 +1307,8 @@
+       !> @param[in] pot potential in Fourier space
+       !> @param[in,out] pott array of the lowest Fourier modes of pot (unpacked)
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] modesx number of Fourier modes to keep in x
+       !> @param[in] modesy number of Fourier modes to keep in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+@@ -1343,8 +1343,8 @@
+       !> @param[in,out] pot potential in Fourier space
+       !> @param[in] pott array of the lowest Fourier modes of pot (unpacked)
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] modesx number of Fourier modes to keep in x
+       !> @param[in] modesy number of Fourier modes to keep in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+@@ -1379,8 +1379,8 @@
+       !> @param[in] vpot complex vector array in Fourier space (packed)
+       !> @param[in,out] vpott array of the lowest Fourier modes of vpot (unpacked)
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] modesx number of Fourier modes to keep in x
+       !> @param[in] modesy number of Fourier modes to keep in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+@@ -1415,8 +1415,8 @@
+       !> @param[in,out] vpot complex vector array in Fourier space (packed)
+       !> @param[in] vpott array of the lowest Fourier modes of vpot (unpacked)
+       !> @param[in,out] tfield accumulated time spent in the field solver
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] modesx number of Fourier modes to keep in x
+       !> @param[in] modesy number of Fourier modes to keep in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+diff --git a/source/f90/modmpfieldpml2.f90 b/source/f90/modmpfieldpml2.f90
+index f31380b..fb1b8b1 100644
+--- a/source/f90/modmpfieldpml2.f90
++++ b/source/f90/modmpfieldpml2.f90
+@@ -51,8 +51,8 @@ module modmpfieldpml2
+ 	!> @param[in] n_cond_PML exponent n of the PML conductivity profile sigma(x) =
+ 	!>        sigma_m*(|x - x_I|/L_PML)**n
+ 	!> @param[in] ci reciprocal of the speed of light, 1/c
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++	!> @param[in] nx number of grid points (cells) in x
++	!> @param[in] ny number of grid points (cells) in y
+ 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+ 	!>        cells)
+ 	!> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+@@ -188,8 +188,8 @@ module modmpfieldpml2
+ 	!> @param[in] L_PML thickness of the PML layers (length units)
+ 	!> @param[in] n_cond_PML exponent n of the PML conductivity profile sigma(x) =
+ 	!>        sigma_m*(|x - x_I|/L_PML)**n
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++	!> @param[in] nx number of grid points (cells) in x
++	!> @param[in] ny number of grid points (cells) in y
+ 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+ 	!>        cells)
+ 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+@@ -506,12 +506,10 @@ module modmpfieldpml2
+     !> @param[in] pml_scheme PML time integration: 0 = Yee-like scheme, 1 = fully
+     !>        implicit scheme
+     !> @param[in] ndim number of field components (3)
+-    !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+-    !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+-    !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++    !> @param[in] nx number of grid points (cells) in x
+     !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+     !>        cells)
+-    !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++    !> @param[in] ny number of grid points (cells) in y
+     !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+     !> @param[in] nyp number of primary (complete) grid points in y in this particle
+     !>        partition
+@@ -588,14 +586,14 @@ module modmpfieldpml2
+     !>        layers (this MPI process)
+     !> @param[in,out] wmpdump time-integrated magnetic energy absorbed in the PML
+     !>        layers (this MPI process)
+-    subroutine mpmaxwel2pml(pml_scheme,ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
++    subroutine mpmaxwel2pml(pml_scheme,ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+ 	                        nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
+ 	                        ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
+ 	                        tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
+ 	  	                    sct,exyz,bxyz,wescx,wescy,wfppml,wmppml,wfpdump,wmpdump)
+ 	    implicit none
+ ! input :
+-	    integer, intent(in) 				     		:: pml_scheme, ndim, indx, indy
++	    integer, intent(in) 				     		:: pml_scheme, ndim
+ 	    integer, intent(in)			    	     		:: nx, nxe
+ 	    integer, intent(in) 				     		:: ny, nye, nyp, nypmx 
+ 	    integer, intent(in) 				     		:: nxhy, nxyh, nyh
+@@ -628,13 +626,13 @@ module modmpfieldpml2
+ 		integer, parameter :: fully_implicit = 1
+ !
+     	if (pml_scheme == fully_implicit) then
+-    		call mpmaxwel2pml_implicit(ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
++    		call mpmaxwel2pml_implicit(ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+ 	                                   nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
+ 	                                   ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
+ 	                                   tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
+ 	                                   sct,exyz,bxyz,wescx,wescy,wfppml,wmppml,wfpdump,wmpdump)
+     	else
+-    		call mpmaxwel2pml_yee(ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
++    		call mpmaxwel2pml_yee(ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+ 	                              nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
+ 	                              ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
+ 	                              tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
+@@ -650,12 +648,10 @@ module modmpfieldpml2
+     !> layers (update_energy), then rebuilds exyz and bxyz with mpupdatefields.
+     !>
+     !> @param[in] ndim number of field components (3)
+-    !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+-    !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+-    !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++    !> @param[in] nx number of grid points (cells) in x
+     !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+     !>        cells)
+-    !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++    !> @param[in] ny number of grid points (cells) in y
+     !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+     !> @param[in] nyp number of primary (complete) grid points in y in this particle
+     !>        partition
+@@ -732,14 +728,14 @@ module modmpfieldpml2
+     !>        layers (this MPI process)
+     !> @param[in,out] wmpdump time-integrated magnetic energy absorbed in the PML
+     !>        layers (this MPI process)
+-    subroutine mpmaxwel2pml_implicit(ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
++    subroutine mpmaxwel2pml_implicit(ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+ 	                                 nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
+ 	                                 ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
+ 	                                 tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
+ 	                                 sct,exyz,bxyz,wescx,wescy,wfppml,wmppml,wfpdump,wmpdump)
+ 	    implicit none
+ ! input :
+-	    integer, intent(in) 				     		:: ndim, indx, indy
++	    integer, intent(in) 				     		:: ndim
+ 	    integer, intent(in)			    	     		:: nx, nxe
+ 	    integer, intent(in) 				     		:: ny, nye, nyp, nypmx 
+ 	    integer, intent(in) 				     		:: nxhy, nxyh, nyh
+@@ -780,8 +776,8 @@ module modmpfieldpml2
+ 						   kstrt,kx,ky,ax,ay)
+ 		! Transform the PML B field at n+1/2 to real space'
+ 		isign = 1
+-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		call wmpncguard2(vpml_bxyze,nyp,tguard,nx,kstrt,nvp)
+ 		! Dump the B-field at n+1/2
+ 		if ((wescx > 0.) .or. (wescy > 0.)) then
+@@ -789,16 +785,16 @@ module modmpfieldpml2
+ 		end if
+ 		! Transform the PML B-field at n+1/2 fields back to Fourier space'
+ 		isign = -1
+-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		! Update the PML E field from n to n+1'
+ 		call mpmaxwele2pml(vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
+ 		                   cut,ffc,affp,ci,dt,wf,tfield,nx,ny,&
+ 						   kstrt,kx,ky,ax,ay)
+ 		! Transform the PML E field at n+1 to real space'
+ 		isign = 1
+-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		call wmpncguard2(vpml_exyze,nyp,tguard,nx,kstrt,nvp)
+ 		! Dump the E field at n+1
+ 		if ((wescx > 0.) .or. (wescy > 0.)) then
+@@ -810,8 +806,8 @@ module modmpfieldpml2
+ 		                   wescx,wescy,wfppml,wfpdump,nx,ny,nyp,nxe,nypmx)
+ 		! Transform the PML E field at n+1 back to Fourier space'
+ 		isign = -1
+-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		! Update the PML B field from n+1/2 to n+1'
+ 		call mpmaxwelb2pml(vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
+ 		                   cut,ffc,affp,ci,dt,wm,tfield,nx,ny,&
+@@ -820,8 +816,8 @@ module modmpfieldpml2
+ 		call mpcopypml(vpml_bxyz,vpml_bxyz_np1,4,nye,kxp)
+ 		! Transform the PML B field at n+1 to real space'
+ 		isign = 1
+-		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		call wmpncguard2(vpml_bxyze_np1,nyp,tguard,nx,kstrt,nvp)
+ 		! Dump the B field at n+1
+ 		if ((wescx > 0.) .or. (wescy > 0.)) then
+@@ -833,8 +829,8 @@ module modmpfieldpml2
+ 		                   wescx,wescy,wmppml,wmpdump,nx,ny,nyp,nxe,nypmx)
+ 		! Transform the PML B field at n+1 back to Fourier space'
+ 		isign = -1
+-		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		! Update the box E and B fields from the PML E and B fields
+ 		call mpupdatefields(exyz,bxyz,vpml_exyz,vpml_bxyz_np1,ny,nye,kxp,kstrt)
+     end subroutine mpmaxwel2pml_implicit
+@@ -847,12 +843,10 @@ module modmpfieldpml2
+     !> layers (update_energy), then rebuilds exyz and bxyz with mpupdatefields.
+     !>
+     !> @param[in] ndim number of field components (3)
+-    !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+-    !> @param[in] indy exponent of the grid size in y, ny = 2**indy
+-    !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++    !> @param[in] nx number of grid points (cells) in x
+     !> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+     !>        cells)
+-    !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++    !> @param[in] ny number of grid points (cells) in y
+     !> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+     !> @param[in] nyp number of primary (complete) grid points in y in this particle
+     !>        partition
+@@ -929,14 +923,14 @@ module modmpfieldpml2
+     !>        layers (this MPI process)
+     !> @param[in,out] wmpdump time-integrated magnetic energy absorbed in the PML
+     !>        layers (this MPI process)
+-    subroutine mpmaxwel2pml_yee(ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
++    subroutine mpmaxwel2pml_yee(ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+ 	                            nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
+ 	                            ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
+ 	                            tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
+ 	                            sct,exyz,bxyz,wescx,wescy,wfppml,wmppml,wfpdump,wmpdump)
+ 	    implicit none
+ ! input :
+-	    integer, intent(in) 				     		:: ndim, indx, indy
++	    integer, intent(in) 				     		:: ndim
+ 	    integer, intent(in)			    	     		:: nx, nxe
+ 	    integer, intent(in) 				     		:: ny, nye, nyp, nypmx 
+ 	    integer, intent(in) 				     		:: nxhy, nxyh, nyh
+@@ -977,11 +971,11 @@ module modmpfieldpml2
+ 						   kstrt,kx,ky,ax,ay)
+ 		! Transform the PML B field at n+1/2 and the E field at n to real space'
+ 		isign = 1
+-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		call wmpncguard2(vpml_bxyze,nyp,tguard,nx,kstrt,nvp)
+-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		call wmpncguard2(vpml_exyze,nyp,tguard,nx,kstrt,nvp)
+ 		! Dump the B-field at n+1/2
+ 		if ((wescx > 0.) .or. (wescy > 0.)) then
+@@ -989,21 +983,21 @@ module modmpfieldpml2
+ 		end if
+ 		! Transform the PML fields to Fourier space'
+ 		isign = -1
+-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
++		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		! Update the PML E field from n to n+1'
+ 		call mpmaxwele2pml(vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
+ 		                   cut,ffc,affp,ci,dt,wf,tfield,nx,ny,&
+ 						   kstrt,kx,ky,ax,ay)
+ 		! Transform the PML E field at n+1 and the B field at n+1/2 to real space'
+ 		isign = 1
+-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		call wmpncguard2(vpml_bxyze,nyp,tguard,nx,kstrt,nvp)
+-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		call wmpncguard2(vpml_exyze,nyp,tguard,nx,kstrt,nvp)
+ 		! Dump the E field at n+1
+ 		if ((wescx > 0.) .or. (wescy > 0.)) then
+@@ -1015,10 +1009,10 @@ module modmpfieldpml2
+ 		                   wescx,wescy,wfppml,wfpdump,nx,ny,nyp,nxe,nypmx)
+ 		! Transform the PML fields to Fourier space'
+ 		isign = -1
+-		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
+-		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_bxyze,vpml_bxyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
++		call wmpfft2rn(vpml_exyze,vpml_exyz,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		! Update the PML B field from n+1/2 to n+1'
+ 		call mpmaxwelb2pml(vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
+ 		                   cut,ffc,affp,ci,dt,wm,tfield,nx,ny,&
+@@ -1027,8 +1021,8 @@ module modmpfieldpml2
+ 		call mpcopypml(vpml_bxyz,vpml_bxyz_np1,4,nye,kxp)
+ 		! Transform the PML B field at n+1 to real space'
+ 		isign = 1
+-		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		call wmpncguard2(vpml_bxyze_np1,nyp,tguard,nx,kstrt,nvp)
+ 		! Dump the B field at n+1
+ 		if ((wescx > 0.) .or. (wescy > 0.)) then
+@@ -1040,8 +1034,8 @@ module modmpfieldpml2
+ 		                   wescx,wescy,wmppml,wmpdump,nx,ny,nyp,nxe,nypmx)
+ 		! Transform the PML B field at n+1 to Fourier space'
+ 		isign = -1
+-		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-					   indy,kstrt,nvp,kyp,ny,nterf,ierr)
++		call wmpfft2rn(vpml_bxyze_np1,vpml_bxyz_np1,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++					   ny,kstrt,nvp,kyp,nterf,ierr)
+ 		! Update the box E and B fields
+ 		call mpupdatefields(exyz,bxyz,vpml_exyz,vpml_bxyz_np1,ny,nye,kxp,kstrt)
+     end subroutine mpmaxwel2pml_yee
+@@ -1061,7 +1055,7 @@ module modmpfieldpml2
+ 	!> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+ 	!>        = sigma_y(yp(j))
+ 	!> @param[in] dt time step
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++	!> @param[in] nx number of grid points (cells) in x
+ 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+ 	!>        cells)
+ 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+@@ -1129,7 +1123,7 @@ module modmpfieldpml2
+ 	!> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+ 	!>        = sigma_y(yp(j))
+ 	!> @param[in] dt time step
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++	!> @param[in] nx number of grid points (cells) in x
+ 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+ 	!>        cells)
+ 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+@@ -1202,7 +1196,7 @@ module modmpfieldpml2
+ 	!> @param[in] sigma PML conductivity: sigma(1,i,j) = sigma_x(x(i)), sigma(2,i,j)
+ 	!>        = sigma_y(yp(j))
+ 	!> @param[in] dt time step
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++	!> @param[in] nx number of grid points (cells) in x
+ 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+ 	!>        cells)
+ 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+@@ -1283,8 +1277,8 @@ module modmpfieldpml2
+ 	!> @param[in,out] wpml field energy in the layers at the new time (this process)
+ 	!> @param[in,out] wdump time-integrated field energy absorbed in the layers (this
+ 	!>        process)
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++	!> @param[in] nx number of grid points (cells) in x
++	!> @param[in] ny number of grid points (cells) in y
+ 	!> @param[in] nyp number of primary (complete) grid points in y in this particle
+ 	!>        partition
+ 	!> @param[in] nxe first dimension of real-space arrays, nx + 2 (includes guard
+@@ -1397,7 +1391,7 @@ module modmpfieldpml2
+ 	!>        (2) = Eyx, (3) = Ezx, (4) = Ezy
+ 	!> @param[in,out] vpml_bxyz split PML magnetic field in Fourier space: (1) = Bxy,
+ 	!>        (2) = Byx, (3) = Bzx, (4) = Bzy
+-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++	!> @param[in] ny number of grid points (cells) in y
+ 	!> @param[in] nye first dimension of Fourier-space field arrays, ny + 2
+ 	!> @param[in] kxp number of complex grid points in x in each Fourier-space
+ 	!>        partition, (nx/2 - 1)/nvp + 1
+@@ -1453,8 +1447,8 @@ module modmpfieldpml2
+ 	!> @param[in] dt time step
+ 	!> @param[in,out] wm magnetic field energy
+ 	!> @param[in,out] tfield accumulated time spent in the field solver
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++	!> @param[in] nx number of grid points (cells) in x
++	!> @param[in] ny number of grid points (cells) in y
+ 	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+ 	!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+ 	!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+@@ -1524,8 +1518,8 @@ module modmpfieldpml2
+ 	!> @param[in] dt time step
+ 	!> @param[in,out] wf transverse electric field energy
+ 	!> @param[in,out] tfield accumulated time spent in the field solver
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++	!> @param[in] nx number of grid points (cells) in x
++	!> @param[in] ny number of grid points (cells) in y
+ 	!> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+ 	!> @param[in] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+ 	!> @param[in] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+diff --git a/source/f90/modmpgard2.f90 b/source/f90/modmpgard2.f90
+index eb369ec..eea2836 100644
+--- a/source/f90/modmpgard2.f90
++++ b/source/f90/modmpgard2.f90
+@@ -37,7 +37,7 @@
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+       !> @param[in,out] tguard accumulated time spent in guard-cell operations
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       subroutine mpdguard2x(q,nyp,tguard,nx)
+ ! replicates local periodic scalar field
+       implicit none
+@@ -67,7 +67,7 @@
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+       !> @param[in,out] tguard accumulated time spent in guard-cell operations
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       subroutine mpcguard2x(fxy,nyp,tguard,nx)
+ ! replicates local periodic vector field
+       implicit none
+@@ -96,7 +96,7 @@
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+       !> @param[in,out] tguard accumulated time spent in guard-cell operations
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       subroutine mpaguard2x(q,nyp,tguard,nx)
+ ! accumulates local periodic scalar field
+       implicit none
+@@ -125,7 +125,7 @@
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+       !> @param[in,out] tguard accumulated time spent in guard-cell operations
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       subroutine mpacguard2x(cu,nyp,tguard,nx)
+ ! accumulates local periodic vector field
+       implicit none
+diff --git a/source/f90/modmpinit2.f90 b/source/f90/modmpinit2.f90
+index 14b7d4b..0308224 100644
+--- a/source/f90/modmpinit2.f90
++++ b/source/f90/modmpinit2.f90
+@@ -50,7 +50,7 @@
+       !> @param[in,out] nypmx maximum size of the particle partition in y, including
+       !>        guard cells
+       !> @param[in,out] nypmn minimum value of nyp over all partitions
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       !> @param[in] delta delta(1), delta(2) = cell size in x and y
+@@ -96,8 +96,8 @@
+       !> @param[in] vdy drift velocity (momentum if relativistic) in y
+       !> @param[in] npx number of particles distributed in x over the whole box
+       !> @param[in] npy number of particles distributed in y over the whole box
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] ipbc particle boundary condition: 0 = none, 1 = 2D periodic, 2 = 2D
+       !>        reflecting, 3 = mixed reflecting/periodic
+       !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+@@ -151,8 +151,8 @@
+ 	  !> @param[in] vdz drift velocity (momentum if relativistic) in z
+ 	  !> @param[in] npx number of particles distributed in x over the whole box
+ 	  !> @param[in] npy number of particles distributed in y over the whole box
+-	  !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-	  !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++	  !> @param[in] nx number of grid points (cells) in x
++	  !> @param[in] ny number of grid points (cells) in y
+ 	  !> @param[in] ipbc particle boundary condition: 0 = none, 1 = 2D periodic, 2 = 2D
+ 	  !>        reflecting, 3 = mixed reflecting/periodic
+ 	  !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+@@ -297,8 +297,8 @@
+ 	  !> @param[in] vdz drift velocity (momentum if relativistic) in z
+ 	  !> @param[in] npx number of particles distributed in x over the whole box
+ 	  !> @param[in] npy number of particles distributed in y over the whole box
+-	  !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-	  !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++	  !> @param[in] nx number of grid points (cells) in x
++	  !> @param[in] ny number of grid points (cells) in y
+ 	  !> @param[in] idimp size of phase space = 5 (x, y, vx, vy, vz)
+ 	  !> @param[in] npmax maximum number of particles in each partition (second
+ 	  !>        dimension of part)
+diff --git a/source/f90/modmpsort2.f90 b/source/f90/modmpsort2.f90
+index 6392f47..8657969 100644
+--- a/source/f90/modmpsort2.f90
++++ b/source/f90/modmpsort2.f90
+@@ -53,8 +53,8 @@
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+       !> @param[in,out] tsort accumulated time spent sorting particles by tile
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] x x(i) = (i-1)*delta(1), position of grid point i in x (size nx+2)
+diff --git a/source/f90/mpplib2.f90 b/source/f90/mpplib2.f90
+index a357eb7..4dd4211 100644
+--- a/source/f90/mpplib2.f90
++++ b/source/f90/mpplib2.f90
+@@ -441,7 +441,7 @@
+       !> @param[in,out] scr scr(j) = scratch array for particle partition
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+@@ -506,7 +506,7 @@
+       !> @param[in,out] scr scr(ndim,j) = scratch array for particle partition
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] ndim number of vector components (leading dimension of the field
+       !>        arrays)
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+@@ -592,7 +592,7 @@
+       !>        Fourier space to real space
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+       !>        - 1)/nvp + 1
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+@@ -868,8 +868,8 @@
+       !> @param[in,out] g second field array (see the routine description)
+       !> @param[in,out] s (s, t) complex scratch arrays
+       !> @param[in,out] t (s, t) complex scratch arrays
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kxp number of complex grid points in x in each Fourier-space
+       !>        partition, (nx/2 - 1)/nvp + 1
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+@@ -985,8 +985,8 @@
+       !> @param[in,out] g second field array (see the routine description)
+       !> @param[in,out] s (s, t) complex scratch arrays
+       !> @param[in,out] t (s, t) complex scratch arrays
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kxp number of complex grid points in x in each Fourier-space
+       !>        partition, (nx/2 - 1)/nvp + 1
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+@@ -1372,7 +1372,7 @@
+       !> @param[in,out] scr scr(j) = scratch array for particle partition
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+@@ -1395,7 +1395,7 @@
+       !> @param[in,out] scr scr(j) = scratch array for particle partition
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] ndim number of vector components (leading dimension of the field
+       !>        arrays)
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+@@ -1431,7 +1431,7 @@
+       !>        Fourier space to real space
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+       !>        - 1)/nvp + 1
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       !> @param[in] nxv first dimension of real-space field arrays, must be \>= nx+1
+@@ -1461,8 +1461,8 @@
+       !> @param[in,out] g second field array (see the routine description)
+       !> @param[in,out] s (s, t) complex scratch arrays
+       !> @param[in,out] t (s, t) complex scratch arrays
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kxp number of complex grid points in x in each Fourier-space
+       !>        partition, (nx/2 - 1)/nvp + 1
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+@@ -1493,8 +1493,8 @@
+       !> @param[in,out] g second field array (see the routine description)
+       !> @param[in,out] s (s, t) complex scratch arrays
+       !> @param[in,out] t (s, t) complex scratch arrays
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kxp number of complex grid points in x in each Fourier-space
+       !>        partition, (nx/2 - 1)/nvp + 1
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+diff --git a/source/f90/mppmod2.f90 b/source/f90/mppmod2.f90
+index b7d4092..a9b633b 100644
+--- a/source/f90/mppmod2.f90
++++ b/source/f90/mppmod2.f90
+@@ -117,7 +117,7 @@
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+       !> @param[in,out] tguard accumulated time spent in guard-cell operations
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       subroutine mpnaguard2(f,nyp,tguard,nx,kstrt,nvp)
+@@ -155,7 +155,7 @@
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+       !> @param[in,out] tguard accumulated time spent in guard-cell operations
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       subroutine mpnacguard2(f,nyp,tguard,nx,kstrt,nvp)
+@@ -198,7 +198,7 @@
+       !> @param[in,out] tfmov accumulated time spent moving fields between partitions
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+       !>        - 1)/nvp + 1
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       !> @param[in,out] mter number of shifts required by the field manager; if 0 on
+@@ -256,7 +256,7 @@
+       !> @param[in,out] tfmov accumulated time spent moving fields between partitions
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+       !>        - 1)/nvp + 1
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       !> @param[in,out] mter number of shifts required by the field manager; if 0 on
+diff --git a/source/f90/ompplib2.f90 b/source/f90/ompplib2.f90
+index d5ca5c8..3e19549 100644
+--- a/source/f90/ompplib2.f90
++++ b/source/f90/ompplib2.f90
+@@ -90,8 +90,8 @@
+       !>        partition, (nx/2 - 1)/nvp + 1
+       !> @param[in] noff lowermost global grid point (in y) of this particle partition
+       !> @param[in] moff offset of this partition in the kx array, kxp*(kstrt-1)
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] delta delta(1), delta(2) = cell size in x and y
+       !>
+       !> @author Michael J. Touati, UCLA, 2016, March
+@@ -188,8 +188,8 @@
+ 	!> setup_coef_center_scheme
+ 	!>
+ 	!> @param[in] stencil half of the finite-difference order (FDTD/2)
+-	!> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-	!> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++	!> @param[in] nx number of grid points (cells) in x
++	!> @param[in] ny number of grid points (cells) in y
+ 	!> @param[in] delta delta(1), delta(2) = cell size in x and y
+ 	!> @param[in,out] kx kx(i) = 2*pi*(i-1)/(nx*delta(1)), wavenumbers in x
+ 	!> @param[in,out] ky ky(j) = 2*pi*(j-1)/(ny*delta(2)), wavenumbers in y
+@@ -252,8 +252,8 @@
+       !>        processes
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
++      !> @param[in] nx number of grid points (cells) in x
++      !> @param[in] ny number of grid points (cells) in y
+       !> @param[in] mx number of grid cells in a sorting tile in x
+       !> @param[in] my number of grid cells in a sorting tile in y
+       !> @param[in] npbmx size of the buffer array ppbuff
+@@ -370,23 +370,22 @@
+       !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
+       !>        transpose time
+       !> @param[in,out] tfmov accumulated time spent moving fields between partitions
+-      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+-      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
++      !> @param[in] nx number of grid points in x (even)
++      !> @param[in] ny number of grid points in y (even)
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+       !>        - 1)/nvp + 1
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+       !> @param[in,out] mter number of shifts required by the field manager; if 0 on
+       !>        input, it is determined and returned
+       !> @param[in,out] ierr error flag (0 = no error)
+-      subroutine wmpfft2r(f,g,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-     &indy,kstrt,nvp,kyp,ny,mter,ierr)
++      subroutine wmpfft2r(f,g,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++     &ny,kstrt,nvp,kyp,mter,ierr)
+ ! performs 2d real/complex FFT for scalar data
+ ! data in real space has a non-uniform partition,
+ ! data in fourier space has a uniform partition
+       implicit none
+-      integer, intent(in) :: isign, indx, indy, kstrt, nvp, kyp, ny
++      integer, intent(in) :: isign, nx, ny, kstrt, nvp, kyp
+       integer, intent(in) :: noff, nyp
+       integer, intent(inout) :: mter, ierr
+       real, intent(inout) :: tfmov
+@@ -401,11 +400,11 @@
+          call mpfmove2(f,noff,nyp,isign,tfmov,kyp,ny,kstrt,nvp,mter,ierr&
+      &)
+ ! wrapper function for scalar 2d real/complex FFT
+-         call mpfft2r(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp,kyp)
++         call mpfft2r(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp,kyp)
+ ! forward fourier transform: from complex to real
+       else if (isign > 0) then
+ ! wrapper function for scalar 2d real/complex FFT
+-         call mpfft2r(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp,kyp)
++         call mpfft2r(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp,kyp)
+ ! moves scalar grids from uniform to non-uniform partition
+          call mpfmove2(f,noff,nyp,isign,tfmov,kyp,ny,kstrt,nvp,mter,ierr&
+      &)
+@@ -430,23 +429,22 @@
+       !> @param[in,out] tfft tfft(1) = accumulated FFT time, tfft(2) = accumulated
+       !>        transpose time
+       !> @param[in,out] tfmov accumulated time spent moving fields between partitions
+-      !> @param[in] indx exponent of the grid size in x, nx = 2**indx
+-      !> @param[in] indy exponent of the grid size in y, ny = 2**indy
++      !> @param[in] nx number of grid points in x (even)
++      !> @param[in] ny number of grid points in y (even)
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       !> @param[in] kyp number of grid points in y in each uniform field partition, (ny
+       !>        - 1)/nvp + 1
+-      !> @param[in] ny number of grid points (cells) in y, ny = 2**indy
+       !> @param[in,out] mter number of shifts required by the field manager; if 0 on
+       !>        input, it is determined and returned
+       !> @param[in,out] ierr error flag (0 = no error)
+-      subroutine wmpfft2rn(f,g,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,&
+-     &indy,kstrt,nvp,kyp,ny,mter,ierr)
++      subroutine wmpfft2rn(f,g,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,&
++     &ny,kstrt,nvp,kyp,mter,ierr)
+ ! performs 2d real/complex FFT for n component vector data
+ ! data in real space has a non-uniform partition,
+ ! data in fourier space has a uniform partition
+       implicit none
+-      integer, intent(in) :: isign, indx, indy, kstrt, nvp, kyp, ny
++      integer, intent(in) :: isign, nx, ny, kstrt, nvp, kyp
+       integer, intent(in) :: noff, nyp
+       integer, intent(inout) :: mter, ierr
+       real, intent(inout) :: tfmov
+@@ -461,11 +459,11 @@
+          call mpfnmove2(f,noff,nyp,isign,tfmov,kyp,ny,kstrt,nvp,mter,   &
+      &ierr)
+ ! wrapper function for n component vector 2d real/complex FFT
+-         call mpfft2rn(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp,kyp)
++         call mpfft2rn(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp,kyp)
+ ! forward fourier transform
+       else if (isign > 0) then
+ ! wrapper function for n component vector 2d real/complex FFT
+-         call mpfft2rn(f,g,isign,mixup,sct,tfft,indx,indy,kstrt,nvp,kyp)
++         call mpfft2rn(f,g,isign,mixup,sct,tfft,nx,ny,kstrt,nvp,kyp)
+ ! moves vector grids from uniform to non-uniform partition
+          call mpfnmove2(f,noff,nyp,isign,tfmov,kyp,ny,kstrt,nvp,mter,   &
+      &ierr)
+@@ -479,7 +477,7 @@
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+       !> @param[in,out] tguard accumulated time spent in guard-cell operations
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       subroutine wmpcguard2(f,nyp,tguard,nx,kstrt,nvp)
+@@ -501,7 +499,7 @@
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+       !> @param[in,out] tguard accumulated time spent in guard-cell operations
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       subroutine wmpncguard2(f,nyp,tguard,nx,kstrt,nvp)
+@@ -523,7 +521,7 @@
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+       !> @param[in,out] tguard accumulated time spent in guard-cell operations
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       subroutine wmpaguard2(f,nyp,tguard,nx,kstrt,nvp)
+@@ -545,7 +543,7 @@
+       !> @param[in] nyp number of primary (complete) grid points in y in this particle
+       !>        partition
+       !> @param[in,out] tguard accumulated time spent in guard-cell operations
+-      !> @param[in] nx number of grid points (cells) in x, nx = 2**indx
++      !> @param[in] nx number of grid points (cells) in x
+       !> @param[in] kstrt starting data block number, i.e. MPI rank + 1
+       !> @param[in] nvp number of MPI processes
+       subroutine wmpnacguard2(f,nyp,tguard,nx,kstrt,nvp)
+diff --git a/source/f90/upic-emma-gpu.f90 b/source/f90/upic-emma-gpu.f90
+index fbc69d6..ed5fd77 100644
+--- a/source/f90/upic-emma-gpu.f90
++++ b/source/f90/upic-emma-gpu.f90
+@@ -164,6 +164,7 @@
+       integer :: n,i,j
+       integer :: nx, ny, nxh, nyh, nxe, nye, nxeh, nnxe, nxyh, nxhy
+       integer :: mx1, ntime, nloop, isign, ierr
++      integer :: ierr_grid
+       real :: affp, dth, omt, wp0
+       double precision :: np
+       
+@@ -396,6 +397,8 @@
+       call dtimer(dtime,itime,-1)
+ ! read the input deck ( M Touati)
+       call read_input_deck()
++! grid size: #nx/#ny, or 2**indx/2**indy
++      call grid_cells(nx,ny,ierr_grid)
+       write(*,*) 'before normalization'
+       relativity = 0
+       if (relativistic) relativity = 1
+@@ -407,8 +410,8 @@
+       A_ion      = atomic_weight
+       Z_ion      = ionization_state
+       de         = den_me
+-      npx        = int((NpicX)*(2**indx))
+-      npy        = int((NpicY)*(2**indy)) 
++      npx        = int((NpicX)*nx)
++      npy        = int((NpicY)*ny)
+       dphtime    = Delta_t_diag
+       store_cond = .false.
+       select case (units)
+@@ -438,13 +441,13 @@
+       		vy0 = py0
+       		vz0 = pz0
+       end select
+-      Ndiag = (4**indx) - 1
++      Ndiag = nx*nx - 1
+       if (Ndiag_in > 0) Ndiag = Ndiag_in
+ ! initialize scalars for standard code
+ ! np = total number of particles in simulation
+       np =  dble(npx)*dble(npy)
+ ! nx/ny = number of grid points in x/y direction
+-      nx = 2**indx; ny = 2**indy; nxh = nx/2; nyh = max(1,ny/2)
++      nxh = nx/2; nyh = max(1,ny/2)
+       nxe = nx + 2; nye = ny + 2; nxeh = nxe/2; nnxe = ndim*nxe
+       nxyh = max(nx,ny)/2; nxhy = max(nxh,ny)
+ ! mx1 = number of tiles in x direction
+@@ -521,6 +524,14 @@
+       else
+          call gpu_setgbsize(nblock_gpu)
+       endif
++! nx and ny must be even (Fourier-space layout)
++      if (ierr_grid /= 0) then
++         if (kstrt==1) then
++         write (*,*) 'nx and ny must be even numbers of at least 2: nx, ny=', nx, ny
++         endif
++         call PPEXIT()
++         stop
++      endif
+ ! check if too many processors
+       if (nvp > ny) then
+          if (kstrt==1) then
+@@ -687,7 +698,7 @@
+       dth = 0.0
+ !
+ ! prepare fft tables
+-      call mpfft2_init(mixup,sct,indx,indy)
++      call mpfft2_init(mixup,sct,nx,ny)
+ ! Emulation of a Finite Time Finite Difference Yee Scheme
+       stencil = 0
+       if (FDTD .ge. 2) then
+@@ -852,7 +863,7 @@
+       call gpu_copyin(g_ffc,ffc,nbc(nyh*kxp))
+       call gpu_copyin(g_ecorr,exyz_corr(:,1:3),nbc(12))
+       call gpu_copyin(g_bcorr,bxyz_corr(:,1:3),nbc(12))
+-      call gpufft2_init(indx,indy,kstrt,nvp,kxp,kyp,nxeh,nye,4,irc)
++      call gpufft2_init(nx,ny,kstrt,nvp,kxp,kyp,nxeh,nye,4,irc)
+       call GPU_PORDER2L_INIT(idimp,nppmx0,mx1,mxyp1,npbmx,ntmaxp,nbmaxp)
+       if (movion) call GPU_PORDER2L_INIT(idimp,nppmx0i,mx1,mxyp1,npbmxi,&
+      &ntmaxpi,nbmaxpi)
+diff --git a/source/f90/upic-emma.f90 b/source/f90/upic-emma.f90
+index 0d58da7..2a01f05 100644
+--- a/source/f90/upic-emma.f90
++++ b/source/f90/upic-emma.f90
+@@ -141,6 +141,7 @@
+       integer :: n,i,j
+       integer :: nx, ny, nxh, nyh, nxe, nye, nxeh, nnxe, nxyh, nxhy
+       integer :: mx1, ntime, nloop, isign, ierr
++      integer :: ierr_grid
+       real :: affp, dth, omt, wp0
+       double precision :: np
+       
+@@ -361,6 +362,8 @@
+       call dtimer(dtime,itime,-1)
+ ! read the input deck ( M Touati)
+       call read_input_deck()
++! grid size: #nx/#ny, or 2**indx/2**indy
++      call grid_cells(nx,ny,ierr_grid)
+       write(*,*) 'before normalization'
+       relativity = 0
+       if (relativistic) relativity = 1
+@@ -372,8 +375,8 @@
+       A_ion      = atomic_weight
+       Z_ion      = ionization_state
+       de         = den_me
+-      npx        = int((NpicX)*(2**indx))
+-      npy        = int((NpicY)*(2**indy)) 
++      npx        = int((NpicX)*nx)
++      npy        = int((NpicY)*ny)
+       dphtime    = Delta_t_diag
+       store_cond = .false.
+       select case (units)
+@@ -403,13 +406,13 @@
+       		vy0 = py0
+       		vz0 = pz0
+       end select
+-      Ndiag = (4**indx) - 1
++      Ndiag = nx*nx - 1
+       if (Ndiag_in > 0) Ndiag = Ndiag_in
+ ! initialize scalars for standard code
+ ! np = total number of particles in simulation
+       np =  dble(npx)*dble(npy)
+ ! nx/ny = number of grid points in x/y direction
+-      nx = 2**indx; ny = 2**indy; nxh = nx/2; nyh = max(1,ny/2)
++      nxh = nx/2; nyh = max(1,ny/2)
+       nxe = nx + 2; nye = ny + 2; nxeh = nxe/2; nnxe = ndim*nxe
+       nxyh = max(nx,ny)/2; nxhy = max(nxh,ny)
+ ! mx1 = number of tiles in x direction
+@@ -474,6 +477,14 @@
+ ! initialize for distributed memory parallel processing
+       call PPINIT2(idproc,nvp)
+       kstrt = idproc + 1
++! nx and ny must be even (Fourier-space layout)
++      if (ierr_grid /= 0) then
++         if (kstrt==1) then
++         write (*,*) 'nx and ny must be even numbers of at least 2: nx, ny=', nx, ny
++         endif
++         call PPEXIT()
++         stop
++      endif
+ ! check if too many processors
+       if (nvp > ny) then
+          if (kstrt==1) then
+@@ -633,7 +644,7 @@
+       dth = 0.0
+ !
+ ! prepare fft tables
+-      call mpfft2_init(mixup,sct,indx,indy)
++      call mpfft2_init(mixup,sct,nx,ny)
+ ! Emulation of a Finite Time Finite Difference Yee Scheme
+       stencil = 0
+       if (FDTD .ge. 2) then
+@@ -979,10 +990,10 @@
+             ! test-charge work).
+     !       call wmpncguard2(fxyze,nyp,tguard,nx,kstrt,nvp)
+     !       call wmpncguard2(bxyze,nyp,tguard,nx,kstrt,nvp)
+-    !       call wmpfft2rn(fxyze,exyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
+-    !           &indy,kstrt,nvp,kyp,ny,nterf,ierr)
+-    !       call wmpfft2rn(bxyze,bxyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
+-    !           &indy,kstrt,nvp,kyp,ny,nterf,ierr)
++    !       call wmpfft2rn(fxyze,exyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,  &
++    !           &ny,kstrt,nvp,kyp,nterf,ierr)
++    !       call wmpfft2rn(bxyze,bxyzl,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,  &
++    !           &ny,kstrt,nvp,kyp,nterf,ierr)
+     !       call mpemfield2(exyz,exyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
+     !       call mpemfield2(bxyz,bxyzl,FDTD,ffc,isign,kx,ky,ax,ay,tfield,nx,ny,kstrt)
+     !       exyz = exyz + exyzl
+@@ -995,8 +1006,8 @@
+ ! transform charge to fourier space with OpenMP:
+ ! updates qt, nterf, and ierr, modifies qtot
+       isign = -1
+-      call wmpfft2r(qtot,qt,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
+-     &kstrt,nvp,kyp,ny,nterf,ierr)
++      call wmpfft2r(qtot,qt,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,ny,&
++     &kstrt,nvp,kyp,nterf,ierr)
+ ! filter the charge with the same f(k) as the current (keeps the electric
+ ! and magnetic forces on a relativistic beam consistent)
+       if (filter_k > 0.) call mpfilter2s(qt,filter_k,kx,ky,nx,ny,kstrt,tfield)
+@@ -1004,8 +1015,8 @@
+ ! transform current to fourier space with OpenMP:
+ ! updates cut, nterf, and ierr, modifies cut
+       isign = -1
+-      call wmpfft2rn(cutot,cut,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
+-     &indy,kstrt,nvp,kyp,ny,nterf,ierr)
++      call wmpfft2rn(cutot,cut,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,  &
++     &ny,kstrt,nvp,kyp,nterf,ierr)
+ !
+ ! Diagnostic of the two first particle distribution moments in Fourier space ( M Touati )
+ !     if (store_cond) then
+@@ -1026,8 +1037,8 @@
+ 
+       isign = 1
+       cut_diag = cut
+-      call wmpfft2rn(cu_diag,cut_diag,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,  &
+-     &indy,kstrt,nvp,kyp,ny,nterf,ierr)
++      call wmpfft2rn(cu_diag,cut_diag,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,  &
++     &ny,kstrt,nvp,kyp,nterf,ierr)
+ !
+ ! calculate electromagnetic fields in fourier space with OpenMP:
+ ! updates exyz, bxyz, wf, wm
+@@ -1044,7 +1055,7 @@
+          call wmpnacguard2(amu,nyp,tguard,nx,kstrt,nvp)
+          isign = -1
+          call wmpfft2rn(amu,amut,noff,nyp,isign,mixup,sct,tfft,tfmov,   &
+-     &indx,indy,kstrt,nvp,kyp,ny,nterf,ierr)
++     &nx,ny,kstrt,nvp,kyp,nterf,ierr)
+          
+          call mpdcuperp2(dcut,amut,tfield,nx,ny,kstrt,kx,ky)
+          
+@@ -1064,7 +1075,7 @@
+       else
+ ! absorbing boundary conditions case
+       	 if (((BCx == 0) .or. (BCy == 0))) then
+-      	 	call mpmaxwel2pml(PML_scheme,ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
++      	 	call mpmaxwel2pml(PML_scheme,ndim,nx,nxe,ny,nye,nyp,nypmx,nxhy,nxyh,nyh,kxp,kyp,&
+ 	                          nvp,kstrt,noff,BCx,BCy,L_PML,ax,ay,affp,ci,dt,kx,ky,x,yp,delta,sigma,&
+ 	                          ffc,cut,nterf,ierr,mixup,wm,wf,tfield,tfmov,tguard,&
+ 	                          tfft,vpml_exyz,vpml_bxyz,FDTD,vpml_exyz_corr,vpml_bxyz_corr,&
+@@ -1124,8 +1135,8 @@
+ ! transform force to real space with OpenMP:
+ ! updates fxyze, nterf, and ierr, modifies fxyt
+       isign = 1
+-      call wmpfft2rn(fxyze,fxyt,noff,nyp,isign,mixup,sct,tfft,tfmov,indx&
+-     &,indy,kstrt,nvp,kyp,ny,nterf,ierr)
++      call wmpfft2rn(fxyze,fxyt,noff,nyp,isign,mixup,sct,tfft,tfmov,nx&
++     &,ny,kstrt,nvp,kyp,nterf,ierr)
+ !     do i=1,nye
+ !         do j=1,kxp
+ !             if((fxyt(1,i,j)) .ne. fxyt(1,i,j)) write(*,*) 'NAN alert',i,j
+@@ -1135,8 +1146,8 @@
+ ! transform magnetic field to real space with OpenMP:
+ ! updates bxyze, nterf, and ierr, modifies bxyt
+       isign = 1
+-      call wmpfft2rn(bxyze,bxyt,noff,nyp,isign,mixup,sct,tfft,tfmov,indx&
+-     &,indy,kstrt,nvp,kyp,ny,nterf,ierr)
++      call wmpfft2rn(bxyze,bxyt,noff,nyp,isign,mixup,sct,tfft,tfmov,nx&
++     &,ny,kstrt,nvp,kyp,nterf,ierr)
+ !     do i=1,nye
+ !         do j=1,kxp
+ !             if((bxyt(1,i,j)) .ne. bxyt(1,i,j)) write(*,*) 'NAN alert',i,j
+diff --git a/source/test/compare_fft.py b/source/test/compare_fft.py
+index d8b31cf..42d0ea5 100644
+--- a/source/test/compare_fft.py
++++ b/source/test/compare_fft.py
+@@ -1,32 +1,105 @@
+ #!/usr/bin/env python3
+-"""Compare the Fourier-space output of test_fft for two builds.
+-
+-Usage: python3 compare_fft.py <label A> <label B> [tolerance]
+-Reads fft_<label>_n<ndim>_<rank>.bin (complex, Fortran real kind 8)
+-from the current folder and reports the largest difference relative
+-to the largest mode, for each number of components and rank.
+-Exits with status 1 if any difference exceeds the tolerance
+-(default 1e-12).
++"""Check the Fourier-space output of test_fft.
++
++Two uses, from the folder holding the fft_*.bin files:
++
++  python3 compare_fft.py <label A> <label B> [tolerance]
++      compare two builds (e.g. builtin and fftw) mode by mode
++  python3 compare_fft.py --numpy <label> <nx> <ny> <nranks> [tolerance]
++      compare one build with numpy's FFT of the same input
++
++Files: fft_<label>_n<ndim>_<rank>.bin, the Fourier-space array
++g(ndim, ny, kxp) of each rank, and fft_<label>_in_n<ndim>_<rank>.bin, its
++real-space input f(ndim, nx, kypp); complex and real Fortran kind 8.
++Reports the largest difference relative to the largest mode and exits
++with status 1 if it exceeds the tolerance (default 1e-12).
++
++Layout checked against numpy (F = fft2(f)/(nx*ny), F[ky, kx]):
++  kx = 1 .. nx/2-1:  g[kx][ky] = F[ky, kx]
++  kx = 0 column:     ky = 1 .. ny/2-1      -> F[ky, 0]
++                     ky = ny/2+1 .. ny-1   -> F[ky, nx/2]
++                     ky = 0    -> (Re F[0, 0],    Re F[0, nx/2])
++                     ky = ny/2 -> (Re F[ny/2, 0], Re F[ny/2, nx/2])
+ """
+ import glob
+ import sys
+ 
+ import numpy as np
+ 
+-a, b = sys.argv[1], sys.argv[2]
+-tol = float(sys.argv[3]) if len(sys.argv) > 3 else 1e-12
+-files = sorted(glob.glob(f"fft_{a}_n*_*.bin"))
+-if not files:
+-    sys.exit(f"no files fft_{a}_n*_*.bin")
+-worst = 0.0
+-for fa in files:
+-    fb = fa.replace(f"fft_{a}_", f"fft_{b}_", 1)
+-    x = np.fromfile(fa, dtype=np.complex128)
+-    y = np.fromfile(fb, dtype=np.complex128)
+-    if x.shape != y.shape:
+-        sys.exit(f"{fa} and {fb} differ in size")
+-    rel = np.abs(x - y).max() / max(np.abs(x).max(), 1e-300)
+-    worst = max(worst, rel)
+-    print(f"{fa[len('fft_') + len(a) + 1:-4]:>8}: max |{a} - {b}| / max |{a}| = {rel:.2e}")
+-print(f"worst {worst:.2e} (tolerance {tol:.0e})")
+-sys.exit(0 if worst <= tol else 1)
++
++def compare_builds(a, b, tol):
++    files = sorted(f for f in glob.glob(f"fft_{a}_n*_*.bin"))
++    if not files:
++        sys.exit(f"no files fft_{a}_n*_*.bin")
++    worst = 0.0
++    for fa in files:
++        fb = fa.replace(f"fft_{a}_", f"fft_{b}_", 1)
++        x = np.fromfile(fa, dtype=np.complex128)
++        y = np.fromfile(fb, dtype=np.complex128)
++        if x.shape != y.shape:
++            sys.exit(f"{fa} and {fb} differ in size")
++        rel = np.abs(x - y).max() / max(np.abs(x).max(), 1e-300)
++        worst = max(worst, rel)
++        print(f"{fa[len('fft_') + len(a) + 1:-4]:>8}: "
++              f"max |{a} - {b}| / max |{a}| = {rel:.2e}")
++    print(f"worst {worst:.2e} (tolerance {tol:.0e})")
++    return worst <= tol
++
++
++def expected(f, nx, ny):
++    """Fourier array G[kx, ky] in the code's packed layout, kx < nx/2."""
++    nxh, nyh = nx // 2, ny // 2
++    F = np.fft.fft2(f) / (nx * ny)
++    G = F[:, :nxh].T.copy()
++    col = np.empty(ny, dtype=complex)
++    col[1:nyh] = F[1:nyh, 0]
++    col[nyh + 1:] = F[nyh + 1:, nxh]
++    col[0] = F[0, 0].real + 1j * F[0, nxh].real
++    col[nyh] = F[nyh, 0].real + 1j * F[nyh, nxh].real
++    G[0] = col
++    return G
++
++
++def compare_numpy(label, nx, ny, nranks, tol):
++    nxh = nx // 2
++    kyp = (ny - 1) // nranks + 1
++    kxp = (nxh - 1) // nranks + 1
++    ndims = sorted({int(p.split("_n")[-1].split("_")[0])
++                    for p in glob.glob(f"fft_{label}_in_n*_0.bin")})
++    if not ndims:
++        sys.exit(f"no files fft_{label}_in_n*_0.bin")
++    worst = 0.0
++    for nd in ndims:
++        rows = []
++        for r in range(nranks):
++            kypp = min(kyp, max(0, ny - kyp * r))
++            a = np.fromfile(f"fft_{label}_in_n{nd}_{r}.bin")
++            rows.append(a.reshape(kypp, nx, nd))
++        f = np.concatenate(rows, axis=0)          # (y, x, c)
++        worst_nd = 0.0
++        for c in range(nd):
++            G = expected(f[:, :, c], nx, ny)     # (kx, ky)
++            scale = np.abs(G).max()
++            for r in range(nranks):
++                kxpp = min(kxp, max(0, nxh - kxp * r))
++                if kxpp == 0:
++                    continue
++                g = np.fromfile(f"fft_{label}_n{nd}_{r}.bin", dtype=complex)
++                g = g.reshape(kxp, ny, nd)[:kxpp, :, c]
++                ref = G[kxp * r:kxp * r + kxpp]
++                worst_nd = max(worst_nd, np.abs(g - ref).max() / scale)
++        worst = max(worst, worst_nd)
++        print(f"  ndim {nd}: max |{label} - numpy| / max = {worst_nd:.2e}")
++    print(f"worst {worst:.2e} (tolerance {tol:.0e})")
++    return worst <= tol
++
++
++if __name__ == "__main__":
++    args = sys.argv[1:]
++    if args and args[0] == "--numpy":
++        ok = compare_numpy(args[1], int(args[2]), int(args[3]), int(args[4]),
++                           float(args[5]) if len(args) > 5 else 1e-12)
++    else:
++        ok = compare_builds(args[0], args[1],
++                            float(args[2]) if len(args) > 2 else 1e-12)
++    sys.exit(0 if ok else 1)
+diff --git a/source/test/test_fft.f90 b/source/test/test_fft.f90
+index c27ebd3..b8b01c1 100644
+--- a/source/test/test_fft.f90
++++ b/source/test/test_fft.f90
+@@ -4,18 +4,19 @@
+ !> Transforms random data of 1 to 5 components forward and back with
+ !> WPPFFT2RM, WPPFFT2RM2, WPPFFT2RM3 and WPPFFT2RMN, checks that the
+ !> round trip returns the input, and writes the Fourier-space result of
+-!> each rank to fft_<label>_<rank>.bin.  Built twice by
++!> each rank to fft_<label>_n<ndim>_<rank>.bin (input: fft_<label>_in_...).  Built twice by
+ !> `make -f makefile-tp12 test-fft`, once with the built-in stages
+ !> (libmpfft2x.f) and once with FFTW (source/c/fftw2.c); the make target
+ !> then compares the two sets of files (source/test/compare_fft.py).
+ !>
+-!> Usage: mpirun -np N test_fft_<label> <label> [indx indy]
+-!>        (N = 1, 2, 4, ...; grid 2**indx by 2**indy, default 7 6)
++!> Usage: mpirun -np N test_fft_<label> <label> [nx ny]
++!>        (N = 1, 2, 4, ...; grid nx by ny, default 128 by 64; any even
++!>        sizes for FFTW, powers of two for the built-in FFT)
+       program test_fft
+       use mpplib2, only: PPINIT2, PPEXIT
+       implicit none
+-      integer :: indx = 7, indy = 6
+-      integer :: nx, ny, nxh, nxvh, nyv, kxp, kyp, kypd, nxhyd, nxyhd
++      integer :: nx = 128, ny = 64
++      integer :: nxh, nxvh, nyv, kxp, kyp, kypd, nxhyd, nxyhd
+       integer :: idproc, nvp, kstrt, ndim, isign, nerr, i, j, k, kypp, ks
+       integer :: ntpose, iu
+       integer, dimension(:), allocatable :: mixup
+@@ -32,12 +33,12 @@
+       call get_command_argument(1,label)
+       if (len_trim(label)==0) label = 'run'
+       call get_command_argument(2,fname)
+-      if (len_trim(fname) > 0) read (fname,*) indx
++      if (len_trim(fname) > 0) read (fname,*) nx
+       call get_command_argument(3,fname)
+-      if (len_trim(fname) > 0) read (fname,*) indy
++      if (len_trim(fname) > 0) read (fname,*) ny
+       call PPINIT2(idproc,nvp)
+       kstrt = idproc + 1
+-      nx = 2**indx; ny = 2**indy; nxh = nx/2
++      nxh = nx/2
+       nxvh = nxh + 1; nyv = ny + 1
+       kxp = (nxh - 1)/nvp + 1
+       kyp = (ny - 1)/nvp + 1
+@@ -46,7 +47,7 @@
+       ks = kstrt - 1
+       kypp = min(kyp,max(0,ny-kyp*ks))
+       allocate(mixup(nxhyd),sct(nxyhd))
+-      call WPFFT2RINIT(mixup,sct,indx,indy,nxhyd,nxyhd)
++      call WPFFT2RINIT(mixup,sct,nx,ny,nxhyd,nxyhd)
+       call random_seed(size=nseed)
+       allocate(seed(nseed)); seed = 12345 + 17*kstrt
+       call random_seed(put=seed)
+@@ -67,6 +68,12 @@
+             enddo
+          enddo
+          f0 = f
++         write (fname,'(a,i0,a)') 'fft_'//trim(label)//'_in_n', ndim,    &
++     &      '_'//trim(rk)//'.bin'
++         open(newunit=iu,file=trim(fname),access='stream',               &
++     &        form='unformatted',status='replace')
++         write (iu) f0(:,1:nx,1:kypp)
++         close(iu)
+ ! forward: real space to Fourier space
+          isign = -1
+          ttp = 0.0
+@@ -110,17 +117,17 @@
+       complex, dimension(:,:,:), intent(inout) :: g
+       select case (ndim)
+       case (1)
+-         call WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy,  &
++         call WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny,  &
+      &      kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+       case (2)
+-         call WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy, &
++         call WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny, &
+      &      kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+       case (3)
+-         call WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy, &
++         call WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,nx,ny, &
+      &      kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
+       case default
+-         call WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,indx,   &
+-     &      indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
++         call WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,nx,   &
++     &      ny,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
+       end select
+       end subroutine
+       end program
+diff --git a/source/test/test_gpu.f90 b/source/test/test_gpu.f90
+index a337ef2..fd9e331 100644
+--- a/source/test/test_gpu.f90
++++ b/source/test/test_gpu.f90
+@@ -26,8 +26,9 @@
+       use antenna, only: LaunchLaser
+       implicit none
+       integer, parameter :: ndim = 3, idimp = 5, idps = 2
+-      integer :: indx = 5, indy = 5
+-      integer :: nx, ny, nxh, nyh, nxe, nye, nxeh, nxhy, nxyh
++      integer :: nx = 32, ny = 32
++      character(len=16) :: arg
++      integer :: nxh, nyh, nxe, nye, nxeh, nxhy, nxyh
+       integer :: nvp, idproc, kstrt, kxp, kyp, nyp, noff, nypmx, nypmn
+       integer :: mx = 8, my = 8, mx1, myp1, mxyp1, npp, nppmx, nppmx0
+       integer :: ntmaxp, npbmx, nbmaxp, irc, ierr, nterf, i, j, k, n
+@@ -81,7 +82,13 @@
+       endif
+       call test_init(kstrt)
+ !
+-      nx = 2**indx; ny = 2**indy; nxh = nx/2; nyh = max(1,ny/2)
++! grid nx by ny: command-line arguments, default 32 by 32 (any even
++! sizes with FFTW on the host; ny a multiple of the rank count)
++      call get_command_argument(1,arg)
++      if (len_trim(arg) > 0) read (arg,*) nx
++      call get_command_argument(2,arg)
++      if (len_trim(arg) > 0) read (arg,*) ny
++      nxh = nx/2; nyh = max(1,ny/2)
+       nxe = nx + 2; nye = ny + 2; nxeh = nxe/2
+       nxyh = max(nx,ny)/2; nxhy = max(nxh,ny)
+       delta = (/0.7, 1.3/)
+@@ -95,8 +102,8 @@
+       call GRID(x,y,kx,ky,yp,kpx,nxe,nye,nypmx,kxp,noff,kxp*(kstrt-1),  &
+      &nx,ny,delta)
+       allocate(mixup(nxhy),sct(nxyh))
+-      call mpfft2_init(mixup,sct,indx,indy)
+-      call gpufft2_init(indx,indy,kstrt,nvp,kxp,kyp,nxeh,nye,4,irc)
++      call mpfft2_init(mixup,sct,nx,ny)
++      call gpufft2_init(nx,ny,kstrt,nvp,kxp,kyp,nxeh,nye,4,irc)
+       if (kstrt==1) write (*,*) 'nx, ny, nvp, nyp, kxp, kyp = ', nx, ny,&
+      & nvp, nyp, kxp, kyp
+ !
+@@ -114,8 +121,8 @@
+       call gpu_copyin(g_f,f,nbr(ndim*nxe*nypmx))
+       f2 = f
+       isign = -1
+-      call wmpfft2rn(f2,g,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
+-     &kstrt,nvp,kyp,ny,nterf,ierr)
++      call wmpfft2rn(f2,g,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,ny,&
++     &kstrt,nvp,kyp,nterf,ierr)
+       tfft = 0.
+       call GPU_WFFT2RN(g_f,g_g,isign,ndim,nxe,nxh,ny,nye,kxp,kyp,kstrt, &
+      &nvp,tfft)
+@@ -127,8 +134,8 @@
+       call gpu_copyin(g_g,g,nbc(ndim*nye*kxp))
+       f2 = f
+       isign = 1
+-      call wmpfft2rn(f2,g2,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,    &
+-     &indy,kstrt,nvp,kyp,ny,nterf,ierr)
++      call wmpfft2rn(f2,g2,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,    &
++     &ny,kstrt,nvp,kyp,nterf,ierr)
+       call GPU_WFFT2RN(g_f,g_g,isign,ndim,nxe,nxh,ny,nye,kxp,kyp,kstrt, &
+      &nvp,tfft)
+       call gpu_copyout(f,g_f,nbr(ndim*nxe*nypmx))
+@@ -140,8 +147,8 @@
+       call gpu_copyin(g_f,q,nbr(nxe*nypmx))
+       q2 = q
+       isign = -1
+-      call wmpfft2r(q2,gs,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
+-     &kstrt,nvp,kyp,ny,nterf,ierr)
++      call wmpfft2r(q2,gs,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,ny,&
++     &kstrt,nvp,kyp,nterf,ierr)
+       call GPU_WFFT2RN(g_f,g_g,isign,1,nxe,nxh,ny,nye,kxp,kyp,kstrt,nvp,&
+      &tfft)
+       call gpu_copyout(gs2,g_g,nbc(nye*kxp))
+@@ -150,8 +157,8 @@
+       isign = 1
+       call gpu_copyin(g_g,gs,nbc(nye*kxp))
+       q2 = q
+-      call wmpfft2r(q2,gs,noff,nyp,isign,mixup,sct,tfft,tfmov,indx,indy,&
+-     &kstrt,nvp,kyp,ny,nterf,ierr)
++      call wmpfft2r(q2,gs,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,ny,&
++     &kstrt,nvp,kyp,nterf,ierr)
+       call GPU_WFFT2RN(g_f,g_g,isign,1,nxe,nxh,ny,nye,kxp,kyp,kstrt,nvp,&
+      &tfft)
+       call gpu_copyout(q,g_f,nbr(nxe*nypmx))
+@@ -525,7 +532,7 @@
+       call rand_c(ecu)
+       call put3(g_ecu,ecu)
+       wesx = real(it-2); wesy = real(3-it)
+-      call mpmaxwel2pml(scheme,ndim,indx,indy,nx,nxe,ny,nye,nyp,nypmx,  &
++      call mpmaxwel2pml(scheme,ndim,nx,nxe,ny,nye,nyp,nypmx,  &
+      &nxhy,nxyh,nyh,kxp,kyp,nvp,kstrt,noff,bcx,bcy,lpml,ax,ay,affp,ci,  &
+      &dtp,kx,ky,x,yp,delta,sigma,ffc,ecu,nterf,ierr,mixup,wm,wf,tt,tfmov&
+      &,tguard,tfft,vpe,vpb,fdtd,vpec,vpbc,sct,ea,eb,wesx,wesy,wfp,wmp,  &
+-- 
+2.43.0
+

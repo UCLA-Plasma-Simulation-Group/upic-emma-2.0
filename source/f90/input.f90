@@ -75,13 +75,14 @@ module input
 		real, public             :: theta
                 !> \#polardir: polarization, 0 = linear with E along z for propdir = 1.
                 real, public             :: polardir
-		!> \#shape: 0 = plane wave (1 = Gaussian is not implemented).
+		!> \#shape: 0 = plane wave, 1 = Gaussian beam (propdir 1: propagation along x).
 		integer, public          :: shape
 		!> \#tlaunch: antenna switch-on time.
 		real, public             :: tlaunch
-		!> \#FWHMt: total duration of the sin^2 envelope; \#FWHMs: Gaussian spot size (not used).
+		!> \#FWHMt: total duration of the sin^2 envelope; \#FWHMs: intensity FWHM of the
+		!> Gaussian beam at focus (shape 1).
 		real, public             :: FWHMt, FWHMs
-		!> \#xfocal, \#yfocal: focus position (Gaussian beam, not used).
+		!> \#xfocal, \#yfocal: focus (waist) position of the Gaussian beam (shape 1).
 		real, public             :: xfocal, yfocal
 		!> \#omega0: laser frequency; \#a0: normalized peak vector potential.
 		real, public             :: omega0, a0

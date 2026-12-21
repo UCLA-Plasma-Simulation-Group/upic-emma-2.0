@@ -67,7 +67,7 @@
 #
 #indy 4
 #
-#t_end 70.
+#t_end 150.
 #
 # units : ES or EM (LPI is not implemented in the driver)
 #units EM
@@ -123,8 +123,9 @@
 #            second cell (periodic in x).  It radiates in both
 #            directions; the backward half is absorbed by the left PML.
 # polardir : 0 -> E along z (for propdir = 1)
-# shape    : 0 = plane wave (shape = 1, Gaussian, is not implemented:
-#            nothing is launched)
+# shape    : 0 = plane wave (1 = Gaussian beam, focused at
+#            xfocal, yfocal with intensity FWHM FWHMs there; see the
+#            laser-overdense-slab example)
 # tlaunch  : antenna switch-on time
 # FWHMt    : TOTAL duration of the sin^2 envelope (the intensity FWHM
 #            of the field envelope is FWHMt/2)

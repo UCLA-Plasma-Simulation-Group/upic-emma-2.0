@@ -1,0 +1,145 @@
+From d1f0225fac17925c2a5466d12d8b6096459a95bf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 18:20:27 -0800
+Subject: [PATCH] examples/es-plasma-wave: Gaussian driver at k lambda_De =
+ 0.35
+
+---
+ examples/es-plasma-wave/README.md             | 18 +++-
+ .../input_deck_gaussian_driver_kld035         | 82 +++++++++++++++++++
+ 2 files changed, 99 insertions(+), 1 deletion(-)
+ create mode 100644 examples/es-plasma-wave/input_deck_gaussian_driver_kld035
+
+diff --git a/examples/es-plasma-wave/README.md b/examples/es-plasma-wave/README.md
+index 7369da1..e836e68 100644
+--- a/examples/es-plasma-wave/README.md
++++ b/examples/es-plasma-wave/README.md
+@@ -72,13 +72,14 @@ cd examples/es-plasma-wave
+ ./run.sh                                    # driven wave, 2 ranks, into ./run
+ ./run.sh --gpu                              # the same on 1 GPU
+ ./run.sh 2 run_ts input_deck_two_stream     # two-stream instability
++./run.sh 2 run_g input_deck_gaussian_driver_kld035   # Gaussian driver, k lambda_De = 0.35
+ python3 plot_es.py run                      # run/es_summary.png
+ python3 plot_es.py run --time 150           # snapshots at t = 150
+ ```
+ 
+ The `run.sh` script must be executable; if it isn't, run `chmod +x run.sh`.
+ 
+-## The two decks
++## The decks
+ 
+ - **`input_deck_driven_wave`**: a 256 × 64 grid with 128 electrons per cell
+   (2.1 M electrons) and λ_De = 2 dx, run to t = 200 (about 1.5 minutes on 2
+@@ -92,6 +93,21 @@ The `run.sh` script must be executable; if it isn't, run `chmod +x run.sh`.
+ - **`input_deck_two_stream`**: two cold beams at ±3.12 dx ω_pe. The fastest
+   mode, k v0 = 0.612, has a cold-beam growth rate γ = 0.354.
+ 
++- **`input_deck_gaussian_driver_kld035`**: a Gaussian driver (w0 = 12) on a
++  256 × 128 grid with 256 electrons per cell (8.4 M electrons), run to
++  t = 200 (about 6.5 minutes on 2 CPU cores).
++  - The driver is at mode 7 with λ_De = 2.0372 dx, so kλ_De = 0.350, and
++    on resonance at ω0 = 1.221. Kinetic theory gives
++    ω = 1.2210 − 0.0343i, a phase velocity of 3.49 v_te, and
++    |E_self/E_drive| = 11.7.
++  - With e0 = 0.01, the wave is confined to the driver's Gaussian profile.
++    The y-averaged mode (ky = 0) sees the averaged drive, 0.166 e0. That
++    mode grows past the linear steady state: 0.023 against 0.019 at
++    t > 120. At the center of the beam, the trapping frequency √(kE) ≈ 0.13
++    is four times the Landau rate.
++  - For a linear response, keep the wave below E = γ²/k = 0.007
++    (e0 ≤ 5·10⁻⁴), with more particles per cell.
++
+ ## Tests
+ 
+ These were run while writing the code. The tests used ax = ay = 0 (no
+diff --git a/examples/es-plasma-wave/input_deck_gaussian_driver_kld035 b/examples/es-plasma-wave/input_deck_gaussian_driver_kld035
+new file mode 100644
+index 0000000..9473622
+--- /dev/null
++++ b/examples/es-plasma-wave/input_deck_gaussian_driver_kld035
+@@ -0,0 +1,82 @@
++#######################################################################
++##                                                                   ##
++##   upic-es EXAMPLE : GAUSSIAN DRIVER AT k lambda_De = 0.35         ##
++##                                                                   ##
++#######################################################################
++#
++# An external longitudinal driver with a Gaussian transverse profile
++#     E_x = e0 exp(-((y - Ly/2)/w0)^2) sin(k x - omega0 t),
++#     k = 2 pi modes / nx = 2 pi 7/256 = 0.17181
++# drives an electron plasma wave at k lambda_De = 0.350
++# (lambda_De = ptx = 2.0372 dx) in a uniform plasma, immobile ions.
++# Kinetic theory (Maxwellian electrons):
++#     omega = 1.2210 - 0.0343 i      (Bohm-Gross 1.1694)
++#     phase velocity omega/k = 7.11 dx omega_pe = 3.49 v_te
++#     linear response at omega0 = 1.221: |E_self/E_drive| = 11.7
++# The driver is on resonance.  The response field (about 0.1) gives a
++# trapping frequency sqrt(k E) of about 0.13, four times the Landau rate
++# 0.034, so electrons near v = 7.1 are trapped within a few bounce
++# periods: Landau damping switches off and the wave grows past the
++# linear steady state (dashed line in plot_es.py).  For a linear
++# response keep the wave below E = gamma^2/k = 0.007 (e0 <= 5e-4)
++# and use more particles per cell to rise above the thermal noise.
++#
++# Units of upic-es: length in cells along x (dx = 1), time in
++# 1/omega_pe (box-averaged density), velocity in dx*omega_pe, so
++# ptx = lambda_De/dx, field in m omega_pe^2 dx / e.
++#
++# Only lines of the form "#keyword value" are read.
++#
++#N_threads 4
++#
++# grid: nx, ny cells (even); dy = Delta_y in units of dx (dx = 1)
++#nx 256
++#ny 128
++#Delta_y 1.0
++#
++# time step and end, in 1/omega_pe
++#dt 0.1
++#t_end 200.
++#
++# particles: NpicX*NpicY electrons per cell on average
++#NpicX 16
++#NpicY 16
++#density_x 1.0
++#density_y 1.0
++#
++# Maxwellian, thermal velocity = lambda_De/dx; no drift
++#ptx 2.0372
++#pty 2.0372
++#ptz 2.0372
++#px0 0.0
++#py0 0.0
++#pz0 0.0
++#counter_stream .false.
++#
++# immobile ions (a background equal to the initial electron charge)
++#moving_ions .false.
++#atomic_weight 1.0
++#atomic_number 1.0
++#ionization_state 1.0
++#
++# particle shape (Gaussian smoothing half-widths, cells): 0 = none
++#ax 0.0
++#ay 0.0
++#
++# driver (e0 = 0 switches it off; modes also selects the mode
++# written to results/es_mode.dat)
++#e0 0.01
++#modes 7
++#omega0 1.221
++#w0 12.0
++#
++# output every Delta_t_diag: EMF/ (E1, E2), e-CURRENT/ (rho),
++# results/phase_x_px_ele_*.bin (x-vx phase space) when phase_space
++#Delta_t_diag 10.
++#phase_space .true.
++#phase_pmax 14.
++#phase_np 200
++#
++# particle buffer per tile, as a multiple of the initial maximum
++#tile_density 1.5
++end
+-- 
+2.43.0
+

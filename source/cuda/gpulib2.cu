@@ -7,14 +7,15 @@
   cell kernels follow source/f77/libmpgard2.f and the nvp = 1 branches
   of PPNCGUARD2L, PPNAGUARD2L and PPNACGUARD2L in source/f90/mpplib2.f90.
   All functions are extern "C" and are called from Fortran through
-  source/f90/gpulib2_c.f90.
+  source/f90/gpulib2_c.f90.  Device management and memory have a CUDA
+  and a CPU emulation version (see gpu_compat.h).
 ---------------------------------------------------------------------*/
 #include "gpu_compat.h"
 
 int nblock_size = 128;
 int maxgsx = 65535;
 
-#ifndef __CUDACC__
+#if defined(GPU_EMULATE)
 /* state of the CPU emulation */
 thread_local emu_uint3 threadIdx;
 thread_local emu_uint3 blockIdx;
@@ -24,9 +25,10 @@ thread_local std::barrier<> *emu_barrier = 0;
 char *emu_shmem = 0;
 #endif
 
+
 /*--------------------------------------------------------------------*/
 void gpu_memcpy_h2d(void *d, const void *h, size_t n) {
-#ifdef __CUDACC__
+#if defined(__CUDACC__)
    cudaError_t crc = cudaMemcpy(d,h,n,cudaMemcpyHostToDevice);
    if (crc) {
       printf("cudaMemcpyHostToDevice error=%d:%s\n",crc,
@@ -39,7 +41,7 @@ void gpu_memcpy_h2d(void *d, const void *h, size_t n) {
 }
 
 void gpu_memcpy_d2h(void *h, const void *d, size_t n) {
-#ifdef __CUDACC__
+#if defined(__CUDACC__)
    cudaError_t crc = cudaMemcpy(h,d,n,cudaMemcpyDeviceToHost);
    if (crc) {
       printf("cudaMemcpyDeviceToHost error=%d:%s\n",crc,
@@ -52,7 +54,7 @@ void gpu_memcpy_d2h(void *h, const void *d, size_t n) {
 }
 
 void gpu_memcpy_d2d(void *d, const void *s, size_t n) {
-#ifdef __CUDACC__
+#if defined(__CUDACC__)
    cudaError_t crc = cudaMemcpy(d,s,n,cudaMemcpyDeviceToDevice);
    if (crc) {
       printf("cudaMemcpyDeviceToDevice error=%d:%s\n",crc,
@@ -68,7 +70,7 @@ void gpu_memcpy_d2d(void *d, const void *s, size_t n) {
 extern "C" void gpu_init(int idproc, int *ndev, int *idev, int *irc) {
 /* select a device for this MPI rank: device = idproc mod ndev        */
    *irc = 0;
-#ifdef __CUDACC__
+#if defined(__CUDACC__)
    int n = 0;
    cudaError_t crc = cudaGetDeviceCount(&n);
    if ((crc) || (n < 1)) {
@@ -108,10 +110,10 @@ extern "C" void gpu_setgbsize(int nblock) {
 
 extern "C" int gpu_is_emulated() {
 /* 1 if the kernels run in the CPU emulation */
-#ifdef __CUDACC__
-   return 0;
-#else
+#if defined(GPU_EMULATE)
    return 1;
+#else
+   return 0;
 #endif
 }
 
@@ -120,18 +122,20 @@ extern "C" int gpu_getgbsize() {
 }
 
 extern "C" void gpu_sync() {
-#ifdef __CUDACC__
+#if defined(__CUDACC__)
    cudaDeviceSynchronize();
    GPU_CHECK("gpu_sync");
 #endif
 }
 
 /*--------------------------------------------------------------------*/
+extern "C" void gpu_zero(void *g, long nbytes);
+
 extern "C" void gpu_malloc(void **g, long nbytes, int *irc) {
 /* allocate nbytes of device memory, zeroed */
    *irc = 0;
    if (nbytes < 8) nbytes = 8;
-#ifdef __CUDACC__
+#if defined(__CUDACC__)
    cudaError_t crc = cudaMalloc(g,(size_t) nbytes);
    if (crc) {
       printf("cudaMalloc error=%d:%s, %ld bytes\n",crc,
@@ -148,7 +152,7 @@ extern "C" void gpu_malloc(void **g, long nbytes, int *irc) {
 
 extern "C" void gpu_free(void *g) {
    if (g==0) return;
-#ifdef __CUDACC__
+#if defined(__CUDACC__)
    cudaFree(g);
 #else
    free(g);
@@ -180,7 +184,7 @@ extern "C" void gpu_copy_d2d(void *d, const void *s, long nbytes) {
 }
 
 extern "C" void gpu_zero(void *g, long nbytes) {
-#ifdef __CUDACC__
+#if defined(__CUDACC__)
    cudaMemset(g,0,(size_t) nbytes);
 #else
    memset(g,0,(size_t) nbytes);
@@ -188,11 +192,11 @@ extern "C" void gpu_zero(void *g, long nbytes) {
 }
 
 /*--------------------------------------------------------------------*/
-__global__ void gpu_dsum_kernel(const double a[], double *s, long n) {
+__global__ void gpu_dsum_kernel(const real_t a[], double *s, long n) {
    double *sdata;
    SHMEM_DECL(double,shm);
    sdata = shm;
-   double v = 0.0;
+   double v = RL(0.0);
    long i = threadIdx.x + (long) blockDim.x*blockIdx.x;
    while (i < n) {
       v += a[i];
@@ -204,11 +208,12 @@ __global__ void gpu_dsum_kernel(const double a[], double *s, long n) {
 
 static double *g_scalar = 0;
 
-extern "C" double gpu_dsum(const double *g_a, long n) {
-/* returns the sum of the n doubles g_a on the device */
-   double s = 0.0;
+extern "C" double gpu_dsum(const real_t *g_a, long n) {
+/* returns the sum, accumulated in double, of the n reals g_a on the  */
+/* device */
+   double s = RL(0.0);
    int irc;
-   if (n <= 0) return 0.0;
+   if (n <= 0) return RL(0.0);
    if (g_scalar==0) gpu_malloc((void **) &g_scalar,sizeof(double),&irc);
    gpu_zero(g_scalar,sizeof(double));
    long nb = (n - 1)/nblock_size + 1;
@@ -222,7 +227,7 @@ extern "C" double gpu_dsum(const double *g_a, long n) {
 
 /*--------------------------------------------------------------------*/
 /* guard cells in x: arrays f(ndim,nxe,nypmx), rows k = 1..nyp+1      */
-__global__ void gpuacguard2x(double f[], int nyp, int nx, int ndim,
+__global__ void gpuacguard2x(real_t f[], int nyp, int nx, int ndim,
                              int nxe) {
 /* f(i,1,k) = f(i,1,k) + f(i,nx+1,k); f(i,nx+1,k) = 0  (PPACGUARD2XL, */
 /* PPAGUARD2XL for ndim = 1)                                          */
@@ -231,11 +236,11 @@ __global__ void gpuacguard2x(double f[], int nyp, int nx, int ndim,
       int k = n/ndim;
       int i = n - ndim*k;
       f[i+ndim*nxe*k] += f[i+ndim*(nx+nxe*k)];
-      f[i+ndim*(nx+nxe*k)] = 0.0;
+      f[i+ndim*(nx+nxe*k)] = RL(0.0);
    }
 }
 
-__global__ void gpucguard2x(double f[], int nyp, int nx, int ndim,
+__global__ void gpucguard2x(real_t f[], int nyp, int nx, int ndim,
                             int nxe) {
 /* f(i,nx+1,k) = f(i,1,k)  (PPCGUARD2XL, PPDGUARD2XL for ndim = 1)    */
    int n = threadIdx.x + blockDim.x*blockIdx.x;
@@ -247,17 +252,17 @@ __global__ void gpucguard2x(double f[], int nyp, int nx, int ndim,
 }
 
 /* guard cells in y on one processor (nvp = 1, periodic)              */
-__global__ void gpuacguard2y(double f[], int nyp, int nx, int ndim,
+__global__ void gpuacguard2y(real_t f[], int nyp, int nx, int ndim,
                              int nxe) {
 /* f(n,j,1) = f(n,j,1) + f(n,j,nyp+1); f(n,j,nyp+1) = 0, j = 1..nx+1  */
    int n = threadIdx.x + blockDim.x*blockIdx.x;
    if (n < ndim*(nx+1)) {
       f[n] += f[n+ndim*nxe*nyp];
-      f[n+ndim*nxe*nyp] = 0.0;
+      f[n+ndim*nxe*nyp] = RL(RL(0.0));
    }
 }
 
-__global__ void gpucguard2y(double f[], int nyp, int ndim, int nxe) {
+__global__ void gpucguard2y(real_t f[], int nyp, int ndim, int nxe) {
 /* f(n,j,nyp+1) = f(n,j,1), j = 1..nxe */
    int n = threadIdx.x + blockDim.x*blockIdx.x;
    if (n < ndim*nxe) {
@@ -265,7 +270,7 @@ __global__ void gpucguard2y(double f[], int nyp, int ndim, int nxe) {
    }
 }
 
-extern "C" void cgpuacguard2x(double *f, int nyp, int nx, int ndim,
+extern "C" void cgpuacguard2x(real_t *f, int nyp, int nx, int ndim,
                               int nxe) {
    int n = ndim*(nyp+1);
    GPU_LAUNCH(gpuacguard2x,dim3((n-1)/nblock_size+1),dim3(nblock_size),
@@ -273,7 +278,7 @@ extern "C" void cgpuacguard2x(double *f, int nyp, int nx, int ndim,
    GPU_CHECK("gpuacguard2x");
 }
 
-extern "C" void cgpucguard2x(double *f, int nyp, int nx, int ndim,
+extern "C" void cgpucguard2x(real_t *f, int nyp, int nx, int ndim,
                              int nxe) {
    int n = ndim*(nyp+1);
    GPU_LAUNCH(gpucguard2x,dim3((n-1)/nblock_size+1),dim3(nblock_size),
@@ -281,7 +286,7 @@ extern "C" void cgpucguard2x(double *f, int nyp, int nx, int ndim,
    GPU_CHECK("gpucguard2x");
 }
 
-extern "C" void cgpuacguard2y(double *f, int nyp, int nx, int ndim,
+extern "C" void cgpuacguard2y(real_t *f, int nyp, int nx, int ndim,
                               int nxe) {
    int n = ndim*(nx+1);
    GPU_LAUNCH(gpuacguard2y,dim3((n-1)/nblock_size+1),dim3(nblock_size),
@@ -289,7 +294,7 @@ extern "C" void cgpuacguard2y(double *f, int nyp, int nx, int ndim,
    GPU_CHECK("gpuacguard2y");
 }
 
-extern "C" void cgpucguard2y(double *f, int nyp, int ndim, int nxe) {
+extern "C" void cgpucguard2y(real_t *f, int nyp, int ndim, int nxe) {
    int n = ndim*nxe;
    GPU_LAUNCH(gpucguard2y,dim3((n-1)/nblock_size+1),dim3(nblock_size),
               0)(f,nyp,ndim,nxe);
@@ -298,7 +303,7 @@ extern "C" void cgpucguard2y(double *f, int nyp, int ndim, int nxe) {
 
 /*--------------------------------------------------------------------*/
 /* elementwise helpers on n doubles                                   */
-__global__ void gpu_daxpy_kernel(double y[], const double x[], double a,
+__global__ void gpu_daxpy_kernel(real_t y[], const real_t x[], real_t a,
                                  long n) {
    long i = threadIdx.x + (long) blockDim.x*blockIdx.x;
    while (i < n) {
@@ -307,7 +312,7 @@ __global__ void gpu_daxpy_kernel(double y[], const double x[], double a,
    }
 }
 
-extern "C" void gpu_daxpy(double *y, const double *x, double a, long n) {
+extern "C" void gpu_daxpy(real_t *y, const real_t *x, real_t a, long n) {
 /* y = y + a*x */
    long nb = (n - 1)/nblock_size + 1;
    if (nb > 65535) nb = 65535;

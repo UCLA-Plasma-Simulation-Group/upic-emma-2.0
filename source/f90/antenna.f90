@@ -15,8 +15,9 @@ module antenna
 !
 	!> @brief Adds the laser antenna source for the current time step.
 	!>
-	!> @details Dispatches on shape: 0 calls LaunchPlaneAntenna_fst (plane wave); the
-	!> Gaussian antenna is not implemented, so shape = 1 launches nothing.  The main
+	!> @details Dispatches on shape: 0 calls LaunchPlaneAntenna_fst for a plane wave,
+	!> 1 for a Gaussian beam (propdir 1) focused at (xfocal, yfocal) with intensity
+	!> FWHM FWHMs there (see GaussBeamAtAntenna); other values launch nothing.  The main
 	!> program passes the total current density cutot as fxyze, so the antenna is a
 	!> current source.
 	!>
@@ -38,10 +39,9 @@ module antenna
 	!>        E along z for propdir = 1)
 	!> @param[in] tlaunch time at which the antenna is switched on
 	!> @param[in] FWHMt total duration of the sin^2 temporal envelope of the antenna
-	!> @param[in] FWHMs spot size (FWHM) at focus for a Gaussian beam (not used by
-	!>        the plane-wave antenna)
-	!> @param[in] xfocal x position of the focus (Gaussian beam, not used)
-	!> @param[in] yfocal y position of the focus (Gaussian beam, not used)
+	!> @param[in] FWHMs intensity FWHM of the Gaussian beam at focus (shape 1)
+	!> @param[in] xfocal x position of the focus (waist) of the Gaussian beam
+	!> @param[in] yfocal y position of the focus (beam axis) of the Gaussian beam
 	!> @param[in] omega0 laser angular frequency
 	!> @param[in] a0 normalized peak vector potential of the laser
 	!> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
@@ -57,8 +57,8 @@ module antenna
 	!>        cells
 	!> @param[in] ntime current time step number (not used)
 	!> @param[in] propdir propagation direction of the laser: 1 = x, 2 = y
-	!> @param[in] shape laser transverse shape: 0 = plane wave, 1 = Gaussian (not
-	!>        implemented)
+	!> @param[in] shape laser transverse shape: 0 = plane wave, 1 = Gaussian beam
+	!>        (propdir 1)
 	!> @param[in,out] laserpulse set to .false. once phtime \>= tlaunch + 2*FWHMt
 	subroutine LaunchLaser(fxyze,bxyze,wl,x,yp,affp,delta,ci,dt,phtime,L_PML,theta,polardir,tlaunch,FWHMt,&
 	                      FWHMs,xfocal,yfocal,omega0,a0,BCx,BCy,nx,nyp,nxe,nypmx,ntime,propdir,shape,laserpulse)
@@ -83,11 +83,12 @@ module antenna
 		!ntlas = 1
 		!ifant = ntime - ntlas*(ntime/ntlas) ! use antenna every ntlas steps
 		!if (ifant == 0) then
-			if (shape == 0) then 
-! plane antenna
+			if ((shape == 0) .or. (shape == 1)) then 
+! plane antenna (shape 0) or Gaussian beam (shape 1, propdir 1)
 				call LaunchPlaneAntenna_fst(fxyze,bxyze,wl,x,yp,affp,delta,polardir,tlaunch,&
 				                        FWHMt,omega0,a0,ci,dt,phtime,L_PML,&
-				                        ntime,propdir,BCx,BCy,nx,nyp,nxe,nypmx,laserpulse)
+				                        ntime,propdir,BCx,BCy,nx,nyp,nxe,nypmx,laserpulse,&
+				                        shape,FWHMs,xfocal,yfocal)
 			else 
 ! Gaussian antenna
 				! call LaunchGaussianAntenna(fxyze,bxyze,x,yp,delta,polardir,tlaunch,&
@@ -310,6 +311,10 @@ module antenna
 	!> @param[in] nypmx maximum size of the particle partition in y, including guard
 	!>        cells
 	!> @param[in,out] laserpulse set to .false. once phtime \>= tlaunch + 2*FWHMt
+	!> @param[in] shape optional: 1 = Gaussian beam (propdir 1), otherwise plane wave
+	!> @param[in] FWHMs optional: intensity FWHM of the Gaussian beam at focus
+	!> @param[in] xfocal optional: x position of the focus of the Gaussian beam
+	!> @param[in] yfocal optional: y position of the focus (beam axis)
 	!>
 	!> @note The current amplitude is 2*a0*omega0/(delta(1)*affp): the field solver
 	!> multiplies the current by affp and a sheet one cell thick radiates
@@ -320,8 +325,11 @@ module antenna
 	!> circular polarization.
 	subroutine LaunchPlaneAntenna_fst(fxyze,bxyze,wl,x,yp,affp,delta,polardir,tlaunch,&
 				                  FWHMt,omega0,a0,ci,dt,phtime,L_PML,&
-				                  ntime,propdir,BCx,BCy,nx,nyp,nxe,nypmx,laserpulse)
+				                  ntime,propdir,BCx,BCy,nx,nyp,nxe,nypmx,laserpulse,&
+				                  shape,FWHMs,xfocal,yfocal)
 		implicit none
+		integer, intent(in), optional               :: shape
+		real, intent(in), optional                  :: FWHMs, xfocal, yfocal
 		integer,intent(in)                          :: BCx, BCy, nx, nyp, nxe, nypmx
 		integer, intent(in)                         :: ntime, propdir
 		real, intent(in)                            :: polardir
@@ -341,6 +349,8 @@ module antenna
 		integer  :: ix, iy
 		real     :: phase, cos_phase,sin_phase
                 real     :: env
+		logical  :: gauss
+		real     :: gamp, gw, gkc, ggouy, yy, gsin
 !
 	    k0 = omega0 * ci
 	    omega = sin(omega0*dt)/dt
@@ -368,11 +378,26 @@ module antenna
 			dim2 = 3
 			dim3 = 1
 		    a = 2.0 * a0 * omega0 / (delta(1) * affp)
+		    gauss = .false.
+		    if (present(shape)) gauss = (shape == 1)
+		    if (gauss) then
+! Gaussian beam: amplitude and phase of each row at the antenna, which
+! is at x = (ix-1)*delta(1), a distance x - xfocal from the focus
+		    	call GaussBeamAtAntenna(omega0*ci,FWHMs,real(ix-1)*delta(1)-xfocal,&
+		    	                        gamp,gw,gkc,ggouy)
+		    	do jj = 1,nyp
+		    		yy = yp(jj) - yfocal
+		    		gsin = gamp * exp(-(yy/gw)**2) * sin(phase - gkc*yy*yy + ggouy)
+		    		fxyze(dim1,ix,jj) = fxyze(dim1,ix,jj) + env * a * alpha * gsin
+		    		fxyze(dim2,ix,jj) = fxyze(dim2,ix,jj) + env * a * beta  * gsin
+		    	end do
+		    else
 		    do jj = 1,nyp
 		    	fxyze(dim1,ix,jj) =    fxyze(dim1,ix,jj) + env * a * alpha * sin_phase
 			fxyze(dim2,ix,jj) =    fxyze(dim2,ix,jj) + env * a * beta  * sin_phase 
 			! fxyze(dim3,ii,jj) =   0.
 		    end do
+		    end if
 		else if (propdir == 2) then
 			if (BCy == 0) then
 				
@@ -502,4 +527,37 @@ module antenna
 ! 		endif
 ! 	end subroutine LaunchGaussianAntenna
 	
+	!> @brief Parameters of a 2D Gaussian beam at the antenna (paraxial).
+	!> @details The beam has its waist at x = xfocal, y = yfocal, with an
+	!> intensity FWHM there of FWHMs, so the field 1/e half width is
+	!> w0 = FWHMs/sqrt(2 ln 2) and the Rayleigh length zR = k0 w0**2/2.  At a
+	!> distance z = x_antenna - xfocal (negative: the focus is downstream)
+	!> the antenna drives row y with amplitude
+	!> amp*exp(-((y-yfocal)/w)**2) and phase omega0*t - kc*(y-yfocal)**2 + gouy,
+	!> where w = w0*sqrt(1+(z/zR)**2), amp = sqrt(w0/w) (2D), kc = k0/(2R),
+	!> R = z*(1+(zR/z)**2) (kc = 0 at the waist) and gouy = atan(z/zR)/2.
+	!> @param[in] k0 vacuum wave number, omega0/c
+	!> @param[in] FWHMs intensity FWHM of the spot at focus
+	!> @param[in] z antenna position minus focal position
+	!> @param[out] amp amplitude factor sqrt(w0/w)
+	!> @param[out] w field 1/e half width at the antenna
+	!> @param[out] kc curvature coefficient k0/(2R)
+	!> @param[out] gouy Gouy phase, atan(z/zR)/2
+	subroutine GaussBeamAtAntenna(k0,FWHMs,z,amp,w,kc,gouy)
+		implicit none
+		real, intent(in)  :: k0, FWHMs, z
+		real, intent(out) :: amp, w, kc, gouy
+		real :: w0, zr
+		w0 = FWHMs/sqrt(2.*log(2.))
+		zr = 0.5*k0*w0*w0
+		w = w0*sqrt(1. + (z/zr)**2)
+		amp = sqrt(w0/w)
+		if (z == 0.) then
+			kc = 0.
+		else
+			kc = 0.5*k0/(z*(1. + (zr/z)**2))
+		end if
+		gouy = 0.5*atan(z/zr)
+	end subroutine GaussBeamAtAntenna
+
 end module

@@ -2,7 +2,7 @@
   gpupush2.cu : particle kernels of the UPIC-EMMA GPU library
 
   Ported from the GPU skeleton library gpupbpush2.cu (V. K. Decyk,
-  PIC-skeleton-codes/gpu/gpupbpic2) to double precision, with the
+  PIC-skeleton-codes/gpu/gpupbpic2) to the working precision real_t (real_t, or float with GPU_SINGLE), with the
   UPIC-EMMA physics of source/f77/libmpbpush2.f and libmpcurd2.f:
   non-square cells (delta), the ci factor on the magnetic force,
   and particle positions in physical units.
@@ -49,40 +49,43 @@ __device__ static void liscan2(int *isdata, int nths) {
 
 /*--------------------------------------------------------------------*/
 template <bool REL>
-__global__ void gpuppgbppush23l(double ppart[], const double fxy[],
-                                const double bxy[], const int kpic[],
-                                int noff, int nyp, double qbm, double dt,
-                                double dtc, double ci, double ek[],
+__global__ void gpuppgbppush23l(real_t ppart[], const real_t fxy[],
+                                const real_t bxy[], const int kpic[],
+                                int noff, int nyp, real_t qbm, real_t dt,
+                                real_t dtc, real_t ci, real_t ek[],
                                 int idimp, int nppmx, int nx, int ny,
                                 int mx, int my, int nxv, int nypmx,
-                                int mx1, int mxyp1, double dlx,
-                                double dly, int ipbc) {
+                                int mx1, int mxyp1, real_t dlx,
+                                real_t dly, int ipbc) {
 /* Boris push of one tile per block, linear interpolation, magnetic  */
 /* force multiplied by ci (UPIC-EMMA units).  REL = relativistic      */
 /* push of the momentum.  Energy of tile k is returned in ek[k]:     */
 /* 0.5*sum(v**2) (REL false) or sum(gami*p2/(1+gami)) (REL true).    */
    int noffp, moffp, npoff, nppp, mxv, i, j, k, ii, nn, mm, mnoff;
-   double qtmh, ci2, edgelx, edgely, edgerx, edgery, dxp, dyp, amx, amy;
-   double dx, dy, dz, ox, oy, oz, acx, acy, acz, omxt, omyt, omzt, omt;
-   double anorm, rot1, rot2, rot3, rot4, rot5, rot6, rot7, rot8, rot9;
-   double p2, gami, qtmg, dtg, xx, yy, sum1;
-   double *sfxy, *sbxy, *sred;
+   real_t qtmh, ci2, edgelx, edgely, edgerx, edgery, dxp, dyp, amx, amy;
+   real_t dx, dy, dz, ox, oy, oz, acx, acy, acz, omxt, omyt, omzt, omt;
+   real_t anorm, rot1, rot2, rot3, rot4, rot5, rot6, rot7, rot8, rot9;
+   real_t p2, gami, qtmg, dtg, xx, yy;
+   double sum1;
+   real_t *sfxy, *sbxy;
+   double *sred;
    SHMEM_DECL(double,shm);
    mxv = mx + 1;
-   sfxy = &shm[0];
-   sbxy = &shm[3*mxv*(my+1)];
-   sred = &shm[6*mxv*(my+1)];
-   qtmh = 0.5*qbm*dt;
+/* shared memory: blockDim.x doubles for the energy sum, then the fields */
+   sred = shm;
+   sfxy = (real_t *) &shm[blockDim.x];
+   sbxy = &sfxy[3*mxv*(my+1)];
+   qtmh = RL(0.5)*qbm*dt;
    ci2 = ci*ci;
-   edgelx = 0.0;
+   edgelx = RL(0.0);
    edgely = dly;
-   edgerx = (double) nx*dlx;
-   edgery = (double) (ny-1)*dly;
+   edgerx = (real_t) nx*dlx;
+   edgery = (real_t) (ny-1)*dly;
    if ((ipbc==2) || (ipbc==3)) {
       edgelx = dlx;
-      edgerx = (double) (nx-1)*dlx;
+      edgerx = (real_t) (nx-1)*dlx;
    }
-   sum1 = 0.0;
+   sum1 = RL(0.0);
    k = blockIdx.x + gridDim.x*blockIdx.y;
    if (k < mxyp1) {
       noffp = k/mx1;
@@ -118,11 +121,17 @@ __global__ void gpuppgbppush23l(double ppart[], const double fxy[],
 /* nn, mm are the 1-based global cell indices of the CPU code */
          nn = 1 + (int) floor(xx/dlx);
          mm = 1 + (int) floor(yy/dly);
-         dxp = xx - (double) (nn-1)*dlx;
-         dyp = yy - (double) (mm-1)*dly;
+         dxp = xx - (real_t) (nn-1)*dlx;
+         dyp = yy - (real_t) (mm-1)*dly;
 /* 0-based offsets into the shared tile */
          nn = nn - 1 - noffp;
          mm = mm - 1 - mnoff;
+/* keep the cell inside the tile: the sort keeps x < edge, but in     */
+/* single precision floor(x/dlx) can round up to the edge cell         */
+         if (nn > mx-1) { nn = mx - 1; dxp += dlx; }
+         else if (nn < 0) { nn = 0; dxp -= dlx; }
+         if (mm > my-1) { mm = my - 1; dyp += dly; }
+         else if (mm < 0) { mm = 0; dyp -= dly; }
          amx = (dlx - dxp)/dlx;
          amy = (dly - dyp)/dly;
          dxp = dxp/dlx;
@@ -165,9 +174,9 @@ __global__ void gpuppgbppush23l(double ppart[], const double fxy[],
          if (REL) {
 /* find inverse gamma */
             p2 = acx*acx + acy*acy + acz*acz;
-            gami = 1.0/sqrt(1.0 + p2*ci2);
+            gami = RL(1.0)/sqrt(RL(1.0) + p2*ci2);
             qtmg = qtmh*gami;
-            sum1 += gami*p2/(1.0 + gami);
+            sum1 += gami*p2/(RL(1.0) + gami);
             omxt = ci*qtmg*ox;
             omyt = ci*qtmg*oy;
             omzt = ci*qtmg*oz;
@@ -180,8 +189,8 @@ __global__ void gpuppgbppush23l(double ppart[], const double fxy[],
          }
 /* calculate rotation matrix */
          omt = omxt*omxt + omyt*omyt + omzt*omzt;
-         anorm = 2.0/(1.0 + omt);
-         omt = 0.5*(1.0 - omt);
+         anorm = RL(2.0)/(RL(1.0) + omt);
+         omt = RL(0.5)*(RL(1.0) - omt);
          rot4 = omxt*omyt;
          rot7 = omxt*omzt;
          rot8 = omyt*omzt;
@@ -204,7 +213,7 @@ __global__ void gpuppgbppush23l(double ppart[], const double fxy[],
 /* new position */
          if (REL) {
             p2 = dx*dx + dy*dy + dz*dz;
-            dtg = dtc/sqrt(1.0 + p2*ci2);
+            dtg = dtc/sqrt(RL(1.0) + p2*ci2);
             dx = xx + dx*dtg;
             dy = yy + dy*dtg;
          }
@@ -237,7 +246,7 @@ __global__ void gpuppgbppush23l(double ppart[], const double fxy[],
 /* energy of this tile */
    sum1 = block_sum(sum1,sred);
    if ((k < mxyp1) && (threadIdx.x==0)) {
-      ek[k] = REL ? sum1 : 0.5*sum1;
+      ek[k] = REL ? sum1 : RL(0.5)*sum1;
    }
    return;
 }
@@ -247,12 +256,12 @@ __global__ void gpuppgbppush23l(double ppart[], const double fxy[],
 enum { DEP_Q = 0, DEP_J = 1, DEP_RJ = 2, DEP_MJ = 3, DEP_RMJ = 4 };
 
 template <int MODE>
-__global__ void gpu2ppdeposit2l(double ppart[], double cu[],
-                                const int kpic[], int noff, double qm,
-                                double dt, double ci, int nppmx,
+__global__ void gpu2ppdeposit2l(real_t ppart[], real_t cu[],
+                                const int kpic[], int noff, real_t qm,
+                                real_t dt, real_t ci, int nppmx,
                                 int idimp, int nx, int ny, int mx,
                                 int my, int nxv, int nypmx, int mx1,
-                                int mxyp1, double dlx, double dly,
+                                int mxyp1, real_t dlx, real_t dly,
                                 int ipbc) {
 /* charge (MODE DEP_Q, 1 component), current (DEP_J, DEP_RJ, 3       */
 /* components, positions advanced by dt unless dt = 0) or Darwin      */
@@ -262,26 +271,26 @@ __global__ void gpu2ppdeposit2l(double ppart[], double cu[],
 /* amx = (dx - dxp)/dx**2, dxp/dx**2, ... (non-square cells).         */
    const int NC = (MODE==DEP_Q) ? 1 : ((MODE==DEP_J)||(MODE==DEP_RJ) ? 3 : 4);
    int noffp, moffp, npoff, nppp, mxv, i, j, k, ii, nn, mm, mnoff, n;
-   double ci2, edgelx, edgely, edgerx, edgery, dxp, dyp, amx, amy;
-   double dx, dy, xx, yy, vx, vy, vz, p2, gami, w[4], wt[4];
-   double *scu;
-   SHMEM_DECL(double,shm);
+   real_t ci2, edgelx, edgely, edgerx, edgery, dxp, dyp, amx, amy;
+   real_t dx, dy, xx, yy, vx, vy, vz, p2, gami, w[4], wt[4];
+   real_t *scu;
+   SHMEM_DECL(real_t,shm);
    mxv = mx + 1;
    scu = &shm[0];
    ci2 = ci*ci;
-   edgelx = 0.0;
+   edgelx = RL(0.0);
    edgely = dly;
-   edgerx = (double) nx*dlx;
-   edgery = (double) (ny-1)*dly;
+   edgerx = (real_t) nx*dlx;
+   edgery = (real_t) (ny-1)*dly;
    if ((ipbc==2) || (ipbc==3)) {
       edgelx = dlx;
-      edgerx = (double) (nx-1)*dlx;
+      edgerx = (real_t) (nx-1)*dlx;
    }
    k = blockIdx.x + gridDim.x*blockIdx.y;
 /* zero out local accumulator */
    i = threadIdx.x;
    while (i < NC*mxv*(my+1)) {
-      scu[i] = 0.0;
+      scu[i] = RL(0.0);
       i += blockDim.x;
    }
    __syncthreads();
@@ -298,16 +307,21 @@ __global__ void gpu2ppdeposit2l(double ppart[], double cu[],
          yy = ppart[j+nppmx+npoff];
          nn = 1 + (int) floor(xx/dlx);
          mm = 1 + (int) floor(yy/dly);
-         dxp = xx - (double) (nn-1)*dlx;
-         dyp = yy - (double) (mm-1)*dly;
+         dxp = xx - (real_t) (nn-1)*dlx;
+         dyp = yy - (real_t) (mm-1)*dly;
          nn = nn - 1 - noffp;
          mm = mm - 1 - mnoff;
+/* keep the cell inside the tile (see the push above)                 */
+         if (nn > mx-1) { nn = mx - 1; dxp += dlx; }
+         else if (nn < 0) { nn = 0; dxp -= dlx; }
+         if (mm > my-1) { mm = my - 1; dyp += dly; }
+         else if (mm < 0) { mm = 0; dyp -= dly; }
          amx = (dlx - dxp)/(dlx*dlx);
          dxp = dxp/(dlx*dlx);
          amy = (dly - dyp)/(dly*dly);
          dyp = dyp/(dly*dly);
          if (MODE==DEP_Q) {
-            w[0] = 1.0;
+            w[0] = RL(1.0);
          }
          else {
             vx = ppart[j+2*nppmx+npoff];
@@ -316,7 +330,7 @@ __global__ void gpu2ppdeposit2l(double ppart[], double cu[],
             if ((MODE==DEP_J) || (MODE==DEP_RJ)) {
                if (MODE==DEP_RJ) {
                   p2 = vx*vx + vy*vy + vz*vz;
-                  gami = 1.0/sqrt(1.0 + p2*ci2);
+                  gami = RL(1.0)/sqrt(RL(1.0) + p2*ci2);
                   vx = vx*gami;
                   vy = vy*gami;
                   vz = vz*gami;
@@ -324,10 +338,10 @@ __global__ void gpu2ppdeposit2l(double ppart[], double cu[],
                w[0] = vx; w[1] = vy; w[2] = vz;
             }
             else {
-               gami = 1.0;
+               gami = RL(1.0);
                if (MODE==DEP_RMJ) {
                   p2 = vx*vx + vy*vy + vz*vz;
-                  gami = 1.0/(1.0 + p2*ci2);
+                  gami = RL(1.0)/(RL(1.0) + p2*ci2);
                }
                w[0] = (vx*vx - vy*vy)*gami;
                w[1] = (vx*vy)*gami;
@@ -349,7 +363,7 @@ __global__ void gpu2ppdeposit2l(double ppart[], double cu[],
          for (n = 0; n < NC; n++) wt[n] = w[n]*dy;
          for (n = 0; n < NC; n++) atomicAdd(&scu[ii+NC*mxv+NC+n],wt[n]);
 /* advance position half a time step */
-         if (((MODE==DEP_J) || (MODE==DEP_RJ)) && (dt != 0.0)) {
+         if (((MODE==DEP_J) || (MODE==DEP_RJ)) && (dt != RL(0.0))) {
             dx = xx + vx*dt;
             dy = yy + vy*dt;
             if (ipbc==2) {
@@ -436,11 +450,11 @@ __global__ void gpu2ppdeposit2l(double ppart[], double cu[],
 }
 
 /*--------------------------------------------------------------------*/
-__global__ void gpupppfnd2l(double ppart[], const int kpic[], int ncl[],
+__global__ void gpupppfnd2l(real_t ppart[], const int kpic[], int ncl[],
                             int ihole[], int noff, int nyp, int idimp,
                             int nppmx, int nx, int ny, int mx, int my,
-                            int mx1, int myp1, int ntmax, double dlx,
-                            double dly, int *irc) {
+                            int mx1, int myp1, int ntmax, real_t dlx,
+                            real_t dly, int *irc) {
 /* finds particles leaving their tile and applies periodic boundary   */
 /* conditions.  The logic is that of the list (F) versions of the     */
 /* UPIC-EMMA push and deposit routines (tile edges x(noffp+1), ...,   */
@@ -450,15 +464,15 @@ __global__ void gpupppfnd2l(double ppart[], const int kpic[], int ncl[],
 /* ihole(1,:,k) = location, ihole(2,:,k) = direction, ihole(1,1,k) =  */
 /* number of holes (negative if ntmax exceeded)                       */
    int mxyp1, noffp, moffp, nppp, j, k, ih, ist, nn, mm, nths;
-   double anx, any, edgelx, edgely, edgerx, edgery, dx, dy;
+   real_t anx, any, edgelx, edgely, edgerx, edgery, dx, dy;
    int *sncl, *sih, *nh;
    SHMEM_DECL(int,shm);
    sncl = (int *)&shm[0];
    sih = (int *)&shm[8];
    nh = (int *)&shm[8+blockDim.x];
    mxyp1 = mx1*myp1;
-   anx = (double) nx*dlx;
-   any = (double) ny*dly;
+   anx = (real_t) nx*dlx;
+   any = (real_t) ny*dly;
    k = blockIdx.x + gridDim.x*blockIdx.y;
    if (k < mxyp1) {
       noffp = k/mx1;
@@ -469,10 +483,10 @@ __global__ void gpupppfnd2l(double ppart[], const int kpic[], int ncl[],
       nn = mx < nn ? mx : nn;
       mm = nyp - moffp;
       mm = my < mm ? my : mm;
-      edgelx = (double) noffp*dlx;
-      edgerx = (double) (noffp + nn)*dlx;
-      edgely = (double) (noff + moffp)*dly;
-      edgery = (double) (noff + moffp + mm)*dly;
+      edgelx = (real_t) noffp*dlx;
+      edgerx = (real_t) (noffp + nn)*dlx;
+      edgely = (real_t) (noff + moffp)*dly;
+      edgery = (real_t) (noff + moffp + mm)*dly;
 /* clear counters */
       j = threadIdx.x;
       while (j < 8) {
@@ -500,12 +514,12 @@ __global__ void gpupppfnd2l(double ppart[], const int kpic[], int ncl[],
                ist = 2;
             }
             else if (dx < edgelx) {
-               if (dx < 0.0) {
+               if (dx < RL(0.0)) {
                   dx += anx;
                   if (dx < anx)
                      ist = 1;
                   else
-                     dx = 0.0;
+                     dx = RL(0.0);
                   ppart[j+nppmx*(idimp*k)] = dx;
                }
                else {
@@ -518,12 +532,12 @@ __global__ void gpupppfnd2l(double ppart[], const int kpic[], int ncl[],
                ist += 6;
             }
             else if (dy < edgely) {
-               if (dy < 0.0) {
+               if (dy < RL(0.0)) {
                   dy += any;
                   if (dy < any)
                      ist += 3;
                   else
-                     dy = 0.0;
+                     dy = RL(0.0);
                   ppart[j+nppmx*(1+idimp*k)] = dy;
                }
                else {
@@ -589,7 +603,7 @@ __global__ void gpupppfnd2l(double ppart[], const int kpic[], int ncl[],
 }
 
 /*--------------------------------------------------------------------*/
-__global__ void gpupppmov2l(double ppart[], double ppbuff[], int ncl[],
+__global__ void gpupppmov2l(real_t ppart[], real_t ppbuff[], int ncl[],
                             int ihole[], int idimp, int nppmx, int mx1,
                             int myp1, int npbmx, int ntmax, int *irc) {
 /* copies particles leaving a tile into the buffer ppbuff, ordered by */
@@ -707,8 +721,8 @@ __global__ void nciscan2(int ncl[], int ncll[], int nclr[], int nscr[],
 }
 
 /*--------------------------------------------------------------------*/
-__global__ void gpupppbuf2l(double ppbuff[], double sbufl[],
-                            double sbufr[], int ncl[], int ncll[],
+__global__ void gpupppbuf2l(real_t ppbuff[], real_t sbufl[],
+                            real_t sbufr[], int ncl[], int ncll[],
                             int nclr[], int nscr[], int idimp, int mx1,
                             int myp1, int npbmx, int nbmax, int *irc) {
 /* copies particles leaving the processor into the send buffers       */
@@ -785,8 +799,8 @@ __global__ void gpupppbuf2l(double ppbuff[], double sbufl[],
 }
 
 /*--------------------------------------------------------------------*/
-__global__ void gpupppord2l(double ppart[], double ppbuff[],
-                            double rbufl[], double rbufr[], int kpic[],
+__global__ void gpupppord2l(real_t ppart[], real_t ppbuff[],
+                            real_t rbufl[], real_t rbufr[], int kpic[],
                             int ncl[], int ihole[], int mcll[],
                             int mclr[], int idimp, int nppmx, int mx1,
                             int myp1, int npbmx, int ntmax, int nbmax,
@@ -1079,13 +1093,13 @@ static void tile_grid(int mxyp1, dim3 *g) {
 }
 
 /*--------------------------------------------------------------------*/
-extern "C" void cgpuppgbppush23l(double *ppart, double *fxy, double *bxy,
-                                 int *kpic, int noff, int nyp, double qbm,
-                                 double dt, double dtc, double ci,
-                                 double *ek, int idimp, int nppmx, int nx,
+extern "C" void cgpuppgbppush23l(real_t *ppart, real_t *fxy, real_t *bxy,
+                                 int *kpic, int noff, int nyp, real_t qbm,
+                                 real_t dt, real_t dtc, real_t ci,
+                                 real_t *ek, int idimp, int nppmx, int nx,
                                  int ny, int mx, int my, int nxv,
                                  int nypmx, int mx1, int mxyp1,
-                                 double dlx, double dly, int ipbc,
+                                 real_t dlx, real_t dly, int ipbc,
                                  int relativity) {
 /* push particles, relativistic if relativity = 1; ek(mxyp1) receives */
 /* the kinetic energy of each tile                                    */
@@ -1093,7 +1107,7 @@ extern "C" void cgpuppgbppush23l(double *ppart, double *fxy, double *bxy,
    dim3 dimGrid;
    size_t ns;
    tile_grid(mxyp1,&dimGrid);
-   ns = (6*(mx+1)*(my+1) + nblock_size)*sizeof(double);
+   ns = 6*(mx+1)*(my+1)*sizeof(real_t) + nblock_size*sizeof(double);
    if (relativity==1) {
       GPU_LAUNCH(gpuppgbppush23l<true>,dimGrid,dimBlock,ns)(ppart,fxy,
                  bxy,kpic,noff,nyp,qbm,dt,dtc,ci,ek,idimp,nppmx,nx,ny,
@@ -1109,12 +1123,12 @@ extern "C" void cgpuppgbppush23l(double *ppart, double *fxy, double *bxy,
 }
 
 /*--------------------------------------------------------------------*/
-extern "C" void cgpu2ppdeposit2l(double *ppart, double *cu, int *kpic,
-                                 int noff, double qm, double dt,
-                                 double ci, int nppmx, int idimp, int nx,
+extern "C" void cgpu2ppdeposit2l(real_t *ppart, real_t *cu, int *kpic,
+                                 int noff, real_t qm, real_t dt,
+                                 real_t ci, int nppmx, int idimp, int nx,
                                  int ny, int mx, int my, int nxv,
                                  int nypmx, int mx1, int mxyp1,
-                                 double dlx, double dly, int ipbc,
+                                 real_t dlx, real_t dly, int ipbc,
                                  int mode) {
 /* deposit: mode = 0 charge, 1 current, 2 relativistic current,       */
 /* 3 Darwin momentum flux, 4 relativistic Darwin momentum flux.       */
@@ -1124,7 +1138,7 @@ extern "C" void cgpu2ppdeposit2l(double *ppart, double *cu, int *kpic,
    size_t ns;
    int nc = (mode==0) ? 1 : ((mode<=2) ? 3 : 4);
    tile_grid(mxyp1,&dimGrid);
-   ns = nc*(mx+1)*(my+1)*sizeof(double);
+   ns = nc*(mx+1)*(my+1)*sizeof(real_t);
 #define DEPOSIT_ARGS ppart,cu,kpic,noff,qm,dt,ci,nppmx,idimp,nx,ny,mx,my, \
                      nxv,nypmx,mx1,mxyp1,dlx,dly,ipbc
    switch (mode) {
@@ -1153,13 +1167,13 @@ extern "C" void cgpu2ppdeposit2l(double *ppart, double *cu, int *kpic,
 }
 
 /*--------------------------------------------------------------------*/
-extern "C" void cgpupppord2la(double *ppart, double *ppbuff,
-                              double *sbufl, double *sbufr, int *kpic,
+extern "C" void cgpupppord2la(real_t *ppart, real_t *ppbuff,
+                              real_t *sbufl, real_t *sbufr, int *kpic,
                               int *ncl, int *ihole, int *ncll, int *nclr,
                               int *nscr, int noff, int nyp, int idimp,
                               int nppmx, int nx, int ny, int mx, int my,
                               int mx1, int myp1, int npbmx, int ntmax,
-                              int nbmax, double dlx, double dly,
+                              int nbmax, real_t dlx, real_t dly,
                               int *irc) {
 /* first part of the particle reordering: find particles leaving      */
 /* tiles, buffer them, and fill the send buffers for the processors   */
@@ -1191,8 +1205,8 @@ extern "C" void cgpupppord2la(double *ppart, double *ppbuff,
 }
 
 /*--------------------------------------------------------------------*/
-extern "C" void cgpupppord2lb(double *ppart, double *ppbuff,
-                              double *rbufl, double *rbufr, int *kpic,
+extern "C" void cgpupppord2lb(real_t *ppart, real_t *ppbuff,
+                              real_t *rbufl, real_t *rbufr, int *kpic,
                               int *ncl, int *ihole, int *mcll, int *mclr,
                               int idimp, int nppmx, int mx1, int myp1,
                               int npbmx, int ntmax, int nbmax,
@@ -1213,12 +1227,12 @@ extern "C" void cgpupppord2lb(double *ppart, double *ppbuff,
 }
 
 /*--------------------------------------------------------------------*/
-extern "C" void gpu_ppart_copyin(const double *ppart, double *g_ppart,
+extern "C" void gpu_ppart_copyin(const real_t *ppart, real_t *g_ppart,
                                  int idimp, int nppmx, int mxyp1) {
 /* copy host ppart(idimp,nppmx,mxyp1) to device layout                */
 /* g_ppart(nppmx,idimp,mxyp1)                                         */
    size_t n = (size_t) idimp*nppmx*mxyp1;
-   double *t = (double *) malloc(n*sizeof(double));
+   real_t *t = (real_t *) malloc(n*sizeof(real_t));
    for (int k = 0; k < mxyp1; k++) {
       for (int j = 0; j < nppmx; j++) {
          for (int i = 0; i < idimp; i++) {
@@ -1226,17 +1240,17 @@ extern "C" void gpu_ppart_copyin(const double *ppart, double *g_ppart,
          }
       }
    }
-   gpu_memcpy_h2d(g_ppart,t,n*sizeof(double));
+   gpu_memcpy_h2d(g_ppart,t,n*sizeof(real_t));
    free(t);
 }
 
-extern "C" void gpu_ppart_copyout(double *ppart, const double *g_ppart,
+extern "C" void gpu_ppart_copyout(real_t *ppart, const real_t *g_ppart,
                                   int idimp, int nppmx, int mxyp1) {
 /* copy device g_ppart(nppmx,idimp,mxyp1) to host ppart(idimp,nppmx,  */
 /* mxyp1)                                                             */
    size_t n = (size_t) idimp*nppmx*mxyp1;
-   double *t = (double *) malloc(n*sizeof(double));
-   gpu_memcpy_d2h(t,g_ppart,n*sizeof(double));
+   real_t *t = (real_t *) malloc(n*sizeof(real_t));
+   gpu_memcpy_d2h(t,g_ppart,n*sizeof(real_t));
    for (int k = 0; k < mxyp1; k++) {
       for (int j = 0; j < nppmx; j++) {
          for (int i = 0; i < idimp; i++) {

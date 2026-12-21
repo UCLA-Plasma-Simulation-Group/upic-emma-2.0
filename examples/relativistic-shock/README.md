@@ -10,7 +10,7 @@ with exact vacuum dispersion (`psatd`) and a low-pass filter of the current and 
 | File | Contents |
 |---|---|
 | `input_deck_pair_shock` | the deck (2048 × 256 cells, 1024 × 128 c/ω<sub>p</sub>, t = 340) |
-| `run.sh` | `./run.sh [MPI ranks] [run folder] [deck]` |
+| `run.sh` | `./run.sh [--gpu|--kokkos] [MPI ranks] [run folder] [deck]` |
 | `plot_shock.py` | density and B<sub>z</sub> maps, space-time diagrams, phase space, density profiles, shock speed |
 | `upic-emma-shock.patch` | the source changes this example needs (already applied here) |
 
@@ -29,6 +29,23 @@ takes about 10 minutes and under 2 GB of memory (0.7 GB at start; the tile array
 the density grows).  The plots are written into the run
 folder: `shock_XXXXX.png` for every dump (every 25 ω<sub>p</sub><sup>-1</sup>) and
 `shock_profiles.png` with all the density profiles.
+
+### Running on a GPU
+
+```sh
+make -f makefile-tp12-gpu                  # at the top of the repository (tp12: RTX 2060,
+                                           # single precision); or makefile-gpu (double)
+cd examples/relativistic-shock
+./run.sh --gpu                             # one rank per GPU, folder ./run
+./run.sh --kokkos 1 run_kokkos             # or: the Kokkos build (makefile-kokkos)
+python3 plot_shock.py run
+```
+
+`--gpu` runs `upic-emma-gpu` (see `README-GPU.md` at the top of the repository) with one MPI
+rank per GPU; the default number of ranks is the number of GPUs (a power of 2, from
+`nvidia-smi`).  The deck, the output and the plots are the same as for the CPU code.  The
+executable can be chosen with `UPIC_EMMA=/path/to/upic-emma-gpu ./run.sh --gpu`.  `--kokkos`
+does the same with `upic-emma-kokkos`, the Kokkos build of the GPU code (`makefile-kokkos`).
 
 ## Set-up
 

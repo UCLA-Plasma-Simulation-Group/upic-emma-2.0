@@ -11,7 +11,27 @@
 ##                                     tests (CPU emulation)        ##
 ##  make -f makefile-gpu test-cuda     builds test_gpu for the GPU  ##
 ##                                                                 ##
+##  PRECISION=single builds everything (Fortran and CUDA) in single ##
+##  precision, e.g. for GeForce cards; default: double, as the CPU ##
+##  code.  Each precision has its own object directory.            ##
+##                                                                 ##
 #####################################################################
+
+#############
+# precision #
+#############
+PRECISION ?= double
+ifeq ($(PRECISION),single)
+REALOPTS =
+PRECOPTS = -DGPU_SINGLE
+FFTWLIB = -lfftw3f
+OBJ_DIR = build-gpu-single/
+else
+REALOPTS = -fdefault-real-8 -fdefault-double-8
+PRECOPTS =
+FFTWLIB = -lfftw3
+OBJ_DIR = build-gpu/
+endif
 
 #################
 # GNU compilers #
@@ -20,8 +40,8 @@ MPIFC = mpif90 -fopenmp
 MPICC = mpicc -fopenmp
 CC = mpicc
 
-OPTSF90 = -O3 -fdefault-real-8 -fdefault-double-8 -std=legacy
-OPTSF77 = -O3 -fdefault-real-8 -fdefault-double-8 -std=legacy
+OPTSF90 = -O3 $(REALOPTS) -std=legacy
+OPTSF77 = -O3 $(REALOPTS) -std=legacy
 OPTSCC = -O3 -std=c99
 
 ########
@@ -42,13 +62,13 @@ NVCC = nvcc
 NVCC_CCBIN ?= $(shell for c in g++-13 g++-12 g++-11 g++-10; do \
 	if command -v $$c >/dev/null 2>&1; then echo $$c; break; fi; done)
 NVSTD ?= c++17
-NVOPTS = -O3 -arch=$(GPUARCH) -std=$(NVSTD) $(if $(NVCC_CCBIN),-ccbin $(NVCC_CCBIN))
+NVOPTS = -O3 -arch=$(GPUARCH) -std=$(NVSTD) $(PRECOPTS) $(if $(NVCC_CCBIN),-ccbin $(NVCC_CCBIN))
 CUDALIBS = -L$(CUDA_PATH)/lib64 -lcufft -lcudart -lstdc++
 
 # CPU emulation of the CUDA kernels (testing only)
 EMUCXX = g++
-EMUOPTS = -O2 -std=c++20 -x c++ -DGPU_EMULATE -pthread
-EMULIBS = -lfftw3 -lstdc++ -pthread
+EMUOPTS = -O2 -std=c++20 -x c++ -DGPU_EMULATE -pthread $(PRECOPTS)
+EMULIBS = $(FFTWLIB) -lstdc++ -pthread
 
 ###############
 # Directories #
@@ -58,16 +78,17 @@ SRC_PATH_F77 = source/f77/
 SRC_PATH_C   = source/c/
 SRC_PATH_CU  = source/cuda/
 SRC_PATH_TST = source/test/
-OBJ_DIR = build-gpu/
 
 OPENPMD_PATH = ../Fortran-OpenPMD-File-Writers/
 HDF_LIBPATH = -L/usr/local/lib -lhdf5_fortran -lhdf5_hl -lhdf5
 OPENPMD_MODS = $(OPENPMD_PATH)/parallel_class.o $(OPENPMD_PATH)/hdf5io_class.o
+# extra include directories for the Fortran sources (e.g. HDF5 modules)
+FINC =
 
 #############
 # shortcuts #
 #############
-F77SRC = libmpinit2 libmpsort2 libmpgard2 libmpfft2 libmpfield2 \
+F77SRC = libmpinit2 libmpsort2 libmpgard2 libmpfft2 libmpfft2x libmpfield2 \
          libmpfieldpml2 libmpbpush2 libmpcurd2
 F77OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F77SRC)))
 
@@ -81,7 +102,9 @@ F90SRC = upic-params mpplib2 mppmod2 omplib libmpinit2_h libmpbpush2_h \
 F90OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F90SRC)))
 
 CUSRC = gpulib2 gpupush2 gpufft2 gpufield2 gpupml2
-CUOBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(CUSRC)))
+# CUDA objects are named *_cu.o: gpupml2.cu and gpupml2.f90 would
+# otherwise both give gpupml2.o
+CUOBJS = $(addprefix $(OBJ_DIR),$(addsuffix _cu.o,$(CUSRC)))
 EMUOBJS = $(addprefix $(OBJ_DIR),$(addsuffix _emu.o,$(CUSRC)))
 CUHDRS = $(SRC_PATH_CU)gpu_compat.h
 
@@ -108,10 +131,10 @@ $(OBJ_DIR)parser.o : $(SRC_PATH_F90)parser.f90 | $(OBJ_DIR)
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -o $@ -c $<
 
 $(OBJ_DIR)%.o : $(SRC_PATH_F90)%.f90 | $(OBJ_DIR)
-	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) -o $@ -c $<
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
 
 $(OBJ_DIR)upic-emma-gpu.o : $(SRC_PATH_F90)upic-emma-gpu.f90 $(F90OBJS)
-	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) -o $@ -c $<
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
 
 # Fortran modules must be built in order
 $(F90OBJS) : | $(OBJ_DIR)
@@ -133,10 +156,10 @@ $(OBJ_DIR)antenna.o : $(OBJ_DIR)upic-params.o
 $(OBJ_DIR)input.o : $(OBJ_DIR)parser.o
 $(OBJ_DIR)gpplib2.o : $(OBJ_DIR)gpulib2_c.o $(OBJ_DIR)mpplib2.o
 $(OBJ_DIR)gpufield2_c.o : $(OBJ_DIR)gpulib2_c.o
-$(OBJ_DIR)gpupml2.o : $(OBJ_DIR)gpplib2.o $(OBJ_DIR)gpufield2_c.o
+$(OBJ_DIR)gpupml2.o : $(OBJ_DIR)gpplib2.o $(OBJ_DIR)gpufield2_c.o $(OBJ_DIR)antenna.o
 
 # CUDA
-$(OBJ_DIR)%.o : $(SRC_PATH_CU)%.cu $(CUHDRS) | $(OBJ_DIR)
+$(OBJ_DIR)%_cu.o : $(SRC_PATH_CU)%.cu $(CUHDRS) | $(OBJ_DIR)
 	$(NVCC) $(NVOPTS) -o $@ -c $<
 
 # CPU emulation of the CUDA kernels
@@ -176,4 +199,4 @@ test-cuda : test_gpu
 	$(GPURUN) 2 ./test_gpu
 
 clean :
-	rm -rf $(OBJ_DIR) upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu
+	rm -rf build-gpu build-gpu-single upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu

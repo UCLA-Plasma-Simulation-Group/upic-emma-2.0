@@ -912,12 +912,12 @@
 ! deposit charge: updates g_qe, g_qi
          call dtimer(dtime,itime,-1)
          call gpu_zero(g_qe,nbr(nxe*nypmx))
-         call cgpu2ppdeposit2l(g_ppart,g_qe,g_kpic,noff,qme,0.0d0,ci,    &
+         call cgpu2ppdeposit2l(g_ppart,g_qe,g_kpic,noff,qme,0.0,ci,    &
      &nppmx0,idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),   &
      &ipbcg,0)
          if (movion) then
             call gpu_zero(g_qi,nbr(nxe*nypmx))
-            call cgpu2ppdeposit2l(g_pparti,g_qi,g_kpici,noff,qmi,0.0d0,  &
+            call cgpu2ppdeposit2l(g_pparti,g_qi,g_kpici,noff,qmi,0.0,  &
      &ci,nppmx0i,idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2)&
      &,ipbcg,0)
          endif
@@ -935,8 +935,8 @@
          call gpu_copy_d2d(g_cutot,g_cue,nbr(ndim*nxe*nypmx))
          call gpu_copy_d2d(g_qtot,g_qe,nbr(nxe*nypmx))
          if (movion) then
-            call gpu_daxpy(g_cutot,g_cui,1.0d0,int(ndim*nxe*nypmx,c_long))
-            call gpu_daxpy(g_qtot,g_qi,1.0d0,int(nxe*nypmx,c_long))
+            call gpu_daxpy(g_cutot,g_cui,1.0,int(ndim*nxe*nypmx,c_long))
+            call gpu_daxpy(g_qtot,g_qi,1.0,int(nxe*nypmx,c_long))
          endif
 ! write rho and j to e-CURRENT/ and i-CURRENT/
          if (store_cond) then
@@ -969,7 +969,7 @@
       if ((phtime >= tlaunch) .and. laserpulse) then
          call GPU_LAUNCHLASER(g_cutot,g_bxyze,wl,affp,delta,ci,dt,phtime,&
      &L_PML,polardir,tlaunch,FWHMt,omega0,a0,BCx,BCy,nx,nyp,nxe,propdir,&
-     &shape,laserpulse)
+     &shape,laserpulse,FWHMs,xfocal,yfocal,noff)
       end if
 !
 ! transform charge and current to fourier space
@@ -1006,7 +1006,7 @@
          wf = 0.0
 ! initial darwin electric field
          call gpu_zero(g_amu,nbr(4*nxe*nypmx))
-         call cgpu2ppdeposit2l(g_ppart,g_amu,g_kpic,noff,qme,0.0d0,ci,   &
+         call cgpu2ppdeposit2l(g_ppart,g_amu,g_kpic,noff,qme,0.0,ci,   &
      &nppmx0,idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),   &
      &ipbcg,3+relativity)
          call GPU_WNACGUARD2(g_amu,nyp,nx,4,nxe,kstrt,nvp,tguard)

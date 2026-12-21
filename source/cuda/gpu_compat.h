@@ -1,21 +1,29 @@
 /*---------------------------------------------------------------------
   gpu_compat.h : portability layer for the UPIC-EMMA GPU library.
 
-  Built with nvcc (__CUDACC__ defined) this is plain CUDA.
+  The kernels are written once, in CUDA style, and built with one of
+  two backends:
 
-  Built with a host C++20 compiler and -DGPU_EMULATE, the same kernel
-  source runs on the CPU: every CUDA block is executed by blockDim real
-  threads that share "__shared__" memory and synchronize through a real
-  barrier, so __syncthreads(), shared-memory scans and atomics behave
-  as on a GPU.  Blocks run one after another.  This is used to test the
-  GPU code path against the CPU code on machines without a GPU; it is
-  slow and is not meant for production runs.
+  CUDA       nvcc (__CUDACC__ defined): plain CUDA, cuFFT.
 
-  Kernel launches are written
+  emulation  a host C++20 compiler with -DGPU_EMULATE: every CUDA block
+             is executed by blockDim real threads that share
+             "__shared__" memory and synchronize through a real barrier,
+             so __syncthreads(), shared-memory scans and atomics behave
+             as on a GPU.  Blocks run one after another.  This is used to
+             test the GPU code path against the CPU code on machines
+             without a GPU; it is slow and is not meant for production.
+
+  The Kokkos version of this library is a separate translation of
+  these files, in source/kokkos (built by makefile-kokkos).
+
+  Kernels are launched as
       GPU_LAUNCH(kernel, grid, block, shared_bytes)(args...);
-  and dynamic shared memory is declared with
+  Dynamic shared memory is declared with
       SHMEM_DECL(double, name);
-  Kernels must not use warp intrinsics (shuffles, ballots, ...).
+  Blocks are one-dimensional, grids one- or two-dimensional.  Kernels
+  must not use warp intrinsics (shuffles, ballots, ...) nor static
+  __shared__ arrays.
 ---------------------------------------------------------------------*/
 #ifndef UPIC_GPU_COMPAT_H
 #define UPIC_GPU_COMPAT_H
@@ -24,9 +32,21 @@
 #include <stdlib.h>
 #include <math.h>
 
-#ifdef __CUDACC__
+/* working precision of the GPU library: double by default, float with  */
+/* -DGPU_SINGLE (the Fortran must then be built without                  */
+/* -fdefault-real-8).  Energy sums are accumulated in double in both.    */
+#ifdef GPU_SINGLE
+typedef float real_t;
+#else
+typedef double real_t;
+#endif
+/* floating point literal in the working precision */
+#define RL(x) ((real_t)(x))
+
+#if defined(__CUDACC__)
 /*========================= real CUDA ================================*/
 #include <cuda_runtime.h>
+#define GPU_CUFFT
 #define HD __host__ __device__
 #define GPU_LAUNCH(k,g,b,s) k<<<(g),(b),(s)>>>
 #define SHMEM_DECL(T,name) extern __shared__ __align__(16) unsigned char gpu_shm_raw[]; T *name = (T *) gpu_shm_raw
@@ -55,6 +75,9 @@ static __device__ inline double atomicAdd(double *a, double v) {
 }
 #endif
 static __device__ inline double gpu_atomic_add(double *a, double v) {
+   return atomicAdd(a,v);
+}
+static __device__ inline float gpu_atomic_add(float *a, float v) {
    return atomicAdd(a,v);
 }
 static __device__ inline int gpu_atomic_add(int *a, int v) {
@@ -100,6 +123,9 @@ extern char *emu_shmem;
 
 static inline double gpu_atomic_add(double *a, double v) {
    return std::atomic_ref<double>(*a).fetch_add(v);
+}
+static inline float gpu_atomic_add(float *a, float v) {
+   return std::atomic_ref<float>(*a).fetch_add(v);
 }
 static inline int gpu_atomic_add(int *a, int v) {
    return std::atomic_ref<int>(*a).fetch_add(v);
@@ -155,33 +181,36 @@ emu_launcher<K> make_emu_launcher(K k, dim3 g, dim3 b, size_t s) {
 /*==================== shared by both builds =========================*/
 /* helpers used by the kernels translated from Fortran */
 HD static inline double sq(double x) { return x*x; }
-#ifndef __CUDACC__
+HD static inline float sq(float x) { return x*x; }
+#if !defined(__CUDACC__)
 static inline int max(int a, int b) { return a > b ? a : b; }
 static inline int min(int a, int b) { return a < b ? a : b; }
 static inline double max(double a, double b) { return a > b ? a : b; }
 static inline double min(double a, double b) { return a < b ? a : b; }
+static inline float max(float a, float b) { return a > b ? a : b; }
+static inline float min(float a, float b) { return a < b ? a : b; }
 #endif
 
-/* double complex with the memory layout of Fortran complex(8) and    */
-/* cuDoubleComplex                                                    */
+/* complex number in the working precision, with the memory layout of   */
+/* Fortran complex and of cufftDoubleComplex / cufftComplex              */
 struct cplx {
-   double re, im;
+   real_t re, im;
 };
-HD static inline cplx cmplx(double a, double b) { cplx z; z.re = a; z.im = b; return z; }
+HD static inline cplx cmplx(real_t a, real_t b) { cplx z; z.re = a; z.im = b; return z; }
 HD static inline cplx operator+(cplx a, cplx b) { return cmplx(a.re+b.re,a.im+b.im); }
 HD static inline cplx operator-(cplx a, cplx b) { return cmplx(a.re-b.re,a.im-b.im); }
 HD static inline cplx operator-(cplx a) { return cmplx(-a.re,-a.im); }
 HD static inline cplx operator*(cplx a, cplx b) {
    return cmplx(a.re*b.re-a.im*b.im,a.re*b.im+a.im*b.re);
 }
-HD static inline cplx operator*(double s, cplx a) { return cmplx(s*a.re,s*a.im); }
-HD static inline cplx operator*(cplx a, double s) { return cmplx(s*a.re,s*a.im); }
-HD static inline cplx operator/(cplx a, double s) { return cmplx(a.re/s,a.im/s); }
+HD static inline cplx operator*(real_t s, cplx a) { return cmplx(s*a.re,s*a.im); }
+HD static inline cplx operator*(cplx a, real_t s) { return cmplx(s*a.re,s*a.im); }
+HD static inline cplx operator/(cplx a, real_t s) { return cmplx(a.re/s,a.im/s); }
 HD static inline cplx conjg(cplx a) { return cmplx(a.re,-a.im); }
-HD static inline double real(cplx a) { return a.re; }
-HD static inline double aimag(cplx a) { return a.im; }
-/* |z|^2, the real part of z*conjg(z) in Fortran */
-HD static inline double cabs2(cplx a) { return a.re*a.re + a.im*a.im; }
+HD static inline real_t real(cplx a) { return a.re; }
+HD static inline real_t aimag(cplx a) { return a.im; }
+/* |z|**2, the real part of z*conjg(z) in Fortran */
+HD static inline real_t cabs2(cplx a) { return a.re*a.re + a.im*a.im; }
 /* multiply by sqrt(-1): cmplx(-aimag(z),real(z)) in Fortran */
 HD static inline cplx imul(cplx a) { return cmplx(-a.im,a.re); }
 
@@ -196,7 +225,8 @@ extern int maxgsx;
 
 /* block-wide sum of one double per thread; result valid in thread 0 */
 /* sdata must hold blockDim.x doubles; blockDim.x must be a power of 2 */
-__device__ static inline double block_sum(double v, double *sdata) {
+__device__ static inline double block_sum(double v,
+                                          double *sdata) {
    int l = threadIdx.x;
    sdata[l] = v;
    __syncthreads();

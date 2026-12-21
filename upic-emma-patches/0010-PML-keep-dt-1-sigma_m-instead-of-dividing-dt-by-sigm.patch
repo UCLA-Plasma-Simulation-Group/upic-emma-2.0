@@ -1,0 +1,154 @@
+From db3cfcf255bd7f29588fe1183357639322f76838 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 20:30:30 -0800
+Subject: [PATCH] PML: keep dt <= 1/sigma_m instead of dividing dt by sigma_m
+
+setup_pml set dt = min(dt, dt/sigma_m), which mixes units and cut dt by
+sigma_m = 0.8(n_cond_PML+1) = 3.6 in every run with a PML.  The PML damping
+is applied implicitly, f/(1 + sigma dt), so it sets no stability limit; the
+new bound only keeps the damping time resolved and does not bind at the usual
+cell sizes.
+
+Tests (vacuum, dx = dy = 0.1, L_PML = 5, n_cond_PML = 3.5): field energy left
+in the box after the pulse exits, as a fraction of its peak,
+  plane wave:      1.15e-7 (old dt 0.0113, 14216 steps) vs 1.18e-7 (new dt 0.0405, 3948 steps)
+  Gaussian, FWHMs 1.5: 2.09e-3 vs 2.07e-3
+The filamentation run drops from 955k to about 265k steps.
+---
+ examples/adiabatic-electrons/input_deck_ion_acoustic  |  3 ++-
+ examples/adiabatic-electrons/input_deck_laser_slab    |  3 ++-
+ examples/filamentation/README.md                      | 11 ++++++-----
+ .../input_deck_density_gradient                       |  3 ++-
+ .../laser-overdense-slab/input_deck_overdense_slab    |  3 ++-
+ .../input_deck_laser_uniform_plasma                   |  3 ++-
+ .../laser-uniform-plasma/input_deck_laser_wakefield   |  3 ++-
+ source/f90/modmpfieldpml2.f90                         |  7 +++++--
+ 8 files changed, 23 insertions(+), 13 deletions(-)
+
+diff --git a/examples/adiabatic-electrons/input_deck_ion_acoustic b/examples/adiabatic-electrons/input_deck_ion_acoustic
+index 15d885e..9159bea 100644
+--- a/examples/adiabatic-electrons/input_deck_ion_acoustic
++++ b/examples/adiabatic-electrons/input_deck_ion_acoustic
+@@ -20,7 +20,8 @@
+ #             N = emulate an N-th order finite-difference Yee scheme
+ #             (N even)
+ # cfl       : time step as a fraction of the stability limit.  With
+-#             absorbing (PML) boundaries the code reduces dt further.
++#             PML boundaries dt is also kept <= 1/sigma_PML
++#             (no change at these cell sizes).
+ #
+ #N_threads 4
+ #
+diff --git a/examples/adiabatic-electrons/input_deck_laser_slab b/examples/adiabatic-electrons/input_deck_laser_slab
+index cfc1f98..9824be2 100644
+--- a/examples/adiabatic-electrons/input_deck_laser_slab
++++ b/examples/adiabatic-electrons/input_deck_laser_slab
+@@ -25,7 +25,8 @@
+ #             N = emulate an N-th order finite-difference Yee scheme
+ #             (N even)
+ # cfl       : time step as a fraction of the stability limit.  With
+-#             absorbing (PML) boundaries the code reduces dt further.
++#             PML boundaries dt is also kept <= 1/sigma_PML
++#             (no change at these cell sizes).
+ #
+ #N_threads 4
+ #
+diff --git a/examples/filamentation/README.md b/examples/filamentation/README.md
+index cd9c75e..a62786c 100644
+--- a/examples/filamentation/README.md
++++ b/examples/filamentation/README.md
+@@ -39,11 +39,12 @@ These figures are extrapolated from a scaled-down run (w0 = 4 λ0) on this
+ machine. Grid operations cost about 2.6 core-µs per cell per step, and the
+ ions about 40 ns per ion per step.
+ 
+-- **Time step.** With PML boundaries, `setup_pml` divides dt by
+-  σ_m = 0.8(n+1) = 3.6, so dt = 0.0175 (about 115 steps per laser period)
+-  instead of the Courant limit 0.063. The full run takes 955 k steps.
+-- **CPU time.** About 22,000 core-hours, roughly 44 h on 512 cores. At the
+-  Courant-limited dt it would be about 6,200 core-hours.
++- **Time step.** dt = 0.063 (0.9 of the Courant limit, about 31 steps per
++  laser period). The full run takes about 265 k steps. This needs the PML
++  time-step fix in `modmpfieldpml2.f90` (patch 0010): before it, `setup_pml`
++  divided dt by σ_m = 0.8(n+1) = 3.6, giving dt = 0.0175 and 955 k steps.
++- **CPU time.** About 6,100 core-hours, roughly 12 h on 512 cores (about
++  22,000 core-hours without the PML fix).
+ - **Memory.** About 40 GB in total.
+ - **MPI layout.** The decomposition is in y, so use at most ny = 640 ranks,
+   with OpenMP threads for the remaining cores.
+diff --git a/examples/laser-density-gradient/input_deck_density_gradient b/examples/laser-density-gradient/input_deck_density_gradient
+index 6ab87b7..3b7a2c2 100644
+--- a/examples/laser-density-gradient/input_deck_density_gradient
++++ b/examples/laser-density-gradient/input_deck_density_gradient
+@@ -41,7 +41,8 @@
+ #             N = emulate an N-th order finite-difference Yee scheme
+ #             (N even)
+ # cfl       : time step as a fraction of the stability limit.  With
+-#             absorbing (PML) boundaries the code reduces dt further.
++#             PML boundaries dt is also kept <= 1/sigma_PML
++#             (no change at these cell sizes).
+ #
+ #N_threads 4
+ #
+diff --git a/examples/laser-overdense-slab/input_deck_overdense_slab b/examples/laser-overdense-slab/input_deck_overdense_slab
+index 9278bd2..97fa2bf 100644
+--- a/examples/laser-overdense-slab/input_deck_overdense_slab
++++ b/examples/laser-overdense-slab/input_deck_overdense_slab
+@@ -42,7 +42,8 @@
+ #             N = emulate an N-th order finite-difference Yee scheme
+ #             (N even)
+ # cfl       : time step as a fraction of the stability limit.  With
+-#             absorbing (PML) boundaries the code reduces dt further.
++#             PML boundaries dt is also kept <= 1/sigma_PML
++#             (no change at these cell sizes).
+ #
+ #N_threads 4
+ #
+diff --git a/examples/laser-uniform-plasma/input_deck_laser_uniform_plasma b/examples/laser-uniform-plasma/input_deck_laser_uniform_plasma
+index 30b9d81..8a79fa9 100644
+--- a/examples/laser-uniform-plasma/input_deck_laser_uniform_plasma
++++ b/examples/laser-uniform-plasma/input_deck_laser_uniform_plasma
+@@ -37,7 +37,8 @@
+ #             N = emulate an N-th order finite-difference Yee scheme
+ #             (N even)
+ # cfl       : time step as a fraction of the stability limit.  With
+-#             absorbing (PML) boundaries the code reduces dt further.
++#             PML boundaries dt is also kept <= 1/sigma_PML
++#             (no change at these cell sizes).
+ #
+ #N_threads 4
+ #
+diff --git a/examples/laser-uniform-plasma/input_deck_laser_wakefield b/examples/laser-uniform-plasma/input_deck_laser_wakefield
+index 29526b2..1052353 100644
+--- a/examples/laser-uniform-plasma/input_deck_laser_wakefield
++++ b/examples/laser-uniform-plasma/input_deck_laser_wakefield
+@@ -38,7 +38,8 @@
+ #             N = emulate an N-th order finite-difference Yee scheme
+ #             (N even)
+ # cfl       : time step as a fraction of the stability limit.  With
+-#             absorbing (PML) boundaries the code reduces dt further.
++#             PML boundaries dt is also kept <= 1/sigma_PML
++#             (no change at these cell sizes).
+ #
+ #N_threads 4
+ #
+diff --git a/source/f90/modmpfieldpml2.f90 b/source/f90/modmpfieldpml2.f90
+index fb1b8b1..3e180db 100644
+--- a/source/f90/modmpfieldpml2.f90
++++ b/source/f90/modmpfieldpml2.f90
+@@ -119,8 +119,11 @@ module modmpfieldpml2
+ 		sigma_m = 0.8 * real(n_cond_PML + 1) / ci
+ ! More general formula for getting R=10^-15 in theory at normal incidence
+ 		!sigma_m = 15.*log(10.)*real(n_cond_PML + 1) / (2.*ci*L_PML)
+-! Modify the time step
+-		dt = min(dt,dt/sigma_m)
++! Resolve the damping time of the PML: sigma_m*dt <= 1 (the damping is
++! applied implicitly, f/(1 + sigma dt), so this is for accuracy, not
++! stability).  This was dt = min(dt,dt/sigma_m), which mixes units and cut
++! dt by sigma_m (3.6 for n_cond_PML = 3.5) in every run with a PML.
++		dt = min(dt,1./sigma_m)
+ ! Setup PML conductivity
+         allocate(sigma(2,nxe,nypmx))
+         call setup_sigma(sigma,ax,ay,dt,x,yp,delta,sigma_m,L_PML,n_cond_PML,&
+-- 
+2.43.0
+

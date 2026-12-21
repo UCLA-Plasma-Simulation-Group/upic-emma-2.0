@@ -29,6 +29,8 @@ OPTSF77 = -O3 -r8
 #OPTSF77 = -O1 -g -fbacktrace #-fdefault-real-8 -Wall
 
 OPTSCC = -O3 -std=c99
+# fftw2.c: OpenMP over rows and columns
+OPTSFFTW = -O3 -std=c99 -qopenmp
 #OPTSCC = -O3 -Wall -std=c99
 
 ###################
@@ -72,6 +74,28 @@ TRG_PATH =
 OPENPMD_PATH = ../Fortran-OpenPMD-File-Writers
 HDF_LIBPATH = -L$(HDF5_LIB) -lhdf5_fortran -lhdf5_hl -lhdf5 -lz
 
+#######
+# FFT #
+#######
+# The x and y stages of the 2D FFT:
+#   FFT = fftw     FFTW 3 (source/c/fftw2.c), the default
+#   FFT = builtin  the original radix-2 butterflies (source/f77/libmpfft2x.f)
+# e.g.  make -f makefile-hoffman2 FFT=builtin
+# FFTW_DIR: where FFTW 3 is installed (include/ and lib/), if not in a
+# standard place, e.g. make -f makefile-hoffman2 FFTW_DIR=$HOME/fftw-3.3.10
+FFT ?= fftw
+FFTW_DIR ?=
+FFTW_INC = $(if $(FFTW_DIR),-I$(FFTW_DIR)/include)
+comma := ,
+FFTW_LIBS = $(if $(FFTW_DIR),-L$(FFTW_DIR)/lib -Wl$(comma)-rpath$(comma)$(FFTW_DIR)/lib) -lfftw3
+ifeq ($(FFT),builtin)
+FFTOBJ = $(OBJ_PATH)libmpfft2x.o
+FFTLIB =
+else
+FFTOBJ = $(OBJ_PATH)fftw2.o
+FFTLIB = $(FFTW_LIBS)
+endif
+
 #############
 # shortcuts #
 #############
@@ -107,12 +131,12 @@ OPENPMD_MODS = $(OPENPMD_PATH)/parallel_class.o $(OPENPMD_PATH)/hdf5io_class.o
 
 all : upic-emma clean_mod clean_obj
 
-upic-emma : $(OBJ_PATH)upic-emma.o $(ESOBJS) $(EMOBJS) dtimer.o 
+upic-emma : $(OBJ_PATH)upic-emma.o $(ESOBJS) $(EMOBJS) $(FFTOBJ) dtimer.o 
 	$(MPIFC) $(HDF_LIBPATH) $(OPTSF90) -o $(TRG_PATH)upic-emma $(OBJ_PATH)upic-emma.o \
 	$(ESOBJS) $(EMOBJS) $(ESMODS) $(EMMODS) \
 	$(OBJ_PATH)mpplib2.o $(OBJ_PATH)mppmod2.o \
 	$(OBJ_PATH)omplib.o $(OBJ_PATH)ompplib2.o \
-	$(ESHOBJS) $(EMHOBJS) $(OPENPMD_MODS) dtimer.o 
+	$(ESHOBJS) $(EMHOBJS) $(OPENPMD_MODS) $(FFTOBJ) dtimer.o $(FFTLIB) 
 
 dtimer.o : $(SRC_PATH_C)dtimer.c
 	$(CC) $(OPTSCC) -c $(SRC_PATH_C)dtimer.c
@@ -146,6 +170,12 @@ $(OBJ_PATH)libmpsort2.o : $(SRC_PATH_F77)libmpsort2.f
 
 $(OBJ_PATH)libmpgard2.o : $(SRC_PATH_F77)libmpgard2.f
 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpgard2.o -c $(SRC_PATH_F77)libmpgard2.f
+
+$(OBJ_PATH)libmpfft2x.o : $(SRC_PATH_F77)libmpfft2x.f
+	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpfft2x.o -c $(SRC_PATH_F77)libmpfft2x.f
+
+$(OBJ_PATH)fftw2.o : $(SRC_PATH_C)fftw2.c
+	$(MPICC) $(OPTSFFTW) $(FFTW_INC) -o $(OBJ_PATH)fftw2.o -c $(SRC_PATH_C)fftw2.c
 
 $(OBJ_PATH)libmpfft2.o : $(SRC_PATH_F77)libmpfft2.f
 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpfft2.o -c $(SRC_PATH_F77)libmpfft2.f

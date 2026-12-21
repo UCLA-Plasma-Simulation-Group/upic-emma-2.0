@@ -1,0 +1,674 @@
+From f9283b85ed8433f540989dc22582f4de5fe2fbee Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 23:34:14 -0800
+Subject: [PATCH] One-way absorbing boundary in x (#BCx 2); plane-wave breakup
+ deck
+
+#BCx 2 (with #BCy 1) keeps the periodic spectral field solve and adds a
+one-way absorbing layer of width #L_PML at each x wall (oneway_setup and
+oneway_apply in modmpfieldpml2.f90).  After each Maxwell step the transverse
+E and B are split into right- and left-going parts, (Ey +/- c Bz)/2 and
+(Ez -/+ c By)/2; the part coming in through the periodic seam is damped by
+exp(-sigma dt), sigma = 120 c/L_PML (d/L_PML)^2, so it falls by exp(-40)
+across the layer.  The change is made transverse in Fourier space
+(mpcuperp2) and added to exyz and bxyz.  No reflection at normal incidence,
+(1 - cos)/(1 + cos) at an angle.  CPU only; the antenna sits L_PML/dx + 5
+cells in, as with the PML.
+
+Reason: the PML lets the antenna's backward wave through for some dx and
+L_PML (0.27 of a 0.39 laser coming back in from the right in vacuum, e.g.
+dx = 0.101 with L_PML = 6.46), with the old and new dt alike; cause not
+found.  Tests of #BCx 2: that case 0.002 (vacuum) and 0.009 (adiabatic
+plasma) against 0.287; short pulse 9.2e-7 of the energy left (PML 1.2e-7);
+diverging Gaussian 1.7e-3 (PML 2.1e-3).
+
+make_deck.py: --bcx (default 2), --plane, --Lx_um, --Ly_um.
+input_deck_plane_wave: plane wave, a0 = 0.1, 100 x 100 micron, 2 ps.
+---
+ README.md                                     |   3 +
+ examples/filamentation/README.md              |  54 ++++++-
+ .../filamentation/input_deck_filamentation    |  10 +-
+ examples/filamentation/input_deck_plane_wave  |  92 ++++++++++++
+ examples/filamentation/make_deck.py           |  53 ++++---
+ makefile-gnu                                  |   2 +-
+ makefile-hoffman2                             |   2 +-
+ makefile-tp12                                 |   2 +-
+ makefile-wsl                                  |   2 +-
+ source/f90/antenna.f90                        |   4 +-
+ source/f90/input.f90                          |   1 +
+ source/f90/modmpfieldpml2.f90                 | 136 ++++++++++++++++++
+ source/f90/upic-emma-gpu.f90                  |   5 +
+ source/f90/upic-emma.f90                      |  15 ++
+ 14 files changed, 352 insertions(+), 29 deletions(-)
+ create mode 100644 examples/filamentation/input_deck_plane_wave
+
+diff --git a/README.md b/README.md
+index 7b09cd2..45f451a 100644
+--- a/README.md
++++ b/README.md
+@@ -168,6 +168,9 @@ reference in its tests) uses FFTW too, or the built-in FFT with
+                                                                     
+  * BCx = 1 (periodic) or 0 (absorbing)                                 #
+        condition along the x-axis for both particles and fields      #
++ * BCx = 2 (with BCy = 1): one-way absorbing layers of width L_PML     #
++       at the x walls, on a periodic field solve (CPU only; the      #
++       layers must be in vacuum). See examples/filamentation.        #
+                                                                      #
+  * BCy = 1 (periodic) or 0 (absorbing)                                 #
+        condition along the y-axis for both particles and fields      #
+diff --git a/examples/filamentation/README.md b/examples/filamentation/README.md
+index a62786c..cd4756c 100644
+--- a/examples/filamentation/README.md
++++ b/examples/filamentation/README.md
+@@ -17,7 +17,7 @@ the `sbs` branch, with the CPU code `upic-emma`.
+ | plasma layout | 20 λ0 linear ramps, vacuum gaps of 10 λ0 at each end |
+ | power | P = 86 GW: P/P_c ≈ 130 (ponderomotive), 0.5 (relativistic) |
+ | grid | 40320 × 640 cells (dx = λ0/16, dy = λ0/8); 16 ions per cell, 413 M ions |
+-| boundaries | PML in x, periodic in y |
++| boundaries | one-way absorbing layers in x (`#BCx 2`, 4 λ0 wide), periodic in y |
+ | run time | 10 ps, with dumps every 0.25 ps |
+ | electrons | quasi-neutral (λ_De = dx/2); `--poisson` gives the full Poisson solve, which SBS needs (2k0 λ_De = 0.40) |
+ 
+@@ -58,6 +58,58 @@ mkdir -p results EMF e-CURRENT i-CURRENT
+ mpirun -np 512 ../../../upic-emma > upic-emma.log
+ ```
+ 
++## Plane-wave breakup deck
++
++`input_deck_plane_wave` is a plane wave in a 100 × 100 µm box, run for 2 ps,
++to watch the beam break up (filamentation and forward and backward SBS grow
++from the ion noise). It was written by
++
++```
++python3 make_deck.py --plane --Lx_um 100 --Ly_um 100 --t_ps 2 --dump_ps 0.1 > input_deck_plane_wave
++```
++
++| quantity | value |
++|---|---|
++| laser | λ0 = 0.353 µm, a0 = 0.1 (I = 1.1·10¹⁷ W/cm²), E along z, uniform in y, flat top with 0.1 ps rise |
++| plasma | as above: n_e = 0.1 n_c, T_e = 2 keV, T_i = 1 keV, hydrogen; flat from 30 λ0 to 253.5 λ0 (79 µm) |
++| grid | 4536 × 2268 cells (dx = λ0/16, dy = λ0/8); 165 M ions |
++| time step | dt = 0.059 (Courant), about 53 k steps for 2 ps (26.5 k for 1 ps) |
++| cost | about 400 core-hours for 2 ps (scaled from a 40 × 8 µm run here at 0.95 core-s per step); memory about 16 GB; 20 dumps of about 0.5 GB |
++| boundaries | one-way absorbing layers in x (`#BCx 2`), periodic in y |
++
++For 1 ps, use `--t_ps 1`. The MPI decomposition is in y, so up to 2268 ranks.
++
++## Boundaries in x
++
++The PML (`#BCx 0`) can let the backward half of the antenna's wave through:
++it crosses the left layer, wraps around the periodic box and comes back in
++from the right. In vacuum tests with a flat-topped plane wave this field
++reached about 70% of the laser amplitude (0.27 against 0.39) for dx = 0.101
++with L_PML = 5 or 6.46, for dx = 0.1 with L_PML = 5.05, and for
++dx = 0.186 and 0.054 with L_PML = 5. It did not appear for dx = 0.1 with
++L_PML = 5 or 6.4, for dx = 0.125 or 0.2 with L_PML = 5, or for dx = 0.101 with
++L_PML = 5.05. The cause is not found yet, and it was the same before the PML
++time-step fix.
++
++`#BCx 2` (with `#BCy 1`) keeps the periodic field solve and adds a one-way
++absorbing layer of width `#L_PML` at each x wall. In each layer, the part of
++the transverse field coming in through the periodic seam is damped
++(right-going at x = 0, left-going at x = Lx), and the outgoing part passes
++untouched. At normal incidence this reflects nothing (the first-order one-way
++wave equation); at angle θ the reflection is about (1 − cos θ)/(1 + cos θ).
++The layers must be in vacuum, and it is CPU only. Tests:
++
++- Flat-topped plane wave in vacuum, dx = 0.101, at t = 41: the field coming in
++  from the right is 0.002 (0.27 with the PML). The 0.001 level left is the
++  spectral solver's own fast high-k noise from the one-cell antenna, which is
++  there with the PML too.
++- The same box with the adiabatic plasma: 0.009, against 0.287 with the PML.
++- Short plane-wave pulse in vacuum (dx = 0.1, L_PML = 5, a working PML case):
++  9.2·10⁻⁷ of the peak field energy is left after the pulse exits, against
++  1.2·10⁻⁷ with the PML.
++- Strongly diverging Gaussian beam (FWHM 1.5): 1.7·10⁻³ left, against
++  2.1·10⁻³ with the PML.
++
+ ## Checks
+ 
+ The scaled-down run (w0 = 4 λ0, 0.25 ps) gave:
+diff --git a/examples/filamentation/input_deck_filamentation b/examples/filamentation/input_deck_filamentation
+index 0e54510..8494501 100644
+--- a/examples/filamentation/input_deck_filamentation
++++ b/examples/filamentation/input_deck_filamentation
+@@ -15,10 +15,10 @@
+ #   P/P_c(ponderomotive, 34 MW Te[keV] nc/ne) = 127.
+ # Plasma: n_e = 0.1 n_c, Te = 2.0 keV, Ti = 1.0 keV, A = 1, Z = 1;
+ #   lambda_De = 0.0315 lambda0 = 0.50 dx.
+-# Box: 2520 x 80 lambda0 = 2.005 zR x 4.00 w0;
++# Box: 2520 x 80 lambda0 = 889.6 x 28.2 micron = 2.005 zR x 4.00 w0;
+ #   nx x ny = 40320 x 640 cells, dx = lambda0/16, dy = lambda0/8;
+-#   x (lambda0): PML 0-4 | antenna | vacuum | ramp 10-30 |
+-#   plasma | ramp 2490-2510 | vacuum | PML 2516-2520; periodic in y.
++#   x (lambda0): absorber 0-4 | antenna | vacuum | ramp 10-30 |
++#   plasma | ramp 2490-2510 | vacuum | absorber 2516-2520; periodic in y.
+ #   16 ions per cell: 413 million ions.
+ # Run: 10.0 ps = 16739.8 code time units (dumps every 0.25 ps).
+ #
+@@ -84,8 +84,8 @@
+ #omega0 3.187678
+ #a0 0.1
+ #
+-# boundaries: PML in x (a whole number of cells), periodic in y
+-#BCx 0
++# boundaries in x: one-way absorbing layers of width #L_PML (#BCx 2); periodic in y
++#BCx 2
+ #BCy 1
+ #PML_scheme 0
+ #L_PML 7.88434155
+diff --git a/examples/filamentation/input_deck_plane_wave b/examples/filamentation/input_deck_plane_wave
+new file mode 100644
+index 0000000..c9c8bbb
+--- /dev/null
++++ b/examples/filamentation/input_deck_plane_wave
+@@ -0,0 +1,92 @@
++#######################################################################
++##                                                                   ##
++##   UPIC-EMMA EXAMPLE : PLANE-WAVE BREAKUP, ADIABATIC ELECTRONS     ##
++##                                                                   ##
++#######################################################################
++#
++# Written by make_deck.py --plane --Lx_um 100 --Ly_um 100 --t_ps 2 --dump_ps 0.1
++#
++# Laser: lambda0 = 0.353 micron, a0 = 0.1 (E along z),
++#   I = 1.1e+17 W/cm^2, plane wave (uniform in y), flat-topped, rise time 0.1 ps.
++#   Breakup (filamentation, forward and backward SBS) grows from the ion noise.
++# Plasma: n_e = 0.1 n_c, Te = 2.0 keV, Ti = 1.0 keV, A = 1, Z = 1;
++#   lambda_De = 0.0315 lambda0 = 0.50 dx.
++# Box: 283.5 x 283.5 lambda0 = 100.1 x 100.1 micron;
++#   nx x ny = 4536 x 2268 cells, dx = lambda0/16, dy = lambda0/8;
++#   x (lambda0): absorber 0-4 | antenna | vacuum | ramp 10-30 |
++#   plasma | ramp 253.5-273.5 | vacuum | absorber 279.5-283.5; periodic in y.
++#   16 ions per cell: 165 million ions.
++# Run: 2.0 ps = 3127.7 code time units (dumps every 0.1 ps).
++#
++# Code units (EM units of UPIC-EMMA, box-averaged density n_avg =
++# 0.85891 n_plasma): length c/omega_p = 0.19170 micron, time
++# 1/omega_p = 0.6394 fs, omega0 = 3.41214 omega_p, lambda0 = 1.84142.
++#
++# Electrons: Boltzmann fluid (#adiabatic_electrons), quasi-neutral (lambda_De < dx; use --poisson for the
++#  full Poisson solve, needed for SBS: 2 k0 lambda_De = 0.40)
++# #ptx sets the ION temperature (Ti = ptx^2 m_e c^2).
++#
++# Only lines of the form "#keyword value" are read.
++#
++#N_threads 4
++#FDTD 0
++#cfl 0.9
++#relativistic .true.
++#moving_ions .true.
++#laserpulse .true.
++#plasma .true.
++#units EM
++#param 1.
++#den_me 1.0
++#nx 4536
++#ny 2268
++#Delta_x 0.11508874
++#Delta_y 0.23017748
++#t_end 3127.727
++#Delta_t_diag 156.386
++#
++# plasma
++#atomic_weight 1
++#atomic_number 1
++#ionization_state 1
++#NpicX 4.
++#NpicY 4.
++#ptx 0.044237
++#pty 0.044237
++#ptz 0.044237
++#px0 0.
++#py0 0.
++#pz0 0.
++#x_collide 1.e9
++#density_x max(0.0,min(1.0,min((x1-18.414198)/36.828397,(503.628328-x1)/36.828397)))
++#density_y 1.0
++#ax 0.0
++#ay 0.0
++#adiabatic_electrons .true.
++#Te_keV 2.0
++#quasineutral .true.
++#
++# laser: plane wave (#shape 0), flat top of rise time #t_rise
++#propdir 1
++#theta 0.
++#polardir 0
++#shape 0
++#tlaunch 0.
++#FWHMt 6255.454
++#t_rise 156.386
++#FWHMs 43.362124
++#xfocal 261.021263
++#yfocal 261.021263
++#omega0 3.412142
++#a0 0.1
++#
++# boundaries in x: one-way absorbing layers of width #L_PML (#BCx 2); periodic in y
++#BCx 2
++#BCy 1
++#PML_scheme 0
++#L_PML 7.36567938
++#n_cond_PML 3.5
++#
++#phase_space .false.
++#tile_density 1.5
++end
+diff --git a/examples/filamentation/make_deck.py b/examples/filamentation/make_deck.py
+index 033d544..87e20cc 100644
+--- a/examples/filamentation/make_deck.py
++++ b/examples/filamentation/make_deck.py
+@@ -16,6 +16,11 @@ Physical inputs (defaults: the filamentation example):
+   --dump_ps   time between dumps in ps                      0.25
+   --polardir  0 = E along z (s), 1 = E along y (p)          0
+   --poisson   full nonlinear Poisson instead of quasi-neutral
++  --plane     plane wave (uniform in y) instead of a Gaussian beam
++  --bcx       field boundary in x: 2 = one-way absorbing layers (default),
++              0 = PML (leaks for some dx and L_PML: see README)
++  --Lx_um, --Ly_um  box length and width in micron (override --zR and
++              --width; needed with --plane)
+ 
+ Layout along x (in lambda0): PML (4) | antenna | vacuum | ramp (20) |
+ uniform plasma | ramp (20) | vacuum | PML (4), plasma from 10 lambda0 to
+@@ -49,6 +54,10 @@ ap.add_argument('--dump_ps', type=float, default=0.25)
+ ap.add_argument('--polardir', type=float, default=0.0)
+ ap.add_argument('--threads', type=int, default=4)
+ ap.add_argument('--poisson', action='store_true')
++ap.add_argument('--plane', action='store_true')
++ap.add_argument('--bcx', type=int, default=2, choices=[0, 2])
++ap.add_argument('--Lx_um', type=float, default=0.0)
++ap.add_argument('--Ly_um', type=float, default=0.0)
+ a = ap.parse_args()
+ 
+ 
+@@ -70,8 +79,10 @@ c = 2.99792458e8
+ mc2 = 510.99895
+ # geometry in units of lambda0
+ zR = math.pi * a.w0**2                    # vacuum Rayleigh length / lambda0
+-nx = good(a.zR * zR * a.ppl_x)
+-ny = good(a.width * a.w0 * a.ppl_y)
++if a.plane and (a.Lx_um <= 0 or a.Ly_um <= 0):
++    sys.exit('--plane needs --Lx_um and --Ly_um')
++nx = good((a.Lx_um / a.lambda0 if a.Lx_um > 0 else a.zR * zR) * a.ppl_x)
++ny = good((a.Ly_um / a.lambda0 if a.Ly_um > 0 else a.width * a.w0) * a.ppl_y)
+ Lx = nx / a.ppl_x
+ Ly = ny / a.ppl_y
+ lpml, gap, ramp = 4.0, 10.0, 20.0
+@@ -99,27 +110,35 @@ Pc_rel = 17e9 / a.ne
+ Pc_pond = 34e6 * a.Te / a.ne               # ponderomotive self-focusing (Max et al.)
+ dens = (f'max(0.0,min(1.0,min((x1-{x1*lam:.6f})/{ramp*lam:.6f},'
+         f'({x4*lam:.6f}-x1)/{ramp*lam:.6f})))')
++if a.plane:
++    laser_text = (f"# Laser: lambda0 = {a.lambda0} micron, a0 = {a.a0} ({'E along z' if a.polardir == 0 else 'E along y'}),\n"
++                  f"#   I = {I:.3g} W/cm^2, plane wave (uniform in y), flat-topped, rise time 0.1 ps.\n"
++                  f"#   Breakup (filamentation, forward and backward SBS) grows from the ion noise.")
++    box_text = ''
++else:
++    laser_text = (f"# Laser: lambda0 = {a.lambda0} micron, a0 = {a.a0} at focus ({'E along z' if a.polardir == 0 else 'E along y'}),\n"
++                  f"#   I = {I:.3g} W/cm^2, Gaussian beam w0 = {a.w0:g} lambda0 = {a.w0*a.lambda0:.2f} micron\n"
++                  f"#   (1/e^2 intensity radius; intensity FWHM {a.w0*math.sqrt(2*math.log(2)):.2f} lambda0),\n"
++                  f"#   Rayleigh length zR = pi w0^2/lambda0 = {zR:.1f} lambda0 = {zR*a.lambda0:.0f} micron,\n"
++                  f"#   focused at the centre of the box; flat-topped, rise time 0.1 ps.\n"
++                  f"#   Power P = {P/1e9:.3g} GW; P/P_c(relativistic) = {P/Pc_rel:.2f},\n"
++                  f"#   P/P_c(ponderomotive, 34 MW Te[keV] nc/ne) = {P/Pc_pond:.0f}.")
++    box_text = f' = {Lx/zR:.3f} zR x {Ly/a.w0:.2f} w0'
+ deck = f'''#######################################################################
+ ##                                                                   ##
+-##   UPIC-EMMA EXAMPLE : FILAMENTATION, ADIABATIC ELECTRONS          ##
++##   UPIC-EMMA EXAMPLE : {'PLANE-WAVE BREAKUP' if a.plane else 'FILAMENTATION'}, ADIABATIC ELECTRONS{'     ' if a.plane else '          '}##
+ ##                                                                   ##
+ #######################################################################
+ #
+ # Written by make_deck.py {' '.join(sys.argv[1:])}
+ #
+-# Laser: lambda0 = {a.lambda0} micron, a0 = {a.a0} at focus ({'E along z' if a.polardir == 0 else 'E along y'}),
+-#   I = {I:.3g} W/cm^2, Gaussian beam w0 = {a.w0:g} lambda0 = {a.w0*a.lambda0:.2f} micron
+-#   (1/e^2 intensity radius; intensity FWHM {a.w0*math.sqrt(2*math.log(2)):.2f} lambda0),
+-#   Rayleigh length zR = pi w0^2/lambda0 = {zR:.1f} lambda0 = {zR*a.lambda0:.0f} micron,
+-#   focused at the centre of the box; flat-topped, rise time 0.1 ps.
+-#   Power P = {P/1e9:.3g} GW; P/P_c(relativistic) = {P/Pc_rel:.2f},
+-#   P/P_c(ponderomotive, 34 MW Te[keV] nc/ne) = {P/Pc_pond:.0f}.
++{laser_text}
+ # Plasma: n_e = {a.ne} n_c, Te = {a.Te} keV, Ti = {a.Ti} keV, A = {a.A:g}, Z = {a.Z:g};
+ #   lambda_De = {lDe/lam:.4f} lambda0 = {lDe/dx:.2f} dx.
+-# Box: {Lx:g} x {Ly:g} lambda0 = {Lx/zR:.3f} zR x {Ly/a.w0:.2f} w0;
++# Box: {Lx:g} x {Ly:g} lambda0 = {Lx*a.lambda0:.1f} x {Ly*a.lambda0:.1f} micron{box_text};
+ #   nx x ny = {nx} x {ny} cells, dx = lambda0/{a.ppl_x}, dy = lambda0/{a.ppl_y};
+-#   x (lambda0): PML 0-{lpml:g} | antenna | vacuum | ramp {x1:g}-{x2:g} |
+-#   plasma | ramp {x3:g}-{x4:g} | vacuum | PML {Lx-lpml:g}-{Lx:g}; periodic in y.
++#   x (lambda0): {'absorber' if a.bcx == 2 else 'PML'} 0-{lpml:g} | antenna | vacuum | ramp {x1:g}-{x2:g} |
++#   plasma | ramp {x3:g}-{x4:g} | vacuum | {'absorber' if a.bcx == 2 else 'PML'} {Lx-lpml:g}-{Lx:g}; periodic in y.
+ #   {a.ppc} ions per cell: {nx*ny*a.ppc/1e6:.0f} million ions.
+ # Run: {a.t_ps} ps = {t_end:.1f} code time units (dumps every {a.dump_ps} ps).
+ #
+@@ -171,11 +190,11 @@ deck = f'''#####################################################################
+ #Te_keV {a.Te}
+ #quasineutral {'.false.' if a.poisson else '.true.'}
+ #
+-# laser: Gaussian beam (#shape 1), flat top of rise time #t_rise
++# laser: {'plane wave (#shape 0)' if a.plane else 'Gaussian beam (#shape 1)'}, flat top of rise time #t_rise
+ #propdir 1
+ #theta 0.
+ #polardir {a.polardir:g}
+-#shape 1
++#shape {0 if a.plane else 1}
+ #tlaunch 0.
+ #FWHMt {2.0*t_end:.3f}
+ #t_rise {t_rise:.3f}
+@@ -185,8 +204,8 @@ deck = f'''#####################################################################
+ #omega0 {w0n:.6f}
+ #a0 {a.a0}
+ #
+-# boundaries: PML in x (a whole number of cells), periodic in y
+-#BCx 0
++# boundaries in x: {'one-way absorbing layers of width #L_PML (#BCx 2)' if a.bcx == 2 else 'PML (#BCx 0)'}; periodic in y
++#BCx {a.bcx}
+ #BCy 1
+ #PML_scheme 0
+ #L_PML {lpml*a.ppl_x*dx:.8f}
+diff --git a/makefile-gnu b/makefile-gnu
+index 6d89a87..f878bb2 100755
+--- a/makefile-gnu
++++ b/makefile-gnu
+@@ -244,7 +244,7 @@ $(OBJ_PATH)ompplib2.o : $(SRC_PATH_F90)ompplib2.f90 $(OBJ_PATH)upic-params.o $(O
+ 	$(OBJ_PATH)modmpgard2.o $(OBJ_PATH)mppmod2.o
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)ompplib2.o -c $(SRC_PATH_F90)ompplib2.f90
+ 
+-$(OBJ_PATH)modmpfieldpml2.o : $(SRC_PATH_F90)modmpfieldpml2.f90 $(OBJ_PATH)libmpfieldpml2_h.o $(OBJ_PATH)ompplib2.o
++$(OBJ_PATH)modmpfieldpml2.o : $(SRC_PATH_F90)modmpfieldpml2.f90 $(OBJ_PATH)libmpfieldpml2_h.o $(OBJ_PATH)ompplib2.o $(OBJ_PATH)modmpfield2.o
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)modmpfieldpml2.o -c $(SRC_PATH_F90)modmpfieldpml2.f90
+ 
+ $(OBJ_PATH)diag.o : $(SRC_PATH_F90)diag.f90
+diff --git a/makefile-hoffman2 b/makefile-hoffman2
+index aa1ee10..b632366 100755
+--- a/makefile-hoffman2
++++ b/makefile-hoffman2
+@@ -244,7 +244,7 @@ $(OBJ_PATH)ompplib2.o : $(SRC_PATH_F90)ompplib2.f90 $(OBJ_PATH)modmpsort2.o $(OB
+ 	$(OBJ_PATH)modmpgard2.o $(OBJ_PATH)mppmod2.o
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)ompplib2.o -c $(SRC_PATH_F90)ompplib2.f90
+ 
+-$(OBJ_PATH)modmpfieldpml2.o : $(SRC_PATH_F90)modmpfieldpml2.f90 $(OBJ_PATH)libmpfieldpml2_h.o $(OBJ_PATH)ompplib2.o
++$(OBJ_PATH)modmpfieldpml2.o : $(SRC_PATH_F90)modmpfieldpml2.f90 $(OBJ_PATH)libmpfieldpml2_h.o $(OBJ_PATH)ompplib2.o $(OBJ_PATH)modmpfield2.o
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)modmpfieldpml2.o -c $(SRC_PATH_F90)modmpfieldpml2.f90
+ 
+ $(OBJ_PATH)diag.o : $(SRC_PATH_F90)diag.f90
+diff --git a/makefile-tp12 b/makefile-tp12
+index f7ba62b..9ae215c 100644
+--- a/makefile-tp12
++++ b/makefile-tp12
+@@ -166,7 +166,7 @@ $(B)/modprofile2.o:   $(B)/rvm.o
+ $(B)/mppmod2.o:       $(B)/mpplib2.o
+ $(B)/ompplib2.o:      $(B)/modmpfft2.o $(B)/modmpgard2.o $(B)/modmpsort2.o \
+                       $(B)/mppmod2.o $(B)/upic-params.o
+-$(B)/modmpfieldpml2.o: $(B)/libmpfieldpml2_h.o $(B)/ompplib2.o
++$(B)/modmpfieldpml2.o: $(B)/libmpfieldpml2_h.o $(B)/ompplib2.o $(B)/modmpfield2.o
+ $(B)/modadiabatic2.o:  $(B)/ompplib2.o
+ $(B)/upic-emma.o:     $(F90_OBJS) $(OPENPMD_OBJS)
+ 
+diff --git a/makefile-wsl b/makefile-wsl
+index 1f773f7..6fb7979 100644
+--- a/makefile-wsl
++++ b/makefile-wsl
+@@ -245,7 +245,7 @@ $(OBJ_PATH)ompplib2.o : $(SRC_PATH_F90)ompplib2.f90 $(OBJ_PATH)upic-params.o $(O
+ 	$(OBJ_PATH)modmpgard2.o $(OBJ_PATH)mppmod2.o
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)ompplib2.o -c $(SRC_PATH_F90)ompplib2.f90
+ 
+-$(OBJ_PATH)modmpfieldpml2.o : $(SRC_PATH_F90)modmpfieldpml2.f90 $(OBJ_PATH)libmpfieldpml2_h.o $(OBJ_PATH)ompplib2.o
++$(OBJ_PATH)modmpfieldpml2.o : $(SRC_PATH_F90)modmpfieldpml2.f90 $(OBJ_PATH)libmpfieldpml2_h.o $(OBJ_PATH)ompplib2.o $(OBJ_PATH)modmpfield2.o
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)modmpfieldpml2.o -c $(SRC_PATH_F90)modmpfieldpml2.f90
+ 
+ $(OBJ_PATH)diag.o : $(SRC_PATH_F90)diag.f90
+diff --git a/source/f90/antenna.f90 b/source/f90/antenna.f90
+index e466785..bf93817 100644
+--- a/source/f90/antenna.f90
++++ b/source/f90/antenna.f90
+@@ -193,7 +193,7 @@ module antenna
+ 		pi = 3.14159265359
+ 		anorm = 0.5 *delta(1) * delta(2) / affp
+ 		if (propdir == 1) then
+-			if (BCx == 0) then
++			if ((BCx == 0) .or. (BCx == 2)) then
+ 				x1 = L_PML
+ 				x2 = L_PML + (2.*pi/k0)
+ ! 				x2 = real(nx)*delta(1)
+@@ -391,7 +391,7 @@ module antenna
+         cos_phase = cos(phase)
+         sin_phase = sin(phase)
+ 		if (propdir == 1) then
+-			if (BCx == 0) then
++			if ((BCx == 0) .or. (BCx == 2)) then
+ 				ix = L_PML/delta(1)+5
+ 				
+ 			else
+diff --git a/source/f90/input.f90 b/source/f90/input.f90
+index 37c78ca..06f5626 100644
+--- a/source/f90/input.f90
++++ b/source/f90/input.f90
+@@ -93,6 +93,7 @@ module input
+ 		real, public             :: omega0, a0
+ ! Boundary conditions
+ 		!> \#BCx, \#BCy: field boundary conditions, 1 = periodic, 0 = PML (particles are always periodic).
++		!> \#BCx 2 (with \#BCy 1): one-way absorbing layers of width \#L_PML at the x walls (vacuum there; CPU only).
+ 		integer, public          :: BCx, BCy
+ 		!> \#PML_scheme: 0 = Yee-like, 1 = implicit PML update.
+ 		integer, public          :: PML_scheme
+diff --git a/source/f90/modmpfieldpml2.f90 b/source/f90/modmpfieldpml2.f90
+index 3e180db..31bc2bc 100644
+--- a/source/f90/modmpfieldpml2.f90
++++ b/source/f90/modmpfieldpml2.f90
+@@ -11,14 +11,20 @@
+ !> sigma_m*(|x - x_I|/L_PML)**n_cond_PML is non-zero.  Two time integrations are
+ !> available (PML_scheme = 0: Yee-like, 1: implicit).  The module also accounts
+ !> for the energy in the layers and the energy absorbed by them.
++!>
++!> With BCx = 2 the field solve stays periodic and oneway_setup/oneway_apply
++!> add a one-way (characteristic) absorbing layer of width L_PML at each x
++!> wall instead: see oneway_apply.
+ module modmpfieldpml2
+ ! 
+ 	use libmpfieldpml2_h
+     use ompplib2
++    use modmpfield2, only: mpcuperp2
+       
+ 	implicit none
+ 	public  :: setup_pml
+ 	public  :: mpmaxwel2pml_init, mpmaxwel2pml
++	public  :: oneway_setup, oneway_apply
+ 	private :: mpmaxwel2pml_yee, mpmaxwel2pml_implicit
+ 	private :: mpmaxwelb2pml, mpmaxwele2pml
+ 	contains
+@@ -1571,4 +1577,134 @@ module modmpfieldpml2
+ 		tfield = tfield + real(dtime)
+ 	end subroutine
+ 
++	!> @brief Damping factors of the one-way absorbing boundary in x (BCx = 2)
++	!>
++	!> @details In a layer of width L_PML at each x wall, the part of the
++	!> transverse field that travels INTO the box from the periodic seam is
++	!> damped each step by exp(-sigma(x)*dt): the right-going part in the
++	!> layer at x = 0 and the left-going part in the layer at x = Lx.  A wave
++	!> that leaves the box through one wall crosses the seam and is absorbed
++	!> in the other layer; waves leaving the box pass their own wall's layer
++	!> untouched.  sigma(x) = sigma_m*(d/L_PML)**2, d = depth into the layer
++	!> from its inner edge, with sigma_m = 120 c/L_PML, so the incoming part
++	!> is reduced by exp(-40) across the layer.
++	!>
++	!> @param[out] owx owx(1,i): factor on the right-going part, owx(2,i): on
++	!>        the left-going part, at x(i)
++	!> @param[in] x x(i) = (i-1)*delta(1)
++	!> @param[in] dt time step
++	!> @param[in] ci reciprocal of the velocity of light
++	!> @param[in] L_PML width of the absorbing layers (length units)
++	!> @param[in] nx number of grid points in x
++	!> @param[in] delta cell sizes
++	subroutine oneway_setup(owx,x,dt,ci,L_PML,nx,delta)
++		implicit none
++		integer, intent(in)                            :: nx
++		real, intent(in)                               :: dt, ci, L_PML
++		real, dimension(:), intent(in)                 :: x
++		real, dimension(2), intent(in)                 :: delta
++		real, dimension(:,:), allocatable, intent(out) :: owx
++		integer :: i
++		real    :: smax, xr
++!
++		allocate(owx(2,nx))
++		smax = 120./(ci*L_PML)
++		xr = real(nx)*delta(1) - L_PML
++		do i = 1, nx
++			owx(1,i) = 1.
++			owx(2,i) = 1.
++			if (x(i) < L_PML) owx(1,i) = exp(-smax*((L_PML - x(i))/L_PML)**2*dt)
++			if (x(i) > xr)    owx(2,i) = exp(-smax*((x(i) - xr)/L_PML)**2*dt)
++		end do
++	end subroutine oneway_setup
++!
++	!> @brief One-way (characteristic) absorbing boundary in x (BCx = 2)
++	!>
++	!> @details Called after the periodic Maxwell solve, when E and B are at
++	!> the same time.  In vacuum the transverse fields split into right- and
++	!> left-going parts that propagate independently: for (Ey, Bz),
++	!> R = (Ey + c Bz)/2 and L = (Ey - c Bz)/2; for (Ez, By), R = (Ez - c By)/2
++	!> and L = (Ez + c By)/2.  Damping only the incoming part therefore
++	!> reflects nothing at normal incidence (the first-order one-way wave
++	!> equation); at angle theta the reflection is about
++	!> (1 - cos theta)/(1 + cos theta).  The layers must be in vacuum.  The
++	!> change is made in real space, made transverse in Fourier space and
++	!> added to exyz and bxyz: four extra vector FFTs per step.
++	!>
++	!> @param[in,out] exyz, bxyz transverse E and B in Fourier space
++	!> @param[in] owx damping factors from oneway_setup
++	subroutine oneway_apply(exyz,bxyz,owx,ci,FDTD,kx,ky,tfield,ndim,nx,ny,nxe,nypmx,nyp,noff,&
++	                        kyp,kstrt,nvp,mixup,sct,tfft,tfmov,nterf,ierr)
++		implicit none
++		integer, intent(in)                             :: ndim, nx, ny, nxe, nypmx, nyp, noff
++		integer, intent(in)                             :: kyp, kstrt, nvp, FDTD
++		integer, intent(inout)                          :: nterf, ierr
++		real, intent(in)                                :: ci
++		real, intent(inout)                             :: tfield, tfmov
++		real, dimension(2), intent(inout)               :: tfft
++		real, dimension(:), intent(in)                  :: kx, ky
++		real, dimension(:,:), intent(in)                :: owx
++		integer, dimension(:), intent(in)               :: mixup
++		complex, dimension(:), intent(in)               :: sct
++		complex, dimension(:,:,:), intent(inout)        :: exyz, bxyz
++		complex, dimension(:,:,:), allocatable, save    :: ct
++		real, dimension(:,:,:), allocatable, save       :: er, br
++		integer :: i, j
++		real    :: c, g1, g2, r, l, dr, dl, dey, dez, dcby, dcbz
++!
++		if (.not. allocated(ct)) then
++			allocate(ct(size(exyz,1),size(exyz,2),size(exyz,3)))
++			allocate(er(ndim,nxe,nypmx),br(ndim,nxe,nypmx))
++		end if
++		c = 1./ci
++! transverse E and B in real space
++		ct = exyz
++		call wmpfft2rn(er,ct,noff,nyp,1,mixup,sct,tfft,tfmov,nx,ny,kstrt,nvp,kyp,nterf,ierr)
++		ct = bxyz
++		call wmpfft2rn(br,ct,noff,nyp,1,mixup,sct,tfft,tfmov,nx,ny,kstrt,nvp,kyp,nterf,ierr)
++! change of E and B in the layers (zero elsewhere)
++		!$OMP PARALLEL DO PRIVATE(i,j,g1,g2,r,l,dr,dl,dey,dez,dcby,dcbz)
++		do j = 1, nypmx
++			do i = 1, nxe
++				dey = 0.; dez = 0.; dcby = 0.; dcbz = 0.
++				if ((i <= nx) .and. (j <= nyp)) then
++					g1 = owx(1,i)
++					g2 = owx(2,i)
++					if ((g1 < 1.) .or. (g2 < 1.)) then
++! (Ey, Bz): Ey = R + L, c Bz = R - L
++						r = 0.5*(er(2,i,j) + c*br(3,i,j))
++						l = 0.5*(er(2,i,j) - c*br(3,i,j))
++						dr = (g1 - 1.)*r
++						dl = (g2 - 1.)*l
++						dey  = dr + dl
++						dcbz = dr - dl
++! (Ez, By): Ez = R + L, c By = L - R
++						r = 0.5*(er(3,i,j) - c*br(2,i,j))
++						l = 0.5*(er(3,i,j) + c*br(2,i,j))
++						dr = (g1 - 1.)*r
++						dl = (g2 - 1.)*l
++						dez  = dr + dl
++						dcby = dl - dr
++					end if
++				end if
++				er(1,i,j) = 0.
++				er(2,i,j) = dey
++				er(3,i,j) = dez
++				br(1,i,j) = 0.
++				br(2,i,j) = ci*dcby
++				br(3,i,j) = ci*dcbz
++			end do
++		end do
++		!$OMP END PARALLEL DO
++! back to Fourier space, keep the transverse part, add
++		call wmpfft2rn(er,ct,noff,nyp,-1,mixup,sct,tfft,tfmov,nx,ny,kstrt,nvp,kyp,nterf,ierr)
++		call mpcuperp2(ct,FDTD,tfield,nx,ny,kstrt,kx,ky)
++! the solver keeps the uniform (k = 0) fields at zero: so does the change
++		if (kstrt == 1) ct(:,1,1) = cmplx(0.,0.)
++		exyz = exyz + ct
++		call wmpfft2rn(br,ct,noff,nyp,-1,mixup,sct,tfft,tfmov,nx,ny,kstrt,nvp,kyp,nterf,ierr)
++		call mpcuperp2(ct,FDTD,tfield,nx,ny,kstrt,kx,ky)
++		if (kstrt == 1) ct(:,1,1) = cmplx(0.,0.)
++		bxyz = bxyz + ct
++	end subroutine oneway_apply
+ end module
+diff --git a/source/f90/upic-emma-gpu.f90 b/source/f90/upic-emma-gpu.f90
+index 4c2697b..67a8c29 100644
+--- a/source/f90/upic-emma-gpu.f90
++++ b/source/f90/upic-emma-gpu.f90
+@@ -400,6 +400,11 @@
+ ! grid size: #nx/#ny, or 2**indx/2**indy
+       call grid_cells(nx,ny,ierr_grid)
+       laser_trise = t_rise
++      if (BCx == 2) then
++         write (*,*) '#BCx 2 (one-way boundary) is not available in the ',&
++     &'GPU code'
++         stop
++      endif
+       if (adiabatic_electrons) then
+          write (*,*) '#adiabatic_electrons is not available in the GPU ',  &
+      &'version yet: run upic-emma (CPU)'
+diff --git a/source/f90/upic-emma.f90 b/source/f90/upic-emma.f90
+index aa646ed..fd28934 100644
+--- a/source/f90/upic-emma.f90
++++ b/source/f90/upic-emma.f90
+@@ -306,6 +306,8 @@
+       real, dimension(:,:,:), allocatable    :: sigma
+       complex, dimension(:,:,:), allocatable :: vpml_exyz, vpml_bxyz
+       complex, dimension(:,:), allocatable   :: vpml_exyz_corr, vpml_bxyz_corr
++! owx = damping factors of the one-way absorbing boundary in x (BCx = 2)
++      real, dimension(:,:), allocatable      :: owx
+       real :: wfppml = 0.0, wmppml = 0.0
+       real :: wfpml = 0.0, wmpml = 0.0, wtpml = 0.0
+       real :: wfsim = 0.0, wmsim = 0.0, wtsim = 0.0
+@@ -640,6 +642,16 @@
+ 	  	                 ax,ay,dt,x,yp,delta,L_PML,n_cond_PML,ci,&
+ 	                     nx,ny,nxe,nye,BCx,BCy,nyp,nypmx,kxp,nvp,kstrt)
+ 	  end if  
++! one-way (characteristic) absorbing boundary in x: periodic field solve
++! plus absorbing layers of width L_PML at the x walls
++      if (BCx == 2) then
++         if (BCy /= 1) then
++            if (kstrt == 1) write (*,*) '#BCx 2 needs #BCy 1'
++            call PPEXIT(); stop
++         endif
++         call oneway_setup(owx,x,dt,ci,L_PML,nx,delta)
++         if (kstrt == 1) write (*,*) 'one-way absorbing layers in x, width ', L_PML
++      endif
+ !
+ ! nloop = number of time steps in simulation
+ ! ntime = current time step
+@@ -1127,6 +1139,9 @@
+ ! periodic boundary conditions case
+          	call mpmaxwel2(exyz,bxyz,FDTD,exyz_corr,bxyz_corr,cut,ffc,&
+          	               affp,ci,dt,wf,wm,tfield,nx,ny,kstrt,kx,ky,ax,ay,psatd=psatd)
++            if (BCx == 2) call oneway_apply(exyz,bxyz,owx,ci,FDTD,kx,ky,  &
++     &tfield,ndim,nx,ny,nxe,nypmx,nyp,noff,kyp,kstrt,nvp,mixup,sct,tfft,&
++     &tfmov,nterf,ierr)
+      	 endif
+       endif
+ !
+-- 
+2.43.0
+

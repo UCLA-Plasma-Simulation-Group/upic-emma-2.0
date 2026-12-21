@@ -1,0 +1,578 @@
+From dc05ac549f4f63317021989521c52abf2caebc3b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 19:26:57 -0800
+Subject: [PATCH] Filamentation example (make_deck.py, Gaussian beam, adiabatic
+ electrons); #t_rise flat-topped laser envelope; deck lines up to 2048
+ characters
+
+---
+ Doxyfile                                      |   2 +-
+ documentation/input_deck.md                   |   1 +
+ examples/filamentation/README.md              |  72 +++++++
+ .../filamentation/input_deck_filamentation    |  96 +++++++++
+ examples/filamentation/make_deck.py           | 201 ++++++++++++++++++
+ source/f90/antenna.f90                        |  31 ++-
+ source/f90/gpupml2.f90                        |   8 +-
+ source/f90/input.f90                          |   9 +-
+ source/f90/upic-emma-gpu.f90                  |   1 +
+ source/f90/upic-emma.f90                      |   1 +
+ 10 files changed, 409 insertions(+), 13 deletions(-)
+ create mode 100644 examples/filamentation/README.md
+ create mode 100644 examples/filamentation/input_deck_filamentation
+ create mode 100644 examples/filamentation/make_deck.py
+
+diff --git a/Doxyfile b/Doxyfile
+index dd5b454..d665b89 100644
+--- a/Doxyfile
++++ b/Doxyfile
+@@ -744,7 +744,7 @@ WARN_LOGFILE           =
+ # spaces.
+ # Note: If this tag is empty the current directory is searched.
+ 
+-INPUT                  = documentation/mainpage.md documentation/input_deck.md examples/laser-uniform-plasma/README.md examples/relativistic-shock/README.md examples/laser-overdense-slab/README.md examples/laser-density-gradient/README.md examples/adiabatic-electrons/README.md source
++INPUT                  = documentation/mainpage.md documentation/input_deck.md examples/laser-uniform-plasma/README.md examples/relativistic-shock/README.md examples/laser-overdense-slab/README.md examples/laser-density-gradient/README.md examples/adiabatic-electrons/README.md examples/filamentation/README.md source
+ # This tag can be used to specify the character encoding of the source files
+ # that doxygen parses. Internally doxygen uses the UTF-8 encoding. Doxygen uses
+ # libiconv (or the iconv built into libc) for the transcoding. See the libiconv
+diff --git a/documentation/input_deck.md b/documentation/input_deck.md
+index 06f61af..bbe2b54 100644
+--- a/documentation/input_deck.md
++++ b/documentation/input_deck.md
+@@ -100,5 +100,6 @@ See @ref example_ae (`examples/adiabatic-electrons/README.md`).
+ | `quasineutral` | logical | ρ<sub>e</sub> = −ρ<sub>i</sub> instead of the nonlinear Poisson solve |
+ | `Up_tau` | real | < 0 (default): cycle-averaged ponderomotive potential from A and E<sub>T</sub> (needs `omega0`); > 0: time filter of γ − 1; 0: instantaneous |
+ | `ae_tol` | real | convergence of the potential, relative to T<sub>e</sub> (default 1e-6) |
++| `t_rise` | real | flat-topped laser envelope: rise and fall time; `FWHMt` is then the total duration (0 = sin² pulse) |
+ 
+ With adiabatic electrons `ptx`, `pty`, `ptz` set the ion temperature, T<sub>i</sub> = ptx² m<sub>e</sub>c².
+diff --git a/examples/filamentation/README.md b/examples/filamentation/README.md
+new file mode 100644
+index 0000000..cd9c75e
+--- /dev/null
++++ b/examples/filamentation/README.md
+@@ -0,0 +1,72 @@
++# Filamentation with adiabatic electrons {#example_filamentation}
++
++A Gaussian laser beam in a long, underdense plasma, with kinetic ions and
++Boltzmann (adiabatic) electrons (see `examples/adiabatic-electrons`). Runs on
++the `sbs` branch, with the CPU code `upic-emma`.
++
++`input_deck_filamentation` was written by `make_deck.py` with its defaults:
++
++| quantity | value |
++|---|---|
++| laser | λ0 = 0.353 µm, a0 = 0.1 at focus (I = 1.1·10¹⁷ W/cm²), E along z |
++| beam | w0 = 20 λ0 = 7.06 µm (1/e² intensity radius), focused at the center of the box |
++| time envelope | flat top, rise time 0.1 ps |
++| box length | 2 Rayleigh lengths: z_R = π w0²/λ0 = 1257 λ0 = 444 µm, so the box is 2520 λ0 = 0.89 mm |
++| box width | 4 w0 = 80 λ0 |
++| plasma (assumed: change with options) | n_e = 0.1 n_c, T_e = 2 keV, T_i = 1 keV, hydrogen |
++| plasma layout | 20 λ0 linear ramps, vacuum gaps of 10 λ0 at each end |
++| power | P = 86 GW: P/P_c ≈ 130 (ponderomotive), 0.5 (relativistic) |
++| grid | 40320 × 640 cells (dx = λ0/16, dy = λ0/8); 16 ions per cell, 413 M ions |
++| boundaries | PML in x, periodic in y |
++| run time | 10 ps, with dumps every 0.25 ps |
++| electrons | quasi-neutral (λ_De = dx/2); `--poisson` gives the full Poisson solve, which SBS needs (2k0 λ_De = 0.40) |
++
++Regenerate the deck with other parameters, for example:
++
++```
++python3 make_deck.py --ne 0.05 --Te 3 --A 4 --Z 2 > input_deck_filamentation
++python3 make_deck.py --help
++```
++
++Code units are c/ω_p and 1/ω_p of the **box-averaged** density, which is
++0.984 of the plasma density because of the vacuum gaps. The script works out
++ω0 (3.18768), the cell sizes, the PML (a whole number of cells), the focus
++and the times, and prints the conversions in the deck header.
++
++## Cost
++
++These figures are extrapolated from a scaled-down run (w0 = 4 λ0) on this
++machine. Grid operations cost about 2.6 core-µs per cell per step, and the
++ions about 40 ns per ion per step.
++
++- **Time step.** With PML boundaries, `setup_pml` divides dt by
++  σ_m = 0.8(n+1) = 3.6, so dt = 0.0175 (about 115 steps per laser period)
++  instead of the Courant limit 0.063. The full run takes 955 k steps.
++- **CPU time.** About 22,000 core-hours, roughly 44 h on 512 cores. At the
++  Courant-limited dt it would be about 6,200 core-hours.
++- **Memory.** About 40 GB in total.
++- **MPI layout.** The decomposition is in y, so use at most ny = 640 ranks,
++  with OpenMP threads for the remaining cores.
++- **Output.** About 1.4 GB per dump, 58 GB for 40 dumps.
++
++Run it with:
++
++```
++mkdir run && cd run && cp ../input_deck_filamentation input_deck
++mkdir -p results EMF e-CURRENT i-CURRENT
++mpirun -np 512 ../../../upic-emma > upic-emma.log
++```
++
++## Checks
++
++The scaled-down run (w0 = 4 λ0, 0.25 ps) gave:
++
++- **Beam radius.** It follows vacuum Gaussian-beam theory on the way to the
++  focus: 7.72 against 7.73 at x = 20, and 6.80 against 6.89 at x = 40
++  (c/ω_p).
++- **Density profile.** The ramps and plateau follow the deck, and the
++  electron and ion charge balance in the plasma (ratio 1.0000).
++- **Envelope.** The flat-top envelope (`#t_rise`) rises as intended.
++
++**Note.** The Gaussian antenna computes the beam's curvature and Gouy phase
++for vacuum. The plasma (k = 0.95 k0) moves the focus and z_R by about 5%.
+diff --git a/examples/filamentation/input_deck_filamentation b/examples/filamentation/input_deck_filamentation
+new file mode 100644
+index 0000000..0e54510
+--- /dev/null
++++ b/examples/filamentation/input_deck_filamentation
+@@ -0,0 +1,96 @@
++#######################################################################
++##                                                                   ##
++##   UPIC-EMMA EXAMPLE : FILAMENTATION, ADIABATIC ELECTRONS          ##
++##                                                                   ##
++#######################################################################
++#
++# Written by make_deck.py 
++#
++# Laser: lambda0 = 0.353 micron, a0 = 0.1 at focus (E along z),
++#   I = 1.1e+17 W/cm^2, Gaussian beam w0 = 20 lambda0 = 7.06 micron
++#   (1/e^2 intensity radius; intensity FWHM 23.55 lambda0),
++#   Rayleigh length zR = pi w0^2/lambda0 = 1256.6 lambda0 = 444 micron,
++#   focused at the centre of the box; flat-topped, rise time 0.1 ps.
++#   Power P = 86.1 GW; P/P_c(relativistic) = 0.51,
++#   P/P_c(ponderomotive, 34 MW Te[keV] nc/ne) = 127.
++# Plasma: n_e = 0.1 n_c, Te = 2.0 keV, Ti = 1.0 keV, A = 1, Z = 1;
++#   lambda_De = 0.0315 lambda0 = 0.50 dx.
++# Box: 2520 x 80 lambda0 = 2.005 zR x 4.00 w0;
++#   nx x ny = 40320 x 640 cells, dx = lambda0/16, dy = lambda0/8;
++#   x (lambda0): PML 0-4 | antenna | vacuum | ramp 10-30 |
++#   plasma | ramp 2490-2510 | vacuum | PML 2516-2520; periodic in y.
++#   16 ions per cell: 413 million ions.
++# Run: 10.0 ps = 16739.8 code time units (dumps every 0.25 ps).
++#
++# Code units (EM units of UPIC-EMMA, box-averaged density n_avg =
++# 0.98413 n_plasma): length c/omega_p = 0.17909 micron, time
++# 1/omega_p = 0.5974 fs, omega0 = 3.18768 omega_p, lambda0 = 1.97109.
++#
++# Electrons: Boltzmann fluid (#adiabatic_electrons), quasi-neutral (lambda_De < dx; use --poisson for the
++#  full Poisson solve, needed for SBS: 2 k0 lambda_De = 0.40)
++# #ptx sets the ION temperature (Ti = ptx^2 m_e c^2).
++#
++# Only lines of the form "#keyword value" are read.
++#
++#N_threads 4
++#FDTD 0
++#cfl 0.9
++#relativistic .true.
++#moving_ions .true.
++#laserpulse .true.
++#plasma .true.
++#units EM
++#param 1.
++#den_me 1.0
++#nx 40320
++#ny 640
++#Delta_x 0.12319284
++#Delta_y 0.24638567
++#t_end 16739.845
++#Delta_t_diag 418.496
++#
++# plasma
++#atomic_weight 1
++#atomic_number 1
++#ionization_state 1
++#NpicX 4.
++#NpicY 4.
++#ptx 0.044237
++#pty 0.044237
++#ptz 0.044237
++#px0 0.
++#py0 0.
++#pz0 0.
++#x_collide 1.e9
++#density_x max(0.0,min(1.0,min((x1-19.710854)/39.421708,(4947.424323-x1)/39.421708)))
++#density_y 1.0
++#ax 0.0
++#ay 0.0
++#adiabatic_electrons .true.
++#Te_keV 2.0
++#quasineutral .true.
++#
++# laser: Gaussian beam (#shape 1), flat top of rise time #t_rise
++#propdir 1
++#theta 0.
++#polardir 0
++#shape 1
++#tlaunch 0.
++#FWHMt 33479.690
++#t_rise 167.398
++#FWHMs 46.415514
++#xfocal 2483.567588
++#yfocal 78.843416
++#omega0 3.187678
++#a0 0.1
++#
++# boundaries: PML in x (a whole number of cells), periodic in y
++#BCx 0
++#BCy 1
++#PML_scheme 0
++#L_PML 7.88434155
++#n_cond_PML 3.5
++#
++#phase_space .false.
++#tile_density 1.5
++end
+diff --git a/examples/filamentation/make_deck.py b/examples/filamentation/make_deck.py
+new file mode 100644
+index 0000000..033d544
+--- /dev/null
++++ b/examples/filamentation/make_deck.py
+@@ -0,0 +1,201 @@
++#!/usr/bin/env python3
++"""Write the input deck of a filamentation run with adiabatic electrons.
++
++Physical inputs (defaults: the filamentation example):
++  --lambda0   laser wavelength in micron                    0.353
++  --ne        plasma density in units of n_c                0.1
++  --Te, --Ti  electron and ion temperature in keV           2.0, 1.0
++  --A, --Z    ion mass number and charge                    1, 1
++  --w0        beam waist (1/e^2 intensity radius) in lambda0 20
++  --a0        normalized vector potential at focus          0.1
++  --zR        box length in Rayleigh lengths                2
++  --width     box width in w0                               4
++  --t_ps      run time in ps                                10
++  --ppl_x, --ppl_y  cells per laser wavelength in x, y      16, 8
++  --ppc       ions per cell (NpicX*NpicY = ppc)             16
++  --dump_ps   time between dumps in ps                      0.25
++  --polardir  0 = E along z (s), 1 = E along y (p)          0
++  --poisson   full nonlinear Poisson instead of quasi-neutral
++
++Layout along x (in lambda0): PML (4) | antenna | vacuum | ramp (20) |
++uniform plasma | ramp (20) | vacuum | PML (4), plasma from 10 lambda0 to
++Lx - 10 lambda0; the beam is focused at the centre of the box.
++Periodic in y.  UPIC-EMMA normalizes to the box-averaged density, so the
++script computes the code units (c/omega_p and 1/omega_p of that average)
++and prints the conversions.
++
++Usage:  python3 make_deck.py [options] > input_deck_filamentation
++"""
++import argparse
++import math
++import sys
++
++ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
++ap.add_argument('--lambda0', type=float, default=0.353)
++ap.add_argument('--ne', type=float, default=0.1)
++ap.add_argument('--Te', type=float, default=2.0)
++ap.add_argument('--Ti', type=float, default=1.0)
++ap.add_argument('--A', type=float, default=1.0)
++ap.add_argument('--Z', type=float, default=1.0)
++ap.add_argument('--w0', type=float, default=20.0)
++ap.add_argument('--a0', type=float, default=0.1)
++ap.add_argument('--zR', type=float, default=2.0)
++ap.add_argument('--width', type=float, default=4.0)
++ap.add_argument('--t_ps', type=float, default=10.0)
++ap.add_argument('--ppl_x', type=int, default=16)
++ap.add_argument('--ppl_y', type=int, default=8)
++ap.add_argument('--ppc', type=int, default=16)
++ap.add_argument('--dump_ps', type=float, default=0.25)
++ap.add_argument('--polardir', type=float, default=0.0)
++ap.add_argument('--threads', type=int, default=4)
++ap.add_argument('--poisson', action='store_true')
++a = ap.parse_args()
++
++
++def good(n):
++    """Smallest even n' >= n with prime factors 2, 3, 5, 7 only (fast FFTW)."""
++    n = max(2, int(math.ceil(n)))
++    while True:
++        if n % 2 == 0:
++            m = n
++            for p in (2, 3, 5, 7):
++                while m % p == 0:
++                    m //= p
++            if m == 1:
++                return n
++        n += 1
++
++
++c = 2.99792458e8
++mc2 = 510.99895
++# geometry in units of lambda0
++zR = math.pi * a.w0**2                    # vacuum Rayleigh length / lambda0
++nx = good(a.zR * zR * a.ppl_x)
++ny = good(a.width * a.w0 * a.ppl_y)
++Lx = nx / a.ppl_x
++Ly = ny / a.ppl_y
++lpml, gap, ramp = 4.0, 10.0, 20.0
++x1, x2, x3, x4 = gap, gap + ramp, Lx - gap - ramp, Lx - gap
++fill = ((x3 - x2) + ramp) / Lx            # box-averaged density / plasma density
++# code units: omega_p of the box-averaged density
++w0n = math.sqrt(1.0 / (a.ne * fill))      # omega0 / omega_p,avg  (n_pl = 1/fill)
++lam = 2 * math.pi / w0n                   # lambda0 in c/omega_p,avg
++omega_L = 2 * math.pi * c / (a.lambda0 * 1e-6)
++omega_p = omega_L / w0n                   # omega_p,avg in 1/s
++tunit = 1.0 / omega_p
++dx, dy = lam / a.ppl_x, lam / a.ppl_y
++npy = max(d for d in range(1, int(math.sqrt(a.ppc)) + 1) if a.ppc % d == 0)
++npx = a.ppc // npy
++t_end = a.t_ps * 1e-12 / tunit
++dump = a.dump_ps * 1e-12 / tunit
++t_rise = 0.1e-12 / tunit
++FWHMs = a.w0 * math.sqrt(2 * math.log(2)) * lam   # intensity FWHM
++Te, Ti = a.Te / mc2, a.Ti / mc2
++lDe = math.sqrt(Te / (1.0 / fill))       # Debye length in the plasma, c/omega_p,avg
++# power and critical powers
++I = 1.37e18 * a.a0**2 / a.lambda0**2      # W/cm^2 (linear polarization)
++P = I * math.pi * (a.w0 * a.lambda0 * 1e-4)**2 / 2
++Pc_rel = 17e9 / a.ne
++Pc_pond = 34e6 * a.Te / a.ne               # ponderomotive self-focusing (Max et al.)
++dens = (f'max(0.0,min(1.0,min((x1-{x1*lam:.6f})/{ramp*lam:.6f},'
++        f'({x4*lam:.6f}-x1)/{ramp*lam:.6f})))')
++deck = f'''#######################################################################
++##                                                                   ##
++##   UPIC-EMMA EXAMPLE : FILAMENTATION, ADIABATIC ELECTRONS          ##
++##                                                                   ##
++#######################################################################
++#
++# Written by make_deck.py {' '.join(sys.argv[1:])}
++#
++# Laser: lambda0 = {a.lambda0} micron, a0 = {a.a0} at focus ({'E along z' if a.polardir == 0 else 'E along y'}),
++#   I = {I:.3g} W/cm^2, Gaussian beam w0 = {a.w0:g} lambda0 = {a.w0*a.lambda0:.2f} micron
++#   (1/e^2 intensity radius; intensity FWHM {a.w0*math.sqrt(2*math.log(2)):.2f} lambda0),
++#   Rayleigh length zR = pi w0^2/lambda0 = {zR:.1f} lambda0 = {zR*a.lambda0:.0f} micron,
++#   focused at the centre of the box; flat-topped, rise time 0.1 ps.
++#   Power P = {P/1e9:.3g} GW; P/P_c(relativistic) = {P/Pc_rel:.2f},
++#   P/P_c(ponderomotive, 34 MW Te[keV] nc/ne) = {P/Pc_pond:.0f}.
++# Plasma: n_e = {a.ne} n_c, Te = {a.Te} keV, Ti = {a.Ti} keV, A = {a.A:g}, Z = {a.Z:g};
++#   lambda_De = {lDe/lam:.4f} lambda0 = {lDe/dx:.2f} dx.
++# Box: {Lx:g} x {Ly:g} lambda0 = {Lx/zR:.3f} zR x {Ly/a.w0:.2f} w0;
++#   nx x ny = {nx} x {ny} cells, dx = lambda0/{a.ppl_x}, dy = lambda0/{a.ppl_y};
++#   x (lambda0): PML 0-{lpml:g} | antenna | vacuum | ramp {x1:g}-{x2:g} |
++#   plasma | ramp {x3:g}-{x4:g} | vacuum | PML {Lx-lpml:g}-{Lx:g}; periodic in y.
++#   {a.ppc} ions per cell: {nx*ny*a.ppc/1e6:.0f} million ions.
++# Run: {a.t_ps} ps = {t_end:.1f} code time units (dumps every {a.dump_ps} ps).
++#
++# Code units (EM units of UPIC-EMMA, box-averaged density n_avg =
++# {fill:.5f} n_plasma): length c/omega_p = {c/omega_p*1e6:.5f} micron, time
++# 1/omega_p = {tunit*1e15:.4f} fs, omega0 = {w0n:.5f} omega_p, lambda0 = {lam:.5f}.
++#
++# Electrons: Boltzmann fluid (#adiabatic_electrons), {'nonlinear Poisson' if a.poisson else 'quasi-neutral (lambda_De < dx; use --poisson for the'}
++# {'' if a.poisson else ' full Poisson solve, needed for SBS: 2 k0 lambda_De = %.2f)' % (2*2*math.pi*lDe/lam)}
++# #ptx sets the ION temperature (Ti = ptx^2 m_e c^2).
++#
++# Only lines of the form "#keyword value" are read.
++#
++#N_threads {a.threads}
++#FDTD 0
++#cfl 0.9
++#relativistic .true.
++#moving_ions .true.
++#laserpulse .true.
++#plasma .true.
++#units EM
++#param 1.
++#den_me 1.0
++#nx {nx}
++#ny {ny}
++#Delta_x {dx:.8f}
++#Delta_y {dy:.8f}
++#t_end {t_end:.3f}
++#Delta_t_diag {dump:.3f}
++#
++# plasma
++#atomic_weight {a.A:g}
++#atomic_number {a.Z:g}
++#ionization_state {a.Z:g}
++#NpicX {npx}.
++#NpicY {npy}.
++#ptx {math.sqrt(Ti):.6f}
++#pty {math.sqrt(Ti):.6f}
++#ptz {math.sqrt(Ti):.6f}
++#px0 0.
++#py0 0.
++#pz0 0.
++#x_collide 1.e9
++#density_x {dens}
++#density_y 1.0
++#ax 0.0
++#ay 0.0
++#adiabatic_electrons .true.
++#Te_keV {a.Te}
++#quasineutral {'.false.' if a.poisson else '.true.'}
++#
++# laser: Gaussian beam (#shape 1), flat top of rise time #t_rise
++#propdir 1
++#theta 0.
++#polardir {a.polardir:g}
++#shape 1
++#tlaunch 0.
++#FWHMt {2.0*t_end:.3f}
++#t_rise {t_rise:.3f}
++#FWHMs {FWHMs:.6f}
++#xfocal {0.5*Lx*lam:.6f}
++#yfocal {0.5*Ly*lam:.6f}
++#omega0 {w0n:.6f}
++#a0 {a.a0}
++#
++# boundaries: PML in x (a whole number of cells), periodic in y
++#BCx 0
++#BCy 1
++#PML_scheme 0
++#L_PML {lpml*a.ppl_x*dx:.8f}
++#n_cond_PML 3.5
++#
++#phase_space .false.
++#tile_density 1.5
++end
++'''
++sys.stdout.write(deck)
++sys.stderr.write(f'nx x ny = {nx} x {ny}, {nx*ny*a.ppc/1e6:.0f} M ions, t_end = {t_end:.1f}, '
++                 f'omega0 = {w0n:.5f}, P/Pc_pond = {P/Pc_pond:.0f}\n')
+diff --git a/source/f90/antenna.f90 b/source/f90/antenna.f90
+index fddc164..e466785 100644
+--- a/source/f90/antenna.f90
++++ b/source/f90/antenna.f90
+@@ -11,7 +11,33 @@
+ module antenna
+ !
+ 	implicit none
++	!> rise (and fall) time of a flat-topped envelope (\#t_rise); 0 = sin^2 pulse
++	real, public :: laser_trise = 0.
+ 	contains
++!
++	!> @brief Temporal envelope of the antenna at time t.
++	!> @details With laser_trise <= 0: sin^2(pi*(t - tlaunch)/FWHMt) for
++	!> tlaunch < t < tlaunch + FWHMt.  With laser_trise > 0 (flat top): rises as
++	!> sin^2(pi*s/(2*laser_trise)) over laser_trise, stays at 1, and falls the
++	!> same way during the last laser_trise of the total duration FWHMt
++	!> (s = t - tlaunch).
++	real function laser_envelope(t,tlaunch,FWHMt)
++		real, intent(in) :: t, tlaunch, FWHMt
++		real :: s, tr
++		laser_envelope = 0.0
++		s = t - tlaunch
++		if ((s <= 0.0) .or. (s >= FWHMt)) return
++		tr = min(laser_trise,0.5*FWHMt)
++		if (tr <= 0.0) then
++			laser_envelope = sin(3.1415926*s/FWHMt)**2
++		else if (s < tr) then
++			laser_envelope = sin(0.5*3.1415926*s/tr)**2
++		else if (s > FWHMt - tr) then
++			laser_envelope = sin(0.5*3.1415926*(FWHMt - s)/tr)**2
++		else
++			laser_envelope = 1.0
++		end if
++	end function laser_envelope
+ !
+ 	!> @brief Adds the laser antenna source for the current time step.
+ 	!>
+@@ -361,10 +387,7 @@ module antenna
+ 		alpha = sqrt(     abs(polardir) )
+ 		beta  = sqrt(1. - abs(polardir) )
+         phase = omega0*(phtime-tlaunch)
+-        env = 0.0
+-        if ((phtime .gt. tlaunch).and. (phtime .lt. (tlaunch + FWHMt))) then 
+-            env = sin(3.1415926*(phtime-tlaunch)/FWHMt)*sin(3.1415926*(phtime-tlaunch)/FWHMt)
+-        endif
++        env = laser_envelope(phtime,tlaunch,FWHMt)
+         cos_phase = cos(phase)
+         sin_phase = sin(phase)
+ 		if (propdir == 1) then
+diff --git a/source/f90/gpupml2.f90 b/source/f90/gpupml2.f90
+index 15c5685..44035f7 100644
+--- a/source/f90/gpupml2.f90
++++ b/source/f90/gpupml2.f90
+@@ -400,7 +400,7 @@
+       subroutine GPU_LAUNCHLASER(g_cu,g_bxyze,wl,affp,delta,ci,dt,phtime,&
+      &L_PML,polardir,tlaunch,FWHMt,omega0,a0,BCx,BCy,nx,nyp,nxe,propdir,&
+      &shape,laserpulse,FWHMs,xfocal,yfocal,noff)
+-      use antenna, only: GaussBeamAtAntenna
++      use antenna, only: GaussBeamAtAntenna, laser_envelope
+       implicit none
+       real, intent(in) :: FWHMs, xfocal, yfocal
+       integer, intent(in) :: noff
+@@ -419,11 +419,7 @@
+       alpha = sqrt(abs(polardir))
+       beta  = sqrt(1. - abs(polardir))
+       phase = omega0*(phtime-tlaunch)
+-      env = 0.0
+-      if ((phtime .gt. tlaunch).and. (phtime .lt. (tlaunch + FWHMt))) then
+-         env = sin(3.1415926*(phtime-tlaunch)/FWHMt)*                   &
+-     &sin(3.1415926*(phtime-tlaunch)/FWHMt)
+-      endif
++      env = laser_envelope(phtime,tlaunch,FWHMt)
+       sin_phase = sin(phase)
+       ix = 1; iy = 1
+       if (propdir == 1) then
+diff --git a/source/f90/input.f90 b/source/f90/input.f90
+index 60d4e91..37c78ca 100644
+--- a/source/f90/input.f90
++++ b/source/f90/input.f90
+@@ -150,6 +150,9 @@ module input
+         real, public             :: Up_tau = -1.
+         !> \#ae_tol: convergence of the potential, relative to Te.
+         real, public             :: ae_tol = 1.e-6
++        !> \#t_rise: rise/fall time of a flat-topped laser envelope of total length
++        !> \#FWHMt (0 = the sin^2 pulse).
++        real, public             :: t_rise = 0.
+ ! test charge
+         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
+         real, public 			:: q_test,x1_test,x2_test
+@@ -173,7 +176,7 @@ module input
+ 	!> expressions such as if(...), min(...) or max(...).
+ 	subroutine read_input_deck()
+ 		implicit none
+-		Character(len=80)         :: str
++		Character(len=2048)       :: str
+ 		Integer                   :: i, istr
+ ! read the file 'init_parameters'
+ 		open (unit=1, file='input_deck',&
+@@ -183,7 +186,7 @@ module input
+ 		call get_str(str)
+ 		if (str == 'end') exit read
+ 		if (str(1:1) /= '#') cycle read
+-		istr = 80
++		istr = len(str)
+ 		do i = 1, len(str)
+ 			if (str(i:i) == ' ') then
+ 			istr = i
+@@ -324,6 +327,8 @@ module input
+ 				Up_tau = get_real(str(istr+1:))
+ 			case ('#ae_tol')
+ 				ae_tol = get_real(str(istr+1:))
++			case ('#t_rise')
++				t_rise = get_real(str(istr+1:))
+ 
+ ! Test charge (Jan. 2019):
+ 			case ('#q_test')
+diff --git a/source/f90/upic-emma-gpu.f90 b/source/f90/upic-emma-gpu.f90
+index 53e56ae..4c2697b 100644
+--- a/source/f90/upic-emma-gpu.f90
++++ b/source/f90/upic-emma-gpu.f90
+@@ -399,6 +399,7 @@
+       call read_input_deck()
+ ! grid size: #nx/#ny, or 2**indx/2**indy
+       call grid_cells(nx,ny,ierr_grid)
++      laser_trise = t_rise
+       if (adiabatic_electrons) then
+          write (*,*) '#adiabatic_electrons is not available in the GPU ',  &
+      &'version yet: run upic-emma (CPU)'
+diff --git a/source/f90/upic-emma.f90 b/source/f90/upic-emma.f90
+index 0df4250..aa646ed 100644
+--- a/source/f90/upic-emma.f90
++++ b/source/f90/upic-emma.f90
+@@ -366,6 +366,7 @@
+       call read_input_deck()
+ ! grid size: #nx/#ny, or 2**indx/2**indy
+       call grid_cells(nx,ny,ierr_grid)
++      laser_trise = t_rise
+       write(*,*) 'before normalization'
+       relativity = 0
+       if (relativistic) relativity = 1
+-- 
+2.43.0
+

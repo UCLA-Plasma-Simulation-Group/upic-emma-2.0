@@ -16,3 +16,7 @@ upic-emma-gpu-emu
 test_gpu
 test_gpu_emu
 __pycache__/
+build-gpu-single/
+build-kokkos-*/
+upic-emma-kokkos
+test_gpu_kokkos

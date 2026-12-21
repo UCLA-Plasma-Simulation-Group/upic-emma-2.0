@@ -4,8 +4,8 @@
 ---------------------------------------------------------------------*/
 
 /*--------------------------------------------------------------------*/
-__global__ void gpu_mpfilter2(cplx cu[], int ndim, double filter_k,
-                              const double kx[], const double ky[],
+__global__ void gpu_mpfilter2(cplx cu[], int ndim, real_t filter_k,
+                              const real_t kx[], const real_t ky[],
                               int nx, int ny, int kstrt, int nyv,
                               int kxp) {
 /* low-pass filter of a fourier space array cu(ndim,nyv,kxp):          */
@@ -15,7 +15,7 @@ __global__ void gpu_mpfilter2(cplx cu[], int ndim, double filter_k,
 #define KX(i) kx[(i)-1]
 #define KY(i) ky[(i)-1]
    int nxh, nyh, ny2, joff, kxps, j, k, k1, i;
-   double kcx, kcy, fxn, fx, fyk, t;
+   real_t kcx, kcy, fxn, fx, fyk, t;
    nxh = nx/2;
    nyh = max(1,ny/2);
    ny2 = ny + 2;
@@ -67,11 +67,11 @@ __global__ void gpu_mpfilter2(cplx cu[], int ndim, double filter_k,
 #undef KY
 }
 
-extern "C" void cgpu_mpfilter2(cplx *cu, int ndim, double filter_k,
-                               double *kx, double *ky, int nx, int ny,
+extern "C" void cgpu_mpfilter2(cplx *cu, int ndim, real_t filter_k,
+                               real_t *kx, real_t *ky, int nx, int ny,
                                int kstrt, int nyv, int kxp) {
 /* ndim = 3 for the current (mpfilter2), 1 for the charge (mpfilter2s) */
-   if (filter_k <= 0.0) return;
+   if (filter_k <= RL(0.0)) return;
    int nb = kxp > 1 ? kxp : 1;
    GPU_LAUNCH(gpu_mpfilter2,dim3(nb),dim3(nblock_size),0)(cu,ndim,
               filter_k,kx,ky,nx,ny,kstrt,nyv,kxp);
@@ -79,8 +79,8 @@ extern "C" void cgpu_mpfilter2(cplx *cu, int ndim, double filter_k,
 }
 
 /*--------------------------------------------------------------------*/
-__global__ void gpu_ppbaddext2(double bxy[], int nyp, double omx,
-                               double omy, double omz, int nx, int nxe) {
+__global__ void gpu_ppbaddext2(real_t bxy[], int nyp, real_t omx,
+                               real_t omy, real_t omz, int nx, int nxe) {
 /* adds a constant external magnetic field, port of PPBADDEXT2 */
    long n = threadIdx.x + (long) blockDim.x*blockIdx.x;
    long nt = (long) nx*nyp;
@@ -95,8 +95,8 @@ __global__ void gpu_ppbaddext2(double bxy[], int nyp, double omx,
    }
 }
 
-extern "C" void cgpu_ppbaddext2(double *bxy, int nyp, double omx,
-                                double omy, double omz, int nx, int nxe,
+extern "C" void cgpu_ppbaddext2(real_t *bxy, int nyp, real_t omx,
+                                real_t omy, real_t omz, int nx, int nxe,
                                 int nypmx) {
    long n = (long) nx*nyp;
    long nb = (n - 1)/nblock_size + 1;

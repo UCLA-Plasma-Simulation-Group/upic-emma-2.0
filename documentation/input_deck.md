@@ -53,8 +53,10 @@ every keyword below in the deck.
 |---|---|---|
 | `propdir` | integer | 1 = propagate along x (2 = y is not finished) |
 | `polardir` | real | 0 = linear polarization with E along z (propdir = 1); other values mix y and z in phase |
-| `shape` | integer | 0 = plane wave; 1 = Gaussian is not implemented (nothing is launched) |
-| `theta`, `xfocal`, `yfocal`, `FWHMs` | real | Gaussian-beam parameters, not used |
+| `shape` | integer | 0 = plane wave; 1 = Gaussian beam (`propdir 1` only) |
+| `xfocal`, `yfocal` | real | focus (waist) of the Gaussian beam (`shape 1`) |
+| `FWHMs` | real | intensity FWHM of the Gaussian beam at focus (`shape 1`) |
+| `theta` | real | angle of incidence, not used |
 | `tlaunch` | real | antenna switch-on time |
 | `FWHMt` | real | total duration of the sin² envelope (the field FWHM is FWHMt/2) |
 | `omega0` | real | laser frequency in units of ω<sub>p</sub> |

@@ -30,6 +30,25 @@ It also supports Doxygen documentation, to use it, type:
 doxygen Doxyfile
 
 
+## FFT
+
+The CPU code does the 1D stages of its parallel 2D FFT with FFTW 3
+(`source/c/fftw2.c`); the MPI transposes, the data layout and the
+normalization are those of the original code, so the field solvers are
+unchanged.  The CPU makefiles (`makefile-tp12`, `makefile-gnu`,
+`makefile-wsl`, `makefile-hoffman2`) take two options:
+
+    make -f makefile-tp12                     # FFTW (needs libfftw3-dev)
+    make -f makefile-tp12 FFT=builtin         # original radix-2 FFT, no FFTW
+    make -f makefile-tp12 FFTW_DIR=/path      # FFTW installed in /path/include, /path/lib
+    make -f makefile-tp12 test-fft            # FFTW against the built-in FFT
+
+The plans use `FFTW_ESTIMATE`, so repeated runs give identical results;
+`export UPIC_FFTW_MEASURE=1` lets FFTW time its algorithms instead
+(slightly faster, but the last bits can then change from run to run).
+The GPU build (`README-GPU.md`) uses cuFFT and is not affected.
+
+
 
 ## Input parameters:
 

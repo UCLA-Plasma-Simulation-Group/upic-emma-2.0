@@ -8,11 +8,13 @@
 #   make -f makefile-tp12            build ./upic-emma
 #   make -f makefile-tp12 -j8        parallel build
 #   make -f makefile-tp12 check      show the compilers and libraries found
+#   make -f makefile-tp12 test-fft   check the FFTW FFT against the built-in one
+#   make -f makefile-tp12 FFT=builtin  build with the original FFT instead of FFTW
 #   make -f makefile-tp12 doc        build the Doxygen documentation (html/)
 #   make -f makefile-tp12 clean      remove build/ and the executable
 #
 # Needs (Ubuntu packages):
-#   gfortran libopenmpi-dev openmpi-bin libhdf5-openmpi-dev git
+#   gfortran libopenmpi-dev openmpi-bin libhdf5-openmpi-dev libfftw3-dev git
 #
 # The openPMD writer (Fortran-OpenPMD-File-Writers) is used from the
 # first of these that holds its source: ../Fortran-OpenPMD-File-Writers
@@ -37,6 +39,17 @@ MPICC ?= mpicc
 HDF5_DIR ?= /usr/lib/x86_64-linux-gnu/hdf5/openmpi
 HDF5_INC  = -I$(HDF5_DIR)/include
 HDF5_LIBS = -L$(HDF5_DIR)/lib -Wl,-rpath,$(HDF5_DIR)/lib -lhdf5_fortran -lhdf5_hl -lhdf5
+
+# FFT: the x and y stages of the 2D FFT are done by FFTW 3
+# (source/c/fftw2.c, the default) or, with FFT=builtin, by the original
+# radix-2 butterflies (source/f77/libmpfft2x.f).  Both give the same
+# layout and normalization; FFTW is faster.  FFTW_DIR: where FFTW 3 is
+# installed, if not in a standard place (Ubuntu: apt install libfftw3-dev).
+FFT ?= fftw
+FFTW_DIR ?=
+FFTW_INC  = $(if $(FFTW_DIR),-I$(FFTW_DIR)/include)
+comma := ,
+FFTW_LIBS = $(if $(FFTW_DIR),-L$(FFTW_DIR)/lib -Wl$(comma)-rpath$(comma)$(FFTW_DIR)/lib) -lfftw3
 
 # Double precision everywhere, legacy F77 argument checking.
 # Use OPT="-O0 -g -fbacktrace -fcheck=all" for debugging.
@@ -82,18 +95,26 @@ F90_OBJS = $(addprefix $(B)/, libmpinit2_h.o libmpbpush2_h.o libmpcurd2_h.o \
 
 OPENPMD_OBJS = $(B)/parallel_class.o $(B)/hdf5io_class.o
 
-OBJS = $(F77_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o $(B)/upic-emma.o
+ifeq ($(FFT),builtin)
+FFT_OBJS = $(B)/libmpfft2x.o
+FFT_LIBS =
+else
+FFT_OBJS = $(B)/fftw2.o
+FFT_LIBS = $(FFTW_LIBS)
+endif
+
+OBJS = $(F77_OBJS) $(FFT_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o $(B)/upic-emma.o
 
 #########
 # Rules #
 #########
 
-.PHONY: all check doc extract clean clean_results
+.PHONY: all check doc extract clean clean_results test-fft
 
 all: $(EXE)
 
 $(EXE): $(OBJS)
-	$(MPIFC) $(FFLAGS) -o $@ $(OBJS) $(HDF5_LIBS)
+	$(MPIFC) $(FFLAGS) -o $@ $(OBJS) $(HDF5_LIBS) $(FFT_LIBS)
 
 $(B):
 	mkdir -p $(B)
@@ -112,6 +133,10 @@ $(B)/rvm.o: $(SRC_F90)/parser.f90 | $(B)
 # --- C timer
 $(B)/dtimer.o: $(SRC_C)/dtimer.c | $(B)
 	$(MPICC) $(CFLAGS) -c $< -o $@
+
+# --- FFTW stages of the 2D FFT
+$(B)/fftw2.o: $(SRC_C)/fftw2.c | $(B)
+	$(MPICC) $(CFLAGS) $(FFTW_INC) -c $< -o $@
 
 # --- openPMD writer (fetched if missing)
 # one rule fetches both files (safe with make -j)
@@ -148,6 +173,19 @@ $(B)/upic-emma.o:     $(F90_OBJS) $(OPENPMD_OBJS)
 # Extras #
 ##########
 
+# Built-in and FFTW transforms of random data of 1 to 5 components, on
+# 1 and 2 ranks and two grid shapes: round trips and agreement (1e-12)
+TESTFFT_RUN ?= mpirun -np
+test-fft: $(B)/libmpfft2.o $(B)/libmpfft2x.o $(B)/fftw2.o $(B)/mpplib2.o
+	$(MPIFC) $(FFLAGS) $(MODFLAGS) -c source/test/test_fft.f90 -o $(B)/test_fft.o
+	$(MPIFC) $(FFLAGS) -o $(B)/test_fft_builtin $(B)/test_fft.o $(B)/libmpfft2.o $(B)/libmpfft2x.o $(B)/mpplib2.o
+	$(MPIFC) $(FFLAGS) -o $(B)/test_fft_fftw $(B)/test_fft.o $(B)/libmpfft2.o $(B)/fftw2.o $(B)/mpplib2.o $(FFTW_LIBS)
+	@cd $(B) && for g in "7 6" "5 7"; do for n in 1 2; do rm -f fft_*.bin; \
+	  $(TESTFFT_RUN) $$n ./test_fft_builtin builtin $$g || exit 1; \
+	  $(TESTFFT_RUN) $$n ./test_fft_fftw fftw $$g || exit 1; \
+	  echo "grid $$g, $$n ranks:"; python3 ../source/test/compare_fft.py builtin fftw | tail -1 || exit 1; \
+	  done; done; rm -f fft_*.bin
+
 check:
 	@echo "MPI Fortran : $$(command -v $(MPIFC) || echo 'NOT FOUND (apt install libopenmpi-dev)')"
 	@$(MPIFC) --version 2>/dev/null | head -1 || true
@@ -157,6 +195,9 @@ check:
 	 then echo "HDF5        : $(HDF5_DIR)"; \
 	 else echo "HDF5        : Fortran library NOT FOUND in $(HDF5_DIR) (apt install libhdf5-openmpi-dev)"; fi
 	@echo "openPMD     : $(OPENPMD_SRC) $$([ -e $(OPENPMD_SRC)/hdf5io_class.f ] && echo '(present)' || echo '(will be cloned)')"
+	@if [ -n "$(FFTW_DIR)" ] && [ -e $(FFTW_DIR)/include/fftw3.h ] || [ -z "$(FFTW_DIR)" ] && echo '#include <fftw3.h>' | $(MPICC) -E -x c - >/dev/null 2>&1; \
+	 then echo "FFTW        : found (FFT=$(FFT))"; \
+	 else echo "FFTW        : fftw3.h NOT FOUND (apt install libfftw3-dev, or make FFT=builtin)"; fi
 	@echo "doxygen     : $$(command -v doxygen || echo 'not found (only needed for make doc)')"
 
 doc:

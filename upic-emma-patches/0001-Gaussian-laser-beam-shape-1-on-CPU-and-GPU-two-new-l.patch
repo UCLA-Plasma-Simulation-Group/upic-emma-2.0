@@ -1,0 +1,1856 @@
+From e6c9ef17d00856394a81668760a9768446fcaad9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 02:33:38 -0800
+Subject: [PATCH 1/4] Gaussian laser beam (#shape 1) on CPU and GPU; two new
+ laser examples
+
+- antenna.f90: shape 1 launches a 2D Gaussian beam along x, focused at
+  (xfocal, yfocal) with intensity FWHM FWHMs: each antenna row gets the
+  paraxial amplitude and phase (curvature, Gouy) at its distance from the
+  focus (GaussBeamAtAntenna); shape 0 unchanged
+- GPU: cgpu_antenna_gauss kernel, GPU_LAUNCHLASER takes FWHMs, xfocal,
+  yfocal, noff; test_gpu checks the Gaussian antenna (112 checks)
+- examples/laser-overdense-slab: focused beam reflected by a 2.5 n_c slab;
+  plot_overdense.py checks focusing (2% of w(x)), skin depth (0.385 vs
+  0.382) and reflectivity (1.000)
+- examples/laser-density-gradient: weak plane wave up a linear ramp to
+  0.54 n_c; plot_gradient.py checks k(x), v_g and the field against WKB
+  and a 1D cold-plasma model with dispersion
+- docs: shape 1, xfocal, yfocal, FWHMs; Doxygen inputs; deck comments
+---
+ Doxyfile                                      |   2 +-
+ documentation/input_deck.md                   |   6 +-
+ documentation/mainpage.md                     |   4 +-
+ examples/laser-density-gradient/README.md     | 122 ++++++++
+ .../input_deck_density_gradient               | 202 +++++++++++++
+ .../laser-density-gradient/plot_gradient.py   | 271 ++++++++++++++++++
+ examples/laser-density-gradient/run.sh        |  43 +++
+ examples/laser-overdense-slab/README.md       | 122 ++++++++
+ .../input_deck_overdense_slab                 | 204 +++++++++++++
+ .../laser-overdense-slab/plot_overdense.py    | 269 +++++++++++++++++
+ examples/laser-overdense-slab/run.sh          |  43 +++
+ .../input_deck_laser_uniform_plasma           |   5 +-
+ .../input_deck_laser_wakefield                |   5 +-
+ makefile-gpu                                  |   2 +-
+ source/cuda/gpupml2.cu                        |  41 +++
+ source/f90/antenna.f90                        |  82 +++++-
+ source/f90/gpupml2.f90                        |  36 ++-
+ source/f90/input.f90                          |   7 +-
+ source/f90/upic-emma-gpu.f90                  |   2 +-
+ source/test/test_gpu.f90                      |  25 +-
+ 20 files changed, 1458 insertions(+), 35 deletions(-)
+ create mode 100644 examples/laser-density-gradient/README.md
+ create mode 100644 examples/laser-density-gradient/input_deck_density_gradient
+ create mode 100644 examples/laser-density-gradient/plot_gradient.py
+ create mode 100755 examples/laser-density-gradient/run.sh
+ create mode 100644 examples/laser-overdense-slab/README.md
+ create mode 100644 examples/laser-overdense-slab/input_deck_overdense_slab
+ create mode 100644 examples/laser-overdense-slab/plot_overdense.py
+ create mode 100755 examples/laser-overdense-slab/run.sh
+
+diff --git a/Doxyfile b/Doxyfile
+index b9e7af1..67691ef 100644
+--- a/Doxyfile
++++ b/Doxyfile
+@@ -744,7 +744,7 @@ WARN_LOGFILE           =
+ # spaces.
+ # Note: If this tag is empty the current directory is searched.
+ 
+-INPUT                  = documentation/mainpage.md documentation/input_deck.md examples/laser-uniform-plasma/README.md examples/relativistic-shock/README.md source
++INPUT                  = documentation/mainpage.md documentation/input_deck.md examples/laser-uniform-plasma/README.md examples/relativistic-shock/README.md examples/laser-overdense-slab/README.md examples/laser-density-gradient/README.md source
+ # This tag can be used to specify the character encoding of the source files
+ # that doxygen parses. Internally doxygen uses the UTF-8 encoding. Doxygen uses
+ # libiconv (or the iconv built into libc) for the transcoding. See the libiconv
+diff --git a/documentation/input_deck.md b/documentation/input_deck.md
+index 215de8d..ceb780b 100644
+--- a/documentation/input_deck.md
++++ b/documentation/input_deck.md
+@@ -53,8 +53,10 @@ every keyword below in the deck.
+ |---|---|---|
+ | `propdir` | integer | 1 = propagate along x (2 = y is not finished) |
+ | `polardir` | real | 0 = linear polarization with E along z (propdir = 1); other values mix y and z in phase |
+-| `shape` | integer | 0 = plane wave; 1 = Gaussian is not implemented (nothing is launched) |
+-| `theta`, `xfocal`, `yfocal`, `FWHMs` | real | Gaussian-beam parameters, not used |
++| `shape` | integer | 0 = plane wave; 1 = Gaussian beam (`propdir 1` only) |
++| `xfocal`, `yfocal` | real | focus (waist) of the Gaussian beam (`shape 1`) |
++| `FWHMs` | real | intensity FWHM of the Gaussian beam at focus (`shape 1`) |
++| `theta` | real | angle of incidence, not used |
+ | `tlaunch` | real | antenna switch-on time |
+ | `FWHMt` | real | total duration of the sin² envelope (the field FWHM is FWHMt/2) |
+ | `omega0` | real | laser frequency in units of ω<sub>p</sub> |
+diff --git a/documentation/mainpage.md b/documentation/mainpage.md
+index 8a5dd5d..267d438 100644
+--- a/documentation/mainpage.md
++++ b/documentation/mainpage.md
+@@ -10,6 +10,8 @@ solver, openPMD/HDF5 output and density profiles, and Han Wen wrote the expressi
+ - @ref input_deck : every input keyword and its meaning
+ - @ref example_laser : a laser launched into a uniform plasma, with the fixes it needs
+ - @ref example_shock : a relativistic pair shock from colliding γ = 20 flows (psatd + current filter)
++- @ref example_overdense : a focused Gaussian laser beam reflected by an overdense plasma slab
++- @ref example_gradient : a weak laser propagating up a density gradient in an underdense plasma
+ - program upic_emma : the structure of a time step
+ 
+ ## Building
+@@ -74,7 +76,7 @@ are shown on the source pages linked from each routine.
+ 
+ - The non-relativistic loader crashes: use `relativistic .true.`.
+ - `units LPI` is not implemented in the driver.
+-- The Gaussian laser antenna (`shape 1`) is not implemented.
++- The Gaussian laser antenna (`shape 1`) is implemented for propagation along x (`propdir 1`) only.
+ - diag_hdf5.f90 is an unused copy of diag.f90 and is excluded from this documentation.
+ 
+ ## Generating this documentation
+diff --git a/examples/laser-density-gradient/README.md b/examples/laser-density-gradient/README.md
+new file mode 100644
+index 0000000..16d93bc
+--- /dev/null
++++ b/examples/laser-density-gradient/README.md
+@@ -0,0 +1,122 @@
++# Example: a weak laser propagating up a density gradient {#example_gradient}
++
++This example sends a low-intensity plane-wave laser pulse up a linear density ramp in an
++underdense hydrogen plasma.  As the density rises the wave stretches (its wavenumber
++falls), the pulse slows down and its field grows.  The plot script compares all three
++with geometric optics (WKB) for a cold plasma.
++
++```
++x = 0 ... 5 ...... 20 ...................... 180 ..... 194.8 ... 204.8
++    | PML | antenna |   linear density ramp   | plateau |  vac | PML |
++           (x=5.4)  0 ---------------------> n_max
++```
++
++| Quantity | Value |
++|---|---|
++| Units | `EM`: length c/ω<sub>p</sub>, time 1/ω<sub>p</sub> (ω<sub>p</sub> of the box-averaged density) |
++| Box | 2048 × 16 cells, Δx = Δy = 0.1 (204.8 × 1.6) |
++| Field boundaries | PML in x (`BCx 0`, `L_PML 5`), periodic in y |
++| Plasma | hydrogen, mobile ions, cold; density rising linearly from 0 at x = 20 to n<sub>max</sub> = 2.16 = 0.54 n<sub>c</sub> at x = 180, then flat to 194.8 |
++| Laser | plane wave, ω<sub>0</sub> = 2, a<sub>0</sub> = 0.02 (a<sub>0</sub>² ≪ 1: linear), E along z, sin² envelope of total length 30 |
++| Expected at the top of the ramp | k = √(ω<sub>0</sub>² − n) = 1.36 (vacuum: 2), v<sub>g</sub> = k/ω<sub>0</sub> = 0.68, field × (ω<sub>0</sub>/k)<sup>½</sup> = 1.21 |
++
++The density comes from the code's normalization: `density_x` only sets the shape of the
++profile, and the density is normalized to 1 on average over the box.  The profile
++averages 0.463 over the box, so its top is n<sub>max</sub> = 2.16.  The ramp is 160 long,
++51 vacuum wavelengths, so the wave follows it adiabatically (WKB).
++
++## Files
++
++| File | Purpose |
++|---|---|
++| `input_deck_density_gradient` | commented input deck (copied to `input_deck` by `run.sh`) |
++| `run.sh` | creates a run folder with a deck and the output folders, then runs `mpirun` (`--gpu`: on GPUs) |
++| `plot_gradient.py` | plots the pulse at a series of times and checks it against geometric optics |
++
++## Step 1: build
++
++From the top of the repository, as for the other examples:
++
++```sh
++make -f makefile-tp12 -j8      # CPU (see examples/laser-uniform-plasma/README.md)
++make -f makefile-tp12-gpu      # GPU, if wanted (README-GPU.md)
++```
++
++## Step 2: run
++
++```sh
++cd examples/laser-density-gradient
++./run.sh 4            # 4 MPI ranks (must divide 16); output in ./run
++./run.sh --gpu        # or: on one GPU
++```
++
++Fields are written every 10 time units to `run/EMF/`, densities to `run/e-CURRENT/` and
++`run/i-CURRENT/` (openPMD HDF5), energies every step to `run/results/`.  The pulse centre
++reaches the top of the ramp at t ≈ 221; the run stops at t = 230.
++
++The run takes about 26 minutes with 2 MPI ranks of one core each (20400 steps,
++dt = 0.0113); more ranks or a GPU cut this down.
++
++## Step 3: check
++
++```sh
++python3 plot_gradient.py run
++```
++
++It writes `run/gradient_Ez.png` (the pulse every 20 time units, over the density) and
++`run/gradient_check.png`:
++
++- **(a)** the local wavenumber, from the spacing of the zero crossings of E<sub>z</sub>, against
++  the cold-plasma dispersion ω<sub>0</sub>² = k² + n(x) exp(−(k a<sub>x</sub>)²), which includes the
++  code's particle smoothing a<sub>x</sub>;
++- **(b)** the position of the pulse (centroid of E<sub>z</sub>²) against time, and the trajectory
++  dx/dt = v<sub>g</sub>(x) from geometric optics;
++- **(c)** the peak field against position, against two predictions.  Geometric optics
++  (WKB) gives E ∝ k<sup>−½</sup>: the energy flux, field energy × group velocity ∝ E² k,
++  stays constant as the pulse slows and shortens.  The script also solves the same
++  problem in 1D (Maxwell's equations with a cold electron fluid, the same antenna pulse,
++  the measured density), which in addition includes group-velocity dispersion.
++
++The density n(x) used for the theory is measured from the initial electron density in
++`run/e-CURRENT/`.  The script prints the measured values next to the theory:
++
++```
++density: peak n = 2.160 = 0.540 n_c
++theory: k from 2.00 (vacuum) to 1.371, v_g from 1.000 to 0.671, field x 1.208
++                 pulse centroid x           peak |Ez|
++     t    simulation   WKB  1D model    simulation   WKB    1D model
++    40        30.3    30.3     30.4        0.0388   0.0388    0.0388
++    80        68.1    68.2     68.4        0.0402   0.0401    0.0399
++   120       103.2   103.3    103.7        0.0418   0.0416    0.0416
++   160       135.4   135.7    136.3        0.0430   0.0433    0.0427
++   200       164.9   165.3    166.3        0.0406   0.0452    0.0411
++   230       185.1   185.8    187.2        0.0376   0.0464    0.0372
++local k: 106 samples, mean deviation from theory -0.05%, rms 2.96%
++```
++
++(every 40 time units shown here; the script prints every dump.)
++
++- **Wavenumber (a).**  The wave stretches from k = 2 to 1.37 as the theory predicts
++  (mean deviation 0.05%).  The scatter grows towards the top of the ramp: by then
++  dispersion has chirped the pulse, so its local wavelength varies from front to back.
++- **Group velocity (b).**  The pulse slows from c to 0.67c; its position follows
++  dx/dt = v<sub>g</sub>(x) to within 0.7 (0.4%) after 155 units of travel.
++- **Amplitude (c).**  The peak field grows as k<sup>−½</sup> up to x ≈ 135 (n ≈ 0.39 n<sub>c</sub>),
++  then falls, to 0.0376 at the end, where WKB predicts 0.0464.  This is physics, not a
++  numerical loss: the pulse is short (about 10 cycles), and on the upper part of the
++  ramp group-velocity dispersion stretches it (the delay between its spectral
++  components, ≈ L n/k³ Δω, reaches its own length), so its energy is spread over a
++  longer pulse with a lower peak.  The 1D cold-plasma model, which includes dispersion,
++  gives 0.0372 at the end and follows the simulation all along.  With a longer pulse
++  (`FWHMt 80`) the peak would follow WKB further up the ramp.
++
++## Adapting the example
++
++- **Steeper or higher ramps.**  WKB needs the ramp to be many wavelengths long.  Up to
++  n<sub>c</sub> (`density_x` scaled so that n<sub>max</sub> ≥ ω<sub>0</sub>²), the pulse turns around where
++  n = n<sub>c</sub> and is reflected; there the field swells far more (Airy pattern).
++- **Higher intensity.**  At a<sub>0</sub> ≳ 0.3 the pulse drives a visible wake and its
++  frequency shifts; at a<sub>0</sub> ≳ 1 relativistic self-focusing needs a finite spot
++  (`shape 1`, see `examples/laser-overdense-slab`) and a wider box.
++- **Grid.**  With the FFTW build (branch `fftw`), `#nx` and `#ny` take any even numbers.
++  Keep `L_PML` a whole number of cells.
+diff --git a/examples/laser-density-gradient/input_deck_density_gradient b/examples/laser-density-gradient/input_deck_density_gradient
+new file mode 100644
+index 0000000..6ab87b7
+--- /dev/null
++++ b/examples/laser-density-gradient/input_deck_density_gradient
+@@ -0,0 +1,202 @@
++#######################################################################
++#######################################################################
++##                                                                   ##
++##    UPIC-EMMA EXAMPLE : LOW-INTENSITY LASER UP A DENSITY GRADIENT  ##
++##                                                                   ##
++#######################################################################
++#######################################################################
++#
++# A weak plane-wave laser pulse (a0 = 0.02, omega0 = 2 omega_p, E along
++# z) propagates up a linear density ramp in an underdense hydrogen
++# plasma.  As the density rises the wave stretches, slows down and its
++# field grows, as geometric optics (WKB) predicts.
++#
++#   x = 0 ... 5 ...... 20 ...................... 180 ..... 194.8 ... 204.8
++#       | PML | antenna |   linear density ramp   | plateau |  vac | PML |
++#              (x=5.4)  0 ---------------------> n_max
++#
++# Units (units = EM): length c/omega_p, time 1/omega_p, fields
++# m c omega_p / e.  omega_p is the plasma frequency of the BOX-AVERAGED
++# density: density_x only sets the SHAPE of the profile, and the loader
++# always puts NpicX*nx particles per row in the box.  The profile below
++# averages 0.463 over the box, so the plateau density is n_max = 2.16:
++#      critical density  n_c = omega0^2 = 4  ->  n_max = 0.54 n_c
++#      local wavenumber  k(x) = sqrt(omega0^2 - n(x)): 2 -> 1.36
++#      group velocity    v_g = k/omega0: 1 -> 0.68 c
++#      field amplitude   E ~ k^(-1/2) (constant energy flux): x 1.21
++#      ramp length 160 = 51 vacuum wavelengths, so WKB holds
++# (the code's particle-shape smoothing changes these slightly; the plot
++# script includes it).
++#
++# Plot with plot_gradient.py (see README.md).
++#
++# Only lines of the form "#keyword value" (no space after '#') are read.
++#
++#######################################################################
++#                       Simulation  parameters                        #
++#######################################################################
++#
++# N_threads : OpenMP threads per MPI rank (0 = all available)
++# FDTD      : 0 = spectral (pseudo-spectral) Maxwell solver,
++#             N = emulate an N-th order finite-difference Yee scheme
++#             (N even)
++# cfl       : time step as a fraction of the stability limit.  With
++#             absorbing (PML) boundaries the code reduces dt further.
++#
++#N_threads 4
++#
++#FDTD 0
++#
++#cfl 0.9
++#
++# relativistic must be .true. (the non-relativistic loader is broken)
++#relativistic .true.
++#
++# Mobile ions are required for a slab: an immobile background is
++# uniform over the WHOLE box, so a slab of electrons alone would not be
++# neutral.  Ions are loaded with the same profile as the electrons.
++#moving_ions .true.
++#
++#laserpulse .true.
++#
++#plasma .true.
++#
++# Cell size and box : nx = 2^indx = 2048, ny = 2^indy = 16 cells
++# (204.8 x 1.6; a plane wave needs no width).  31 cells per vacuum
++# wavelength (2 pi / 2 = 3.14), 47 at the top of the ramp.
++#Delta_x 0.1
++#
++#Delta_y 0.1
++#
++#indx 11
++#
++#indy 4
++#
++# The pulse centre reaches the top of the ramp (x = 180) at t ~ 221.
++#t_end 230.
++#
++# units : ES or EM (LPI is not implemented in the driver)
++#units EM
++#
++#######################################################################
++#                         Plasma properties                           #
++#######################################################################
++#
++# Hydrogen (A = 1, Z = 1, fully ionized)
++#atomic_weight 1.0
++#
++#atomic_number 1.
++#
++#ionization_state 1.
++#
++# Gaussian particle-shape half-widths (smoothing), in units of length.
++# Smoothing also lowers the launched field by exp(-(k0*ax)^2) ~ 0.91.
++#ax 0.1
++#
++#ay 0.1
++#
++# Real electrons per macro-electron (any value; physics does not
++# depend on it, it only scales the macro charge).
++#den_me 1.0
++#
++# Macro electrons per cell along x and y, averaged over the box
++# (the keyword Npic is NOT read).
++#NpicX 4.
++#
++#NpicY 4.
++#
++#param 1.
++#
++# Thermal momenta (cold plasma) and drift
++#ptx 0.
++#
++#pty 0.
++#
++#ptz 0.
++#
++#px0 0.
++#
++#py0 0.
++#
++#pz0 0.
++#
++#######################################################################
++#                      Laser pulse (antenna)                          #
++#######################################################################
++#
++# propdir  : 1 = propagate along x.  The antenna is a sheet of current
++#            one cell thick at x = L_PML + 5 cells (PML in x) or at the
++#            second cell (periodic in x).  It radiates in both
++#            directions; the backward half is absorbed by the left PML.
++# polardir : 0 -> E along z (for propdir = 1)
++# shape    : 0 = plane wave (1 = Gaussian beam, see the
++#            laser-overdense-slab example)
++# tlaunch  : antenna switch-on time
++# FWHMt    : TOTAL duration of the sin^2 envelope (the intensity FWHM
++#            of the field envelope is FWHMt/2)
++# omega0   : laser frequency in units of omega_p
++# a0       : peak normalized vector potential of the vacuum wave
++#            (E0 = a0 * omega0 = 0.04): a0^2 << 1, a linear wave
++#
++#propdir 1
++#
++#theta 0.
++#
++#polardir 0.
++#
++#shape 0
++#
++#tlaunch 0.
++#
++#FWHMt 30.
++#
++#xfocal 0.
++#
++#yfocal 0.
++#
++#FWHMs 1.
++#
++#omega0 2.0
++#
++#a0 0.02
++#
++#######################################################################
++#                       Boundary conditions                           #
++#######################################################################
++#
++# Fields: PML along x (BCx = 0), periodic along y (BCy = 1).
++# Particles are always periodic, so keep the plasma out of the PMLs
++# (the plateau ends at 194.8, 5 before the right PML).
++# L_PML is the PML thickness in units of length (5 = 50 cells; keep it
++# a whole number of cells).
++#
++#BCx 0
++#
++#BCy 1
++#
++#PML_scheme 0
++#
++#L_PML 5.
++#
++#n_cond_PML 3.5
++#
++#######################################################################
++#                            Diagnostics                              #
++#######################################################################
++#
++# Fields (EMF/), currents and densities (e-CURRENT/, i-CURRENT/) are
++# written as openPMD HDF5 files every Delta_t_diag; energies are
++# written every step in results/.
++#
++#Delta_t_diag 10.
++#
++#######################################################################
++#                          Density profile                            #
++#######################################################################
++#
++# x1 = x, x2 = y.  step(u) = 1 for u >= 0; min, max and if(cond, a, b)
++# also work.  Keep the shape in [0,1].  Linear ramp from 0 at x = 20
++# to 1 at x = 180, then a plateau to x = 194.8.
++#
++#density_x step(x1-20.0)*step(194.8-x1)*min((x1-20.0)/160.0,1.0)
++#density_y 1.0
+diff --git a/examples/laser-density-gradient/plot_gradient.py b/examples/laser-density-gradient/plot_gradient.py
+new file mode 100644
+index 0000000..71fdc4e
+--- /dev/null
++++ b/examples/laser-density-gradient/plot_gradient.py
+@@ -0,0 +1,271 @@
++#!/usr/bin/env python3
++"""Plot and check the laser / density-gradient example.
++
++Reads the openPMD/HDF5 output of UPIC-EMMA (EMF/, e-CURRENT/) and writes
++
++  gradient_Ez.png     the laser field E_z(x) at a series of times, over the
++                      density profile
++  gradient_check.png  three checks against geometric optics (WKB):
++                      (a) local wavenumber k(x)
++                      (b) position of the pulse against time (group velocity)
++                      (c) peak field against position (amplitude swelling)
++
++Theory (units c = omega_p = 1, omega_p of the box-averaged density; n(x) is
++the local electron density, ax the particle-shape smoothing length):
++  dispersion      omega0^2 = k^2 + n(x) exp(-(k ax)^2)   (cold plasma)
++  group velocity  v_g = k (1 - ax^2 n exp(-(k ax)^2)) / omega0
++  amplitude       E ~ k^(-1/2) (constant energy flux of a slowly varying
++                  wave), i.e. E(x) = E(x0) sqrt(k(x0) / k(x)) from the first
++                  dump with the whole pulse launched
++  1D model        the same antenna pulse in a 1D solution of Maxwell's
++                  equations with a cold electron fluid, dJ/dt = n_eff(x) E,
++                  n_eff = n exp(-(k ax)^2), on the measured density.  Unlike
++                  WKB it includes group-velocity dispersion, which stretches
++                  this short pulse (10 cycles) on the upper part of the ramp
++                  and lowers its peak field.
++
++Usage:  python3 plot_gradient.py [run folder]   (default: current folder)
++        (the run folder must contain input_deck, EMF/ and e-CURRENT/)
++Needs:  numpy, h5py, matplotlib
++"""
++import glob
++import os
++import re
++import sys
++
++import h5py
++import numpy as np
++
++
++def read_deck(path):
++    """Return the '#keyword value' entries of an input deck as strings."""
++    deck = {}
++    with open(path) as f:
++        for line in f:
++            m = re.match(r'#(\w+)\s+(\S.*)$', line.strip())
++            if m:
++                deck[m.group(1)] = m.group(2).strip()
++    return deck
++
++
++def read_fields(fname, records):
++    """Return (iteration, {record: 2-D array[y, x]})."""
++    with h5py.File(fname, 'r') as h:
++        it = list(h['data'].keys())[0]
++        grp = h['data'][it]
++        mesh = grp['fields'] if 'fields' in grp else grp[list(grp.keys())[0]]
++        return int(it), {r: mesh[r][()] for r in records}
++
++
++def zero_crossings(x, e):
++    """Positions where e(x) changes sign, interpolated linearly."""
++    i = np.where(np.sign(e[1:]) != np.sign(e[:-1]))[0]
++    return x[i] + (x[1] - x[0]) * e[i] / (e[i] - e[i + 1])
++
++
++def envelope(e, x, width):
++    """Running maximum of |e| over a window of the given width."""
++    w = max(1, int(round(width / (x[1] - x[0]))))
++    pad = np.pad(np.abs(e), w // 2, mode='edge')
++    return np.array([pad[i:i + w].max() for i in range(e.size)])
++
++
++def time_step(run, deck, last_it):
++    """Time step: from the time column of results/Uel.dat (one row per step),
++    else assume the last dump is at t_end."""
++    p = os.path.join(run, 'results', 'Uel.dat')
++    if os.path.exists(p) and os.path.getsize(p) > 0:
++        t = np.loadtxt(p, usecols=0)
++        if t.size > 2:
++            return float(np.median(np.diff(t)))
++    return float(deck['t_end']) / last_it
++
++
++def cold_plasma_1d(x_data, n_eff, x_ant, omega0, fwhmt, tlaunch, times):
++    """1D Maxwell + cold electron fluid (Yee scheme), driven by the code's
++    antenna (one-cell current sheet, sin^2 envelope of total length fwhmt).
++    Returns the grid and E_z at the requested times (arbitrary amplitude).
++    The box reaches far enough left and right that nothing comes back."""
++    hx, ht = 0.05, 0.04
++    X = np.arange(-(max(times) + 30), x_data[-1] + 0.5 * max(times) + 30, hx)
++    N = X.size
++    ne = np.interp(X, x_data, n_eff, left=0.0, right=0.0)
++    ez, by, jz = np.zeros(N), np.zeros(N - 1), np.zeros(N)
++    ia = np.argmin(np.abs(X - x_ant))
++    out, want, t = {}, sorted(times), 0.0
++    for _ in range(int(round(max(times) / ht)) + 2):
++        jz += ht * ne * ez
++        src = 0.0
++        if tlaunch < t < tlaunch + fwhmt:
++            src = np.sin(np.pi * (t - tlaunch) / fwhmt)**2 * np.sin(omega0 * (t - tlaunch)) / hx
++        ez[1:-1] += ht * ((by[1:] - by[:-1]) / hx - jz[1:-1])
++        ez[ia] -= ht * src
++        by += ht * (ez[1:] - ez[:-1]) / hx
++        t += ht
++        while want and t >= want[0] - 0.5 * ht:
++            out[want.pop(0)] = ez.copy()
++    return X, out
++
++
++def main():
++    run = sys.argv[1] if len(sys.argv) > 1 else '.'
++    deck = read_deck(os.path.join(run, 'input_deck'))
++    dx, dy = float(deck['Delta_x']), float(deck['Delta_y'])
++    omega0, a0 = float(deck['omega0']), float(deck['a0'])
++    t_end, smooth = float(deck['t_end']), float(deck.get('ax', 0.0))
++    affp = dx * dy / (float(deck['NpicX']) * float(deck['NpicY']) * float(deck['den_me']))
++    x_ant = float(deck['L_PML']) + 5 * dx         # antenna column (PML along x)
++
++    files = sorted(glob.glob(os.path.join(run, 'EMF', 'EandB*.h5')))
++    if len(files) < 3:
++        sys.exit('no EMF/EandB*.h5 files found in ' + run)
++    rho_files = sorted(glob.glob(os.path.join(run, 'e-CURRENT', 'currents*.h5')))
++    last_it = read_fields(files[-1], ['E3'])[0]
++    dt = time_step(run, deck, last_it)
++
++    # ---- density profile from the initial electron charge, smoothed over 2 ----
++    _, f0 = read_fields(rho_files[0], ['rho'])
++    n_raw = -f0['rho'].mean(axis=0) * affp
++    x = np.arange(n_raw.size) * dx
++    w = int(round(2.0 / dx))
++    n_x = np.convolve(n_raw, np.ones(w) / w, mode='same')
++    n_max = np.percentile(n_x, 99)
++    print(f'density: peak n = {n_max:.3f} = {n_max / omega0**2:.3f} n_c')
++
++    # ---- theory as a function of x ------------------------------------------
++    def k_of_n(n):
++        k = np.sqrt(np.maximum(omega0**2 - n, 1e-12))
++        for _ in range(50):
++            k = np.sqrt(np.maximum(omega0**2 - n * np.exp(-(k * smooth)**2), 1e-12))
++        return k
++    k_th = k_of_n(n_x)
++    vg_th = k_th * (1 - smooth**2 * n_x * np.exp(-(k_th * smooth)**2)) / omega0
++    print(f'theory: k from {omega0:.2f} (vacuum) to {k_th.min():.3f}, v_g from '
++          f'{vg_th.max():.3f} to {vg_th.min():.3f}, field x {np.sqrt(omega0 / k_th.min()):.3f}')
++
++    # ---- every dump ------------------------------------------------------------
++    snaps = []
++    for f in files:
++        it, fl = read_fields(f, ['E3'])
++        ez = fl['E3'].mean(axis=0)
++        snaps.append(dict(t=it * dt, ez=ez))
++    lam0 = 2 * np.pi / omega0
++    away = x > x_ant + 2 * lam0          # away from the antenna
++    rows = []                            # (t, centroid, peak field)
++    kx, kk = [], []                      # local wavenumber samples
++    for s in snaps:
++        ez = s['ez']
++        e2 = np.where(away, ez**2, 0.0)
++        if e2.max() < 1e-4 * (a0 * omega0)**2:
++            continue
++        xc = np.sum(x * e2) / np.sum(e2)
++        env = envelope(np.where(away, ez, 0.0), x, 1.5 * lam0)
++        rows.append((s['t'], xc, env.max()))
++        strong = env > 0.5 * env.max()
++        zc = zero_crossings(x, np.where(strong, ez, 0.0))
++        zc = zc[(zc > x[strong].min() + lam0) & (zc < x[strong].max() - lam0)]
++        if len(zc) > 2:
++            kx.extend(0.5 * (zc[1:] + zc[:-1]))
++            kk.extend(np.pi / np.diff(zc))
++    rows = np.array(rows)
++    kx, kk = np.array(kx), np.array(kk)
++
++    # reference for (b) and (c): the first dump with the whole pulse launched
++    # and clear of the antenna (the earlier dumps are left out)
++    t_ref = float(deck['FWHMt']) + float(deck.get('tlaunch', 0.0)) + 2 * lam0
++    rows = rows[rows[:, 0] >= t_ref]
++    t0, x0, e0 = rows[0]
++    # trajectory from geometric optics: dx/dt = v_g(x)
++    tt = np.linspace(t0, rows[-1, 0], 2000)
++    xt = np.empty_like(tt)
++    xt[0] = x0
++    for i in range(1, tt.size):
++        xt[i] = xt[i - 1] + (tt[i] - tt[i - 1]) * np.interp(xt[i - 1], x, vg_th)
++    # E ~ k^(-1/2), from the reference
++    k0 = np.interp(x0, x, k_th)
++    e_th = e0 * np.sqrt(k0 / np.interp(rows[:, 1], x, k_th))
++    # 1D cold-plasma model of the same pulse (includes dispersion), scaled to
++    # the simulation at the reference dump
++    n_eff = n_x * np.exp(-(k_th * smooth)**2)
++    X, mod = cold_plasma_1d(x, n_eff, x_ant, omega0, float(deck['FWHMt']),
++                            float(deck.get('tlaunch', 0.0)), list(rows[:, 0]))
++    clear = X > x_ant + 2 * lam0
++    m_x = np.array([np.sum(X * np.where(clear, mod[t]**2, 0)) /
++                    np.sum(np.where(clear, mod[t]**2, 0)) for t in rows[:, 0]])
++    m_e = np.array([envelope(np.where(clear, mod[t], 0.0), X, 1.5 * lam0).max()
++                    for t in rows[:, 0]])
++    m_e *= e0 / m_e[0]
++
++    print('                 pulse centroid x           peak |Ez|')
++    print('     t    simulation   WKB  1D model    simulation   WKB    1D model')
++    for (t, xc, ep), et, mx, me in zip(rows, e_th, m_x, m_e):
++        xi = np.interp(t, tt, xt)
++        print(f'{t:6.0f} {xc:11.1f} {xi:7.1f} {mx:8.1f} {ep:13.4f} {et:8.4f} {me:9.4f}')
++    if len(kx):
++        dev = kk / np.interp(kx, x, k_th) - 1
++        print(f'local k: {len(kx)} samples, mean deviation from theory {dev.mean():+.2%}, '
++              f'rms {np.sqrt(np.mean(dev**2)):.2%}')
++
++    import matplotlib
++    matplotlib.use('Agg')
++    import matplotlib.pyplot as plt
++
++    # ---- figure 1: Ez(x) at a series of times ----------------------------------
++    show = [s for s in snaps if s['t'] > 0][::2]
++    fig, ax = plt.subplots(figsize=(10, 6), constrained_layout=True)
++    sp = 2.5 * a0 * omega0
++    for j, s in enumerate(show):
++        ax.plot(x, s['ez'] + j * sp, lw=0.6, color='C0')
++        ax.text(1.0, j * sp + 0.3 * sp, f"t = {s['t']:.0f}", va='center', fontsize=8)
++    ax2 = ax.twinx()
++    ax2.fill_between(x, n_x / omega0**2, color='0.6', alpha=0.25, lw=0)
++    ax2.set_ylim(0, 1.0)
++    ax2.set_ylabel('electron density  n / $n_c$ (shaded)')
++    ax.set_xlim(0, x[-1])
++    ax.set_xlabel('x  (c/$\\omega_p$)')
++    ax.set_ylabel('$E_z$, shifted up by time  (m c $\\omega_p$/e)')
++    ax.set_title(f'Laser ($\\omega_0$ = {omega0:g}, $a_0$ = {a0:g}) up a density ramp '
++                 f'to {n_max / omega0**2:.2f} $n_c$', loc='left')
++    fig.savefig(os.path.join(run, 'gradient_Ez.png'), dpi=150)
++    plt.close(fig)
++
++    # ---- figure 2: checks -------------------------------------------------------
++    fig, axs = plt.subplots(1, 3, figsize=(13, 3.8), constrained_layout=True)
++    ax = axs[0]
++    if len(kx):
++        ax.plot(kx, kk, '.', ms=2, color='C1', label='simulation (zero crossings)')
++    ax.plot(x, k_th, 'k-', lw=1, label='theory, cold plasma')
++    ax.set_xlim(x_ant, x[-1])
++    ax.set_xlabel('x  (c/$\\omega_p$)')
++    ax.set_ylabel('local wavenumber k  ($\\omega_p$/c)')
++    ax.set_title('(a) the wave stretches', loc='left')
++    ax.legend(frameon=False, loc='lower left')
++
++    ax = axs[1]
++    ax.plot(rows[:, 0], rows[:, 1], 'o', color='C1', ms=4, label='simulation')
++    ax.plot(tt, xt, 'k-', lw=1, label='theory, dx/dt = $v_g$(x)')
++    ax.plot(rows[:, 0], m_x, '--', color='C2', lw=1, label='1D cold-plasma model')
++    ax.plot(tt, x0 + (tt - t0), ':', color='0.5', lw=1, label='speed of light')
++    ax.set_xlabel('t  (1/$\\omega_p$)')
++    ax.set_ylabel('pulse position  (c/$\\omega_p$)')
++    ax.set_title('(b) the pulse slows down', loc='left')
++    ax.legend(frameon=False, loc='upper left')
++
++    ax = axs[2]
++    ax.plot(rows[:, 1], rows[:, 2], 'o', color='C1', ms=4, label='simulation')
++    order = np.argsort(rows[:, 1])
++    ax.plot(rows[order, 1], e_th[order], 'k-', lw=1, label='WKB, E ~ $k^{-1/2}$')
++    ax.plot(rows[order, 1], m_e[order], '--', color='C2', lw=1.2,
++            label='1D model (with dispersion)')
++    ax.set_xlabel('pulse position  (c/$\\omega_p$)')
++    ax.set_ylabel('peak |$E_z$|  (m c $\\omega_p$/e)')
++    ax.set_title('(c) the field grows, then dispersion\n     stretches the pulse', loc='left')
++    ax.legend(frameon=False, loc='upper left')
++    fig.savefig(os.path.join(run, 'gradient_check.png'), dpi=150)
++    plt.close(fig)
++    print('wrote', os.path.join(run, 'gradient_Ez.png'), 'and',
++          os.path.join(run, 'gradient_check.png'))
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/examples/laser-density-gradient/run.sh b/examples/laser-density-gradient/run.sh
+new file mode 100755
+index 0000000..efdfa5a
+--- /dev/null
++++ b/examples/laser-density-gradient/run.sh
+@@ -0,0 +1,43 @@
++#!/bin/bash
++# Run an example deck of this folder in a fresh run folder.
++#   ./run.sh [--gpu] [MPI ranks] [run folder] [deck]
++#   defaults: 2 ranks, ./run, input_deck_density_gradient
++#   e.g.      ./run.sh 4
++#   --gpu     run on GPUs: one MPI rank per GPU, default 1 rank,
++#             executable ../../upic-emma-gpu
++#   e.g.      ./run.sh --gpu
++#             ./run.sh --gpu 1 run_gpu
++# The ranks must divide 2^indy = 16.  The executable is ../../upic-emma
++# (top of the repository) unless UPIC_EMMA points elsewhere.
++set -e
++# --gpu: run the GPU version (upic-emma-gpu, built with makefile-gpu,
++# makefile-tp12-gpu or makefile-perlmutter), one MPI rank per GPU
++GPU=0
++if [ "$1" = "--gpu" ]; then GPU=1; shift; fi
++NPDEF=2
++[ "$GPU" -eq 1 ] && NPDEF=1
++NP=${1:-$NPDEF}
++RUN=${2:-run}
++HERE=$(cd "$(dirname "$0")" && pwd)
++DECK=${3:-input_deck_density_gradient}
++[ -f "$DECK" ] || DECK="$HERE/$DECK"
++DECK=$(cd "$(dirname "$DECK")" && pwd)/$(basename "$DECK")
++EXE=${UPIC_EMMA:-$HERE/../../upic-emma}
++if [ "$GPU" -eq 1 ]; then
++   EXE=${UPIC_EMMA:-$HERE/../../upic-emma-gpu}
++   if [ ! -x "$EXE" ]; then
++      echo "no GPU executable $EXE: build it at the top of the repository with"
++      echo "   make -f makefile-tp12-gpu   (tp12, single precision)"
++      echo "   make -f makefile-gpu        (double precision)"
++      exit 1
++   fi
++fi
++mkdir -p "$RUN"
++cd "$RUN"
++# the code reads ./input_deck and does not create its output folders
++cp "$DECK" input_deck
++mkdir -p results EMF e-CURRENT i-CURRENT
++LOG=upic-emma.log
++[ "$GPU" -eq 1 ] && LOG=upic-emma-gpu.log
++mpirun -np "$NP" "$EXE" > $LOG
++echo "done: output in $(pwd); plot with: python3 $HERE/plot_gradient.py $(pwd)"
+diff --git a/examples/laser-overdense-slab/README.md b/examples/laser-overdense-slab/README.md
+new file mode 100644
+index 0000000..632ecdc
+--- /dev/null
++++ b/examples/laser-overdense-slab/README.md
+@@ -0,0 +1,122 @@
++# Example: a focused laser on an overdense plasma slab {#example_overdense}
++
++This example focuses a Gaussian laser beam onto the front surface of a slab of cold,
++overdense hydrogen plasma in the middle of the box.  The beam cannot propagate in the
++slab: it is reflected, and its field decays into the plasma over a skin depth.  The plot
++script checks the focusing of the beam, the skin depth and the reflectivity.
++
++```
++x = 0 ... 5 ......................... 46.2 ...... 56.2 ......... 102.4
++    | PML | antenna     vacuum         | overdense |   vacuum    | PML |
++           (x = 5.4)          focus -->|   slab    |
++y = 0 .. 51.2, periodic; beam axis y = 25.6
++```
++
++| Quantity | Value |
++|---|---|
++| Units | `EM`: length c/ω<sub>p</sub>, time 1/ω<sub>p</sub> (ω<sub>p</sub> of the box-averaged density) |
++| Box | 1024 × 256 cells, Δx = 0.1, Δy = 0.2 (102.4 × 51.2) |
++| Field boundaries | PML in x (`BCx 0`, `L_PML 5`), periodic in y |
++| Plasma | hydrogen, mobile ions, cold, slab 46.2 ≤ x ≤ 56.2, density n = 10.24 = 2.56 n<sub>c</sub> |
++| Laser | Gaussian beam (`shape 1`), ω<sub>0</sub> = 2, a<sub>0</sub> = 0.1, E along z, sin² envelope of total length 30 |
++| Focus | at the slab surface (`xfocal 46.2`, `yfocal 25.6`), intensity FWHM 6 (`FWHMs 6`) |
++| Expected | waist w<sub>0</sub> = 5.1, Rayleigh length z<sub>R</sub> = 26; skin depth 1/√(n − ω<sub>0</sub>²) = 0.40 (0.38 with the code's particle smoothing); reflectivity ≈ 1 |
++
++The slab density comes from the code's normalization: `density_x` only sets the shape of
++the profile, and the density is normalized to 1 on average over the box.  The slab fills
++10/102.4 of the box, so its density is 10.24.
++
++## Files
++
++| File | Purpose |
++|---|---|
++| `input_deck_overdense_slab` | commented input deck (copied to `input_deck` by `run.sh`) |
++| `run.sh` | creates a run folder with a deck and the output folders, then runs `mpirun` (`--gpu`: on GPUs) |
++| `plot_overdense.py` | plots the field and checks focusing, skin depth and reflectivity |
++
++## The Gaussian beam (`shape 1`)
++
++`shape 1` makes the antenna launch a two-dimensional Gaussian beam propagating along x
++(`propdir 1`).  The antenna is the same one-cell current sheet as for a plane wave
++(`shape 0`), with each row y given the amplitude and phase of a paraxial Gaussian beam at
++the antenna's distance z = x<sub>antenna</sub> − `xfocal` from the focus:
++
++- field 1/e half width at focus w<sub>0</sub> = `FWHMs`/√(2 ln 2) (`FWHMs` is the intensity FWHM),
++  Rayleigh length z<sub>R</sub> = ω<sub>0</sub>w<sub>0</sub>²/2;
++- at the antenna: amplitude √(w<sub>0</sub>/w) exp(−(y − `yfocal`)²/w²), with
++  w = w<sub>0</sub>√(1 + (z/z<sub>R</sub>)²), and phase ω<sub>0</sub>t − k<sub>0</sub>(y − `yfocal`)²/(2R) + ½ atan(z/z<sub>R</sub>),
++  with R = z(1 + (z<sub>R</sub>/z)²).
++
++`a0` is then the normalized vector potential at focus.  A test in vacuum (focus at
++x = 30, `FWHMs 6`, ω<sub>0</sub> = 2) gave a width at focus of 5.08 against 5.10, widths along the
++path within 2% of w(x), and a peak field of 0.193 against a<sub>0</sub>ω<sub>0</sub> = 0.2 times the
++smoothing factor exp(−(k<sub>0</sub>a<sub>x</sub>)²) = 0.96, i.e. 0.192.
++
++## Step 1: build
++
++From the top of the repository, as for the other examples:
++
++```sh
++make -f makefile-tp12 -j8      # CPU (see examples/laser-uniform-plasma/README.md)
++make -f makefile-tp12-gpu      # GPU, if wanted (README-GPU.md)
++```
++
++## Step 2: run
++
++```sh
++cd examples/laser-overdense-slab
++./run.sh 4            # 4 MPI ranks (must divide 256); output in ./run
++./run.sh --gpu        # or: on one GPU
++```
++
++All 1M macro electrons and 1M ions are in the slab (41 per cell there).  Fields are
++written every 5 time units to `run/EMF/`, densities to `run/e-CURRENT/` and
++`run/i-CURRENT/` (openPMD HDF5), energies every step to `run/results/`.
++
++The run takes about 35 minutes with 2 MPI ranks of one core each (7700 steps,
++dt = 0.0142); more ranks or a GPU cut this down.
++
++## Step 3: check
++
++```sh
++python3 plot_overdense.py run
++```
++
++It writes `run/overdense_Ez.png` (the field at four times) and `run/overdense_check.png`,
++and prints the measured values next to the theory:
++
++```
++slab: 46.2 < x < 56.2, density n = 10.14 = 2.53 n_c
++theory: w0 = 5.10, zR = 26.0, skin depth = 0.382 (no smoothing: 0.404)
++beam width: 26 samples between x = 13 and 38, rms deviation from w(x) 1.9%; near focus (x > 33): 5.52 (theory 5.45)
++measured skin depth (fit over 1.15 from the surface): 0.385
++field energy: 277.4 at t = 39 (incident), 277.3 at t = 74 (reflected): reflectivity 1.000
++plasma kinetic energy at t = 110: 0.03344 (0.01% of the incident energy)
++```
++
++- **Focusing (a).**  The width of the incident beam follows the Gaussian-beam w(x) to
++  2% (rms), down from 8.4 at x = 13 to 5.5 near the focus.  Close to the slab the beam
++  overlaps its own reflection and is not measured.
++- **Skin depth (b).**  In front of the slab the incident and reflected waves form a
++  standing wave (nodes half a wavelength apart); inside, the field decays as
++  exp(−x/0.385), against 0.382 from cold-plasma theory with the code's particle
++  smoothing (0.404 without).
++- **Reflectivity (c).**  The field energy in the box after the reflection equals that
++  before it: a cold overdense plasma at a<sub>0</sub> = 0.1 reflects all of the light.  The
++  plasma kinetic energy rises while the light is at the surface (the electrons quiver in
++  the evanescent field) and falls back to 0.01% of the laser energy afterwards.  The
++  slab density, measured from the particles, is 10.14 instead of 10.24 because the edge
++  cells are only partly filled.
++
++## Adapting the example
++
++- **Density.**  The slab density is set by its width through the normalization: a slab
++  of width L in a box of length L<sub>x</sub> has n = L<sub>x</sub>/L.  It is overdense for
++  n > ω<sub>0</sub>².  Keep the skin depth 1/√(n − ω<sub>0</sub>²) at 3 cells or more.
++- **Focus and spot.**  `xfocal`, `yfocal` and `FWHMs` place and size the focus.  Keep the
++  box at least 4 beam widths w across in y (the beam is widest at the antenna), or use
++  PML in y as well (`BCy 0`).
++- **Intensity.**  At a<sub>0</sub> ≳ 1 the light pressure pushes the surface (hole boring) and
++  electrons are heated; raise `t_end` and look at `run/e-CURRENT/` for the density.
++- **Grid.**  With the FFTW build (branch `fftw`), `#nx` and `#ny` take any even numbers.
++  Keep `L_PML` a whole number of cells.
+diff --git a/examples/laser-overdense-slab/input_deck_overdense_slab b/examples/laser-overdense-slab/input_deck_overdense_slab
+new file mode 100644
+index 0000000..9278bd2
+--- /dev/null
++++ b/examples/laser-overdense-slab/input_deck_overdense_slab
+@@ -0,0 +1,204 @@
++#######################################################################
++#######################################################################
++##                                                                   ##
++##   UPIC-EMMA EXAMPLE : FOCUSED LASER ON AN OVERDENSE PLASMA SLAB   ##
++##                                                                   ##
++#######################################################################
++#######################################################################
++#
++# A Gaussian laser beam (omega0 = 2 omega_p, intensity FWHM 6 c/omega_p
++# at focus, E along z) is launched by a current-sheet antenna, focused
++# on the front surface of an overdense hydrogen slab in the middle of
++# the box, and reflected.
++#
++#   x = 0 ... 5 ......................... 46.2 ...... 56.2 ......... 102.4
++#       | PML | antenna     vacuum         | overdense |   vacuum    | PML |
++#              (x = 5.4)          focus -->|   slab    |
++#   y = 0 .. 51.2, periodic; beam axis y = 25.6
++#
++# Units (units = EM): length c/omega_p, time 1/omega_p, fields
++# m c omega_p / e.  omega_p is the plasma frequency of the BOX-AVERAGED
++# density: density_x only sets the SHAPE of the profile, and the loader
++# always puts NpicX*nx particles per row in the box.  The slab fills
++# 10/102.4 of the box, so its density is n = 10.24 (omega_pe = 3.2):
++#      critical density  n_c = omega0^2 = 4  ->  n = 2.56 n_c (overdense)
++#      skin depth        1/sqrt(n - omega0^2) = 0.40 c/omega_p
++#                        (4 cells), the decay length of the field
++#                        inside the slab
++#      Gaussian beam     w0 = FWHMs/sqrt(2 ln 2) = 5.1, Rayleigh length
++#                        zR = k0 w0^2/2 = 26; at the antenna the beam is
++#                        41 before focus, w = 9.5
++#
++# Plot with plot_overdense.py (see README.md).
++#
++# Only lines of the form "#keyword value" (no space after '#') are read.
++#
++#######################################################################
++#                       Simulation  parameters                        #
++#######################################################################
++#
++# N_threads : OpenMP threads per MPI rank (0 = all available)
++# FDTD      : 0 = spectral (pseudo-spectral) Maxwell solver,
++#             N = emulate an N-th order finite-difference Yee scheme
++#             (N even)
++# cfl       : time step as a fraction of the stability limit.  With
++#             absorbing (PML) boundaries the code reduces dt further.
++#
++#N_threads 4
++#
++#FDTD 0
++#
++#cfl 0.9
++#
++# relativistic must be .true. (the non-relativistic loader is broken)
++#relativistic .true.
++#
++# Mobile ions are required for a slab: an immobile background is
++# uniform over the WHOLE box, so a slab of electrons alone would not be
++# neutral.  Ions are loaded with the same profile as the electrons.
++#moving_ions .true.
++#
++#laserpulse .true.
++#
++#plasma .true.
++#
++# Cell size and box : nx = 2^indx = 1024, ny = 2^indy = 256 cells
++# (102.4 x 51.2).  31 cells per vacuum wavelength (2 pi / 2 = 3.14) in
++# x, 4 cells per skin depth; the beam is 9.5 wide, 48 cells, in y.
++#Delta_x 0.1
++#
++#Delta_y 0.2
++#
++#indx 10
++#
++#indy 8
++#
++#t_end 110.
++#
++# units : ES or EM (LPI is not implemented in the driver)
++#units EM
++#
++#######################################################################
++#                         Plasma properties                           #
++#######################################################################
++#
++# Hydrogen (A = 1, Z = 1, fully ionized)
++#atomic_weight 1.0
++#
++#atomic_number 1.
++#
++#ionization_state 1.
++#
++# Gaussian particle-shape half-widths (smoothing), in units of length.
++# Smoothing also lowers the launched field by exp(-(k0*ax)^2) ~ 0.91.
++#ax 0.1
++#
++#ay 0.1
++#
++# Real electrons per macro-electron (any value; physics does not
++# depend on it, it only scales the macro charge).
++#den_me 1.0
++#
++# Macro electrons per cell along x and y, averaged over the box
++# (the keyword Npic is NOT read).  All particles are in the slab, so
++# inside it there are 2*2*10.24 = 41 per cell; 1M of each species.
++#NpicX 2.
++#
++#NpicY 2.
++#
++#param 1.
++#
++# Thermal momenta (cold plasma) and drift
++#ptx 0.
++#
++#pty 0.
++#
++#ptz 0.
++#
++#px0 0.
++#
++#py0 0.
++#
++#pz0 0.
++#
++#######################################################################
++#                      Laser pulse (antenna)                          #
++#######################################################################
++#
++# propdir  : 1 = propagate along x.  The antenna is a sheet of current
++#            one cell thick at x = L_PML + 5 cells (PML in x) or at the
++#            second cell (periodic in x).  It radiates in both
++#            directions; the backward half is absorbed by the left PML.
++# polardir : 0 -> E along z (for propdir = 1)
++# shape    : 1 = Gaussian beam (0 = plane wave).  The beam is focused
++#            at (xfocal, yfocal) with intensity FWHM FWHMs there.
++# tlaunch  : antenna switch-on time
++# FWHMt    : TOTAL duration of the sin^2 envelope (the intensity FWHM
++#            of the field envelope is FWHMt/2)
++# omega0   : laser frequency in units of omega_p
++# a0       : peak normalized vector potential at focus
++#            (E0 = a0 * omega0 = 0.2): weakly relativistic, so the
++#            reflection is close to that of a cold, fixed surface
++#
++#propdir 1
++#
++#theta 0.
++#
++#polardir 0.
++#
++#shape 1
++#
++#tlaunch 0.
++#
++#FWHMt 30.
++#
++#xfocal 46.2
++#
++#yfocal 25.6
++#
++#FWHMs 6.0
++#
++#omega0 2.0
++#
++#a0 0.1
++#
++#######################################################################
++#                       Boundary conditions                           #
++#######################################################################
++#
++# Fields: PML along x (BCx = 0), periodic along y (BCy = 1): the beam
++# is narrow enough (w <= 9.5 in a 51.2 wide box) not to see its images.
++# The reflected beam leaves through the left PML.
++# L_PML is the PML thickness in units of length (5 = 50 cells; keep it
++# a whole number of cells).
++#
++#BCx 0
++#
++#BCy 1
++#
++#PML_scheme 0
++#
++#L_PML 5.
++#
++#n_cond_PML 3.5
++#
++#######################################################################
++#                            Diagnostics                              #
++#######################################################################
++#
++# Fields (EMF/), currents and densities (e-CURRENT/, i-CURRENT/) are
++# written as openPMD HDF5 files every Delta_t_diag; energies are
++# written every step in results/.  The pulse reaches the slab at about
++# t = 41 + 15 and its reflection is back in the left PML by t ~ 110.
++#
++#Delta_t_diag 5.
++#
++#######################################################################
++#                          Density profile                            #
++#######################################################################
++#
++# x1 = x, x2 = y.  step(u) = 1 for u >= 0; if(cond, a, b) also works.
++# Keep the shape in [0,1].  Slab of width 10 centred at x = 51.2.
++#
++#density_x step(x1-46.2)*step(56.2-x1)
++#density_y 1.0
+diff --git a/examples/laser-overdense-slab/plot_overdense.py b/examples/laser-overdense-slab/plot_overdense.py
+new file mode 100644
+index 0000000..7a433ec
+--- /dev/null
++++ b/examples/laser-overdense-slab/plot_overdense.py
+@@ -0,0 +1,269 @@
++#!/usr/bin/env python3
++"""Plot and check the focused-laser / overdense-slab example.
++
++Reads the openPMD/HDF5 output of UPIC-EMMA (EMF/, e-CURRENT/) and the energy
++histories in results/, and writes
++
++  overdense_Ez.png     the laser field E_z(x, y) at four times: the beam
++                       focusing onto the slab, at the slab, reflecting, and
++                       the reflected beam leaving
++  overdense_check.png  three checks against theory:
++                       (a) width of the incident beam against the Gaussian
++                           beam w(x) = w0 sqrt(1 + ((x - xfocal)/zR)^2)
++                       (b) the field inside the slab against the skin depth
++                       (c) field and plasma energy against time, and the
++                           reflectivity
++
++Theory (units c = omega_p = 1, omega_p of the box-averaged density; n is the
++slab density, ax the particle-shape smoothing length of the code):
++  Gaussian beam  w0 = FWHMs / sqrt(2 ln 2), zR = omega0 w0^2 / 2
++  skin depth     1/kappa with kappa^2 = n exp((kappa ax)^2) - omega0^2
++                 (cold plasma, n > omega0^2; without smoothing
++                 kappa = sqrt(n - omega0^2))
++  reflectivity   ~ 1 for a cold overdense plasma at low intensity
++
++Usage:  python3 plot_overdense.py [run folder]   (default: current folder)
++        (the run folder must contain input_deck, EMF/, e-CURRENT/, results/)
++Needs:  numpy, h5py, matplotlib
++"""
++import glob
++import os
++import re
++import sys
++
++import h5py
++import numpy as np
++
++
++def read_deck(path):
++    """Return the '#keyword value' entries of an input deck as strings."""
++    deck = {}
++    with open(path) as f:
++        for line in f:
++            m = re.match(r'#(\w+)\s+(\S.*)$', line.strip())
++            if m:
++                deck[m.group(1)] = m.group(2).strip()
++    return deck
++
++
++def read_fields(fname, records):
++    """Return (iteration, time, {record: 2-D array[y, x]})."""
++    with h5py.File(fname, 'r') as h:
++        it = list(h['data'].keys())[0]
++        grp = h['data'][it]
++        mesh = grp['fields'] if 'fields' in grp else grp[list(grp.keys())[0]]
++        return int(it), {r: mesh[r][()] for r in records}
++
++
++def grid_size(deck):
++    """Number of cells: #nx/#ny, or 2**indx/2**indy."""
++    nx = int(deck['nx']) if 'nx' in deck else 2**int(float(deck['indx']))
++    ny = int(deck['ny']) if 'ny' in deck else 2**int(float(deck['indy']))
++    return nx, ny
++
++
++def energy(run, name):
++    """(t, value) of results/<name>.dat, or None if missing or empty."""
++    p = os.path.join(run, 'results', name + '.dat')
++    if not os.path.exists(p) or os.path.getsize(p) == 0:
++        return None
++    a = np.loadtxt(p)
++    return a[:, 0], a[:, 1]
++
++
++def time_step(run, deck, last_it):
++    """Time step: from the time column of results/Uel.dat (one row per step),
++    else assume the last dump is at t_end."""
++    p = os.path.join(run, 'results', 'Uel.dat')
++    if os.path.exists(p) and os.path.getsize(p) > 0:
++        t = np.loadtxt(p, usecols=0)
++        if t.size > 2:
++            return float(np.median(np.diff(t)))
++    return float(deck['t_end']) / last_it
++
++
++def main():
++    run = sys.argv[1] if len(sys.argv) > 1 else '.'
++    deck = read_deck(os.path.join(run, 'input_deck'))
++    dx, dy = float(deck['Delta_x']), float(deck['Delta_y'])
++    nx, ny = grid_size(deck)
++    omega0, a0 = float(deck['omega0']), float(deck['a0'])
++    fwhms, xf, yf = float(deck['FWHMs']), float(deck['xfocal']), float(deck['yfocal'])
++    t_end, smooth = float(deck['t_end']), float(deck.get('ax', 0.0))
++    affp = dx * dy / (float(deck['NpicX']) * float(deck['NpicY']) * float(deck['den_me']))
++    x = np.arange(nx) * dx
++    y = np.arange(ny) * dy
++
++    files = sorted(glob.glob(os.path.join(run, 'EMF', 'EandB*.h5')))
++    if len(files) < 2:
++        sys.exit('no EMF/EandB*.h5 files found in ' + run)
++    rho_files = sorted(glob.glob(os.path.join(run, 'e-CURRENT', 'currents*.h5')))
++    last_it = read_fields(files[-1], ['E3'])[0]
++    dt = time_step(run, deck, last_it)
++
++    # ---- slab from the initial electron density --------------------------
++    _, f0 = read_fields(rho_files[0], ['rho'])
++    n_init = -f0['rho'].mean(axis=0) * affp
++    inside = n_init > 0.5 * n_init.max()
++    x_s, x_e = x[inside].min(), x[inside].max()
++    n0 = n_init[inside].mean()
++    x_ant = float(deck['L_PML']) + 5 * dx     # antenna column (PML along x)
++
++    # ---- theory ----------------------------------------------------------
++    w0 = fwhms / np.sqrt(2 * np.log(2))
++    zr = 0.5 * omega0 * w0**2
++    kappa = np.sqrt(max(n0 - omega0**2, 1e-12))
++    for _ in range(50):
++        kappa = np.sqrt(max(n0 * np.exp((kappa * smooth)**2) - omega0**2, 1e-12))
++    delta = 1 / kappa
++    print(f'slab: {x_s:.1f} < x < {x_e:.1f}, density n = {n0:.2f} = '
++          f'{n0 / omega0**2:.2f} n_c')
++    print(f'theory: w0 = {w0:.2f}, zR = {zr:.1f}, skin depth = {delta:.3f} '
++          f'(no smoothing: {1 / np.sqrt(n0 - omega0**2):.3f})')
++
++    # ---- every dump --------------------------------------------------------
++    snaps = []
++    on_axis = np.abs(y - yf) <= 1.0
++    for f in files:
++        it, fl = read_fields(f, ['E3'])
++        snaps.append(dict(t=it * dt, ez=fl['E3']))
++
++    # (a) width of the incident beam, in bins one wavelength long along x.
++    # A bin is used while no reflected light can have come back to it
++    # (t < 2 x_s - x_antenna - x_bin) and only if it holds at least 20% of
++    # the largest bin energy of all these dumps (the noise sets the width of
++    # nearly empty bins).
++    lam0 = 2 * np.pi / omega0
++    edges = np.arange(x_ant + 2 * lam0, x_s - 2, lam0)
++    cand = []
++    for s in snaps:
++        i2 = s['ez']**2
++        for lo in edges:
++            if s['t'] > 2 * x_s - x_ant - (lo + lam0):
++                continue
++            iy = i2[:, (x >= lo) & (x < lo + lam0)].sum(axis=1)
++            cand.append((lo + 0.5 * lam0, iy))
++    big = max((iy.sum() for _, iy in cand), default=0.0)
++    widths = []
++    for xb, iy in cand:
++        if iy.sum() < 0.2 * big:
++            continue
++        yc = np.sum(y * iy) / np.sum(iy)
++        w = 2 * np.sqrt(np.sum((y - yc)**2 * iy) / np.sum(iy))  # I ~ exp(-2y^2/w^2)
++        widths.append((xb, w))
++    if widths:
++        wa = np.array(widths)
++        wt = w0 * np.sqrt(1 + ((wa[:, 0] - xf) / zr)**2)
++        dev = wa[:, 1] / wt - 1
++        near = wa[:, 0] > x_s - zr / 2
++        print(f'beam width: {len(wa)} samples between x = {wa[:, 0].min():.0f} and '
++              f'{wa[:, 0].max():.0f}, rms deviation from w(x) {np.sqrt(np.mean(dev**2)):.1%}; '
++              f'near focus (x > {x_s - zr / 2:.0f}): {wa[near, 1].mean():.2f} '
++              f'(theory {wt[near].mean():.2f})')
++
++    # (b) field inside the slab: largest |Ez| on axis over all dumps
++    env = np.max([np.abs(s['ez'][on_axis].mean(axis=0)) for s in snaps], axis=0)
++    fit = (x >= x_s) & (x <= x_s + 3 * delta)
++    slope = np.polyfit(x[fit] - x_s, np.log(env[fit] + 1e-30), 1)[0]
++    print(f'measured skin depth (fit over {3 * delta:.2f} from the surface): '
++          f'{-1 / slope:.3f}')
++
++    # (c) energies: field energy in the box with the whole incident pulse in
++    # vacuum, and after the reflection has left the slab, before it reaches
++    # the left PML
++    uel, uma, uk = energy(run, 'Uel'), energy(run, 'Uma'), energy(run, 'Uk')
++    refl = None
++    if uel is not None and uma is not None:
++        te, ufield = uel[0], uel[1] + uma[1]
++        pulse_len = float(deck['FWHMt'])
++        # incident: all launched (t > pulse_len), head not yet at the slab;
++        # reflected: tail 3 units off the slab, head not yet in the left PML
++        t_in = x_s - x_ant - 2
++        t_out = x_s - x_ant + pulse_len + 3
++        if t_in < pulse_len or t_out > 2 * x_s - x_ant - float(deck['L_PML']):
++            print('pulse too long for this box: the reflectivity check is not meaningful')
++        i_in, i_out = np.searchsorted(te, t_in), np.searchsorted(te, t_out)
++        if i_out < te.size:
++            refl = ufield[i_out] / ufield[i_in]
++            print(f'field energy: {ufield[i_in]:.4g} at t = {te[i_in]:.0f} (incident), '
++                  f'{ufield[i_out]:.4g} at t = {te[i_out]:.0f} (reflected): '
++                  f'reflectivity {refl:.3f}')
++            if uk is not None:
++                print(f'plasma kinetic energy at t = {uk[0][-1]:.0f}: {uk[1][-1]:.4g} '
++                      f'({uk[1][-1] / ufield[i_in]:.2%} of the incident energy)')
++        else:
++            print(f'run too short for the reflectivity: needs t >= {t_out:.0f}')
++
++    import matplotlib
++    matplotlib.use('Agg')
++    import matplotlib.pyplot as plt
++
++    # ---- figure 1: Ez(x, y) snapshots --------------------------------------
++    t_hit = x_s - x_ant + 0.5 * float(deck['FWHMt'])
++    wanted = [t_hit - 20, t_hit, t_hit + 12, t_hit + 30]
++    pick = [min(snaps, key=lambda s: abs(s['t'] - tw)) for tw in wanted]
++    emax = 1.2 * a0 * omega0
++    fig, axs = plt.subplots(2, 2, figsize=(10, 6.2), sharex=True, sharey=True,
++                            constrained_layout=True)
++    for ax, s in zip(axs.flat, pick):
++        im = ax.imshow(s['ez'], origin='lower', extent=[0, nx * dx, 0, ny * dy],
++                       cmap='RdBu_r', vmin=-emax, vmax=emax, aspect='auto',
++                       interpolation='nearest')
++        ax.axvspan(x_s, x_e, color='0.3', alpha=0.15, lw=0)
++        ax.set_title(f"t = {s['t']:.0f}", loc='left')
++    for ax in axs[1]:
++        ax.set_xlabel('x  (c/$\\omega_p$)')
++    for ax in axs[:, 0]:
++        ax.set_ylabel('y  (c/$\\omega_p$)')
++    fig.colorbar(im, ax=axs, shrink=0.8, label='$E_z$  (m c $\\omega_p$/e)')
++    fig.suptitle(f'Focused laser ($\\omega_0$ = {omega0:g}, $a_0$ = {a0:g}) on a slab '
++                 f'of {n0 / omega0**2:.2f} $n_c$ (shaded)', x=0.02, ha='left')
++    fig.savefig(os.path.join(run, 'overdense_Ez.png'), dpi=150)
++    plt.close(fig)
++
++    # ---- figure 2: checks --------------------------------------------------
++    fig, axs = plt.subplots(1, 3, figsize=(13, 3.8), constrained_layout=True)
++    ax = axs[0]
++    xs = np.linspace(x_ant, x_s, 200)
++    ax.plot(xs, w0 * np.sqrt(1 + ((xs - xf) / zr)**2), 'k-', lw=1,
++            label='Gaussian beam theory')
++    if widths:
++        ax.plot(*np.array(widths).T, 'o', color='C1', label='simulation')
++    ax.set_xlabel('x  (c/$\\omega_p$)')
++    ax.set_ylabel('beam width w  (c/$\\omega_p$)')
++    ax.set_title('(a) incident beam focusing onto the slab', loc='left')
++    ax.legend(frameon=False)
++
++    ax = axs[1]
++    zoom = (x > x_s - 4) & (x < x_s + 2.5)
++    ax.semilogy(x[zoom] - x_s, env[zoom], '-', color='C0', label='max |$E_z$| on axis')
++    xi = np.linspace(0, 2.5, 50)
++    ax.semilogy(xi, env[np.argmin(np.abs(x - x_s))] * np.exp(-xi / delta), 'k--', lw=1,
++                label=f'exp(-x/{delta:.2f}), skin depth')
++    ax.axvline(0, color='0.5', lw=0.8)
++    ax.set_xlabel('x - slab surface  (c/$\\omega_p$)')
++    ax.set_ylabel('field')
++    ax.set_title('(b) field inside the slab', loc='left')
++    ax.legend(frameon=False, loc='lower left')
++
++    ax = axs[2]
++    if uel is not None and uma is not None:
++        ax.plot(te, ufield, color='C0', label='field energy in box')
++        if uk is not None:
++            ax.plot(uk[0], uk[1], color='C3', label='plasma kinetic energy')
++        if refl is not None:
++            ax.plot([te[i_in], te[i_out]], [ufield[i_in], ufield[i_out]], 'ko', ms=4)
++            ax.text(0.5, 0.78, f'reflectivity {refl:.3f}\n(energy at the two dots)',
++                    transform=ax.transAxes, ha='center', va='top')
++    ax.set_xlabel('t  (1/$\\omega_p$)')
++    ax.set_ylabel('energy  (code units)')
++    ax.set_title('(c) energy', loc='left')
++    ax.legend(frameon=False, loc='center', bbox_to_anchor=(0.5, 0.42))
++    fig.savefig(os.path.join(run, 'overdense_check.png'), dpi=150)
++    plt.close(fig)
++    print('wrote', os.path.join(run, 'overdense_Ez.png'), 'and',
++          os.path.join(run, 'overdense_check.png'))
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/examples/laser-overdense-slab/run.sh b/examples/laser-overdense-slab/run.sh
+new file mode 100755
+index 0000000..191dc92
+--- /dev/null
++++ b/examples/laser-overdense-slab/run.sh
+@@ -0,0 +1,43 @@
++#!/bin/bash
++# Run an example deck of this folder in a fresh run folder.
++#   ./run.sh [--gpu] [MPI ranks] [run folder] [deck]
++#   defaults: 2 ranks, ./run, input_deck_overdense_slab
++#   e.g.      ./run.sh 4
++#   --gpu     run on GPUs: one MPI rank per GPU, default 1 rank,
++#             executable ../../upic-emma-gpu
++#   e.g.      ./run.sh --gpu
++#             ./run.sh --gpu 1 run_gpu
++# The ranks must divide 2^indy = 256.  The executable is ../../upic-emma
++# (top of the repository) unless UPIC_EMMA points elsewhere.
++set -e
++# --gpu: run the GPU version (upic-emma-gpu, built with makefile-gpu,
++# makefile-tp12-gpu or makefile-perlmutter), one MPI rank per GPU
++GPU=0
++if [ "$1" = "--gpu" ]; then GPU=1; shift; fi
++NPDEF=2
++[ "$GPU" -eq 1 ] && NPDEF=1
++NP=${1:-$NPDEF}
++RUN=${2:-run}
++HERE=$(cd "$(dirname "$0")" && pwd)
++DECK=${3:-input_deck_overdense_slab}
++[ -f "$DECK" ] || DECK="$HERE/$DECK"
++DECK=$(cd "$(dirname "$DECK")" && pwd)/$(basename "$DECK")
++EXE=${UPIC_EMMA:-$HERE/../../upic-emma}
++if [ "$GPU" -eq 1 ]; then
++   EXE=${UPIC_EMMA:-$HERE/../../upic-emma-gpu}
++   if [ ! -x "$EXE" ]; then
++      echo "no GPU executable $EXE: build it at the top of the repository with"
++      echo "   make -f makefile-tp12-gpu   (tp12, single precision)"
++      echo "   make -f makefile-gpu        (double precision)"
++      exit 1
++   fi
++fi
++mkdir -p "$RUN"
++cd "$RUN"
++# the code reads ./input_deck and does not create its output folders
++cp "$DECK" input_deck
++mkdir -p results EMF e-CURRENT i-CURRENT
++LOG=upic-emma.log
++[ "$GPU" -eq 1 ] && LOG=upic-emma-gpu.log
++mpirun -np "$NP" "$EXE" > $LOG
++echo "done: output in $(pwd); plot with: python3 $HERE/plot_overdense.py $(pwd)"
+diff --git a/examples/laser-uniform-plasma/input_deck_laser_uniform_plasma b/examples/laser-uniform-plasma/input_deck_laser_uniform_plasma
+index baae89c..30b9d81 100644
+--- a/examples/laser-uniform-plasma/input_deck_laser_uniform_plasma
++++ b/examples/laser-uniform-plasma/input_deck_laser_uniform_plasma
+@@ -123,8 +123,9 @@
+ #            second cell (periodic in x).  It radiates in both
+ #            directions; the backward half is absorbed by the left PML.
+ # polardir : 0 -> E along z (for propdir = 1)
+-# shape    : 0 = plane wave (shape = 1, Gaussian, is not implemented:
+-#            nothing is launched)
++# shape    : 0 = plane wave (1 = Gaussian beam, focused at
++#            xfocal, yfocal with intensity FWHM FWHMs there; see the
++#            laser-overdense-slab example)
+ # tlaunch  : antenna switch-on time
+ # FWHMt    : TOTAL duration of the sin^2 envelope (the intensity FWHM
+ #            of the field envelope is FWHMt/2)
+diff --git a/examples/laser-uniform-plasma/input_deck_laser_wakefield b/examples/laser-uniform-plasma/input_deck_laser_wakefield
+index 091d1a8..29526b2 100644
+--- a/examples/laser-uniform-plasma/input_deck_laser_wakefield
++++ b/examples/laser-uniform-plasma/input_deck_laser_wakefield
+@@ -124,8 +124,9 @@
+ #            second cell (periodic in x).  It radiates in both
+ #            directions; the backward half is absorbed by the left PML.
+ # polardir : 0 -> E along z (for propdir = 1)
+-# shape    : 0 = plane wave (shape = 1, Gaussian, is not implemented:
+-#            nothing is launched)
++# shape    : 0 = plane wave (1 = Gaussian beam, focused at
++#            xfocal, yfocal with intensity FWHM FWHMs there; see the
++#            laser-overdense-slab example)
+ # tlaunch  : antenna switch-on time
+ # FWHMt    : TOTAL duration of the sin^2 envelope (the intensity FWHM
+ #            of the field envelope is FWHMt/2)
+diff --git a/makefile-gpu b/makefile-gpu
+index e16191e..9960065 100644
+--- a/makefile-gpu
++++ b/makefile-gpu
+@@ -156,7 +156,7 @@ $(OBJ_DIR)antenna.o : $(OBJ_DIR)upic-params.o
+ $(OBJ_DIR)input.o : $(OBJ_DIR)parser.o
+ $(OBJ_DIR)gpplib2.o : $(OBJ_DIR)gpulib2_c.o $(OBJ_DIR)mpplib2.o
+ $(OBJ_DIR)gpufield2_c.o : $(OBJ_DIR)gpulib2_c.o
+-$(OBJ_DIR)gpupml2.o : $(OBJ_DIR)gpplib2.o $(OBJ_DIR)gpufield2_c.o
++$(OBJ_DIR)gpupml2.o : $(OBJ_DIR)gpplib2.o $(OBJ_DIR)gpufield2_c.o $(OBJ_DIR)antenna.o
+ 
+ # CUDA
+ $(OBJ_DIR)%_cu.o : $(SRC_PATH_CU)%.cu $(CUHDRS) | $(OBJ_DIR)
+diff --git a/source/cuda/gpupml2.cu b/source/cuda/gpupml2.cu
+index 356a804..f3c82b2 100644
+--- a/source/cuda/gpupml2.cu
++++ b/source/cuda/gpupml2.cu
+@@ -10,6 +10,7 @@
+   gpu_updatefields              mpupdatefields         modmpfieldpml2
+   gpu_poynting                  UPDATE_POYNTING        diag
+   gpu_antenna_plane             LaunchPlaneAntenna_fst antenna
++  gpu_antenna_gauss             LaunchPlaneAntenna_fst, Gaussian beam
+ 
+   Grid positions are recomputed as x(i) = (i-1)*delta(1),
+   yp(j) = (j+noff-1)*delta(2), bit for bit the values of GRID, so the
+@@ -364,3 +365,43 @@ extern "C" void cgpu_antenna_plane(real_t *cu, real_t *bxyze, int propdir,
+               nxe,nyp);
+    GPU_CHECK("gpu_copyguard_x2");
+ }
++
++/*--------------------------------------------------------------------*/
++__global__ void gpu_antenna_gauss(real_t cu[], int ix, int dim1, int dim2,
++                                  real_t v1, real_t v2, real_t phase,
++                                  real_t amp, real_t w, real_t kc,
++                                  real_t gouy, real_t yfocal, real_t dly,
++                                  int noff, int nxe, int nyp) {
++/* Gaussian beam of LaunchPlaneAntenna_fst (shape 1, propdir 1):       */
++/* cu(dim1,ix,j) += v1*g, cu(dim2,ix,j) += v2*g, j = 1..nyp, with      */
++/* g = amp*exp(-(yy/w)**2)*sin(phase - kc*yy*yy + gouy),               */
++/* yy = yp(j) - yfocal                                                 */
++   int n = threadIdx.x + blockDim.x*blockIdx.x;
++   if (n < nyp) {
++      real_t yy = (real_t) (n+noff)*dly - yfocal;
++      real_t g = amp*exp(-(yy/w)*(yy/w))*sin(phase - kc*yy*yy + gouy);
++      long m = 3*(ix-1 + (long) nxe*n);
++      cu[m+dim1-1] += v1*g;
++      cu[m+dim2-1] += v2*g;
++   }
++}
++
++extern "C" void cgpu_antenna_gauss(real_t *cu, real_t *bxyze, int ix,
++                                   int dim1, int dim2, real_t v1, real_t v2,
++                                   real_t phase, real_t amp, real_t w,
++                                   real_t kc, real_t gouy, real_t yfocal,
++                                   real_t dly, int noff, int nx, int nxe,
++                                   int nyp) {
++/* Gaussian laser antenna, then copy of the guard columns nx+1, nx+2   */
++/* of cu and bxyze from column 1                                      */
++   GPU_LAUNCH(gpu_antenna_gauss,grid_n(nyp),dim3(nblock_size),0)(cu,ix,
++              dim1,dim2,v1,v2,phase,amp,w,kc,gouy,yfocal,dly,noff,nxe,
++              nyp);
++   GPU_CHECK("gpu_antenna_gauss");
++   long n = 3L*nyp;
++   GPU_LAUNCH(gpu_copyguard_x2,grid_n(n),dim3(nblock_size),0)(cu,3,nx,nxe,
++              nyp);
++   GPU_LAUNCH(gpu_copyguard_x2,grid_n(n),dim3(nblock_size),0)(bxyze,3,nx,
++              nxe,nyp);
++   GPU_CHECK("gpu_copyguard_x2");
++}
+diff --git a/source/f90/antenna.f90 b/source/f90/antenna.f90
+index 7054d36..b54a6b8 100644
+--- a/source/f90/antenna.f90
++++ b/source/f90/antenna.f90
+@@ -15,8 +15,9 @@ module antenna
+ !
+ 	!> @brief Adds the laser antenna source for the current time step.
+ 	!>
+-	!> @details Dispatches on shape: 0 calls LaunchPlaneAntenna_fst (plane wave); the
+-	!> Gaussian antenna is not implemented, so shape = 1 launches nothing.  The main
++	!> @details Dispatches on shape: 0 calls LaunchPlaneAntenna_fst for a plane wave,
++	!> 1 for a Gaussian beam (propdir 1) focused at (xfocal, yfocal) with intensity
++	!> FWHM FWHMs there (see GaussBeamAtAntenna); other values launch nothing.  The main
+ 	!> program passes the total current density cutot as fxyze, so the antenna is a
+ 	!> current source.
+ 	!>
+@@ -38,10 +39,9 @@ module antenna
+ 	!>        E along z for propdir = 1)
+ 	!> @param[in] tlaunch time at which the antenna is switched on
+ 	!> @param[in] FWHMt total duration of the sin^2 temporal envelope of the antenna
+-	!> @param[in] FWHMs spot size (FWHM) at focus for a Gaussian beam (not used by
+-	!>        the plane-wave antenna)
+-	!> @param[in] xfocal x position of the focus (Gaussian beam, not used)
+-	!> @param[in] yfocal y position of the focus (Gaussian beam, not used)
++	!> @param[in] FWHMs intensity FWHM of the Gaussian beam at focus (shape 1)
++	!> @param[in] xfocal x position of the focus (waist) of the Gaussian beam
++	!> @param[in] yfocal y position of the focus (beam axis) of the Gaussian beam
+ 	!> @param[in] omega0 laser angular frequency
+ 	!> @param[in] a0 normalized peak vector potential of the laser
+ 	!> @param[in] BCx field boundary condition in x: 1 = periodic, 0 = absorbing
+@@ -57,8 +57,8 @@ module antenna
+ 	!>        cells
+ 	!> @param[in] ntime current time step number (not used)
+ 	!> @param[in] propdir propagation direction of the laser: 1 = x, 2 = y
+-	!> @param[in] shape laser transverse shape: 0 = plane wave, 1 = Gaussian (not
+-	!>        implemented)
++	!> @param[in] shape laser transverse shape: 0 = plane wave, 1 = Gaussian beam
++	!>        (propdir 1)
+ 	!> @param[in,out] laserpulse set to .false. once phtime \>= tlaunch + 2*FWHMt
+ 	subroutine LaunchLaser(fxyze,bxyze,wl,x,yp,affp,delta,ci,dt,phtime,L_PML,theta,polardir,tlaunch,FWHMt,&
+ 	                      FWHMs,xfocal,yfocal,omega0,a0,BCx,BCy,nx,nyp,nxe,nypmx,ntime,propdir,shape,laserpulse)
+@@ -83,11 +83,12 @@ module antenna
+ 		!ntlas = 1
+ 		!ifant = ntime - ntlas*(ntime/ntlas) ! use antenna every ntlas steps
+ 		!if (ifant == 0) then
+-			if (shape == 0) then 
+-! plane antenna
++			if ((shape == 0) .or. (shape == 1)) then 
++! plane antenna (shape 0) or Gaussian beam (shape 1, propdir 1)
+ 				call LaunchPlaneAntenna_fst(fxyze,bxyze,wl,x,yp,affp,delta,polardir,tlaunch,&
+ 				                        FWHMt,omega0,a0,ci,dt,phtime,L_PML,&
+-				                        ntime,propdir,BCx,BCy,nx,nyp,nxe,nypmx,laserpulse)
++				                        ntime,propdir,BCx,BCy,nx,nyp,nxe,nypmx,laserpulse,&
++				                        shape,FWHMs,xfocal,yfocal)
+ 			else 
+ ! Gaussian antenna
+ 				! call LaunchGaussianAntenna(fxyze,bxyze,x,yp,delta,polardir,tlaunch,&
+@@ -310,6 +311,10 @@ module antenna
+ 	!> @param[in] nypmx maximum size of the particle partition in y, including guard
+ 	!>        cells
+ 	!> @param[in,out] laserpulse set to .false. once phtime \>= tlaunch + 2*FWHMt
++	!> @param[in] shape optional: 1 = Gaussian beam (propdir 1), otherwise plane wave
++	!> @param[in] FWHMs optional: intensity FWHM of the Gaussian beam at focus
++	!> @param[in] xfocal optional: x position of the focus of the Gaussian beam
++	!> @param[in] yfocal optional: y position of the focus (beam axis)
+ 	!>
+ 	!> @note The current amplitude is 2*a0*omega0/(delta(1)*affp): the field solver
+ 	!> multiplies the current by affp and a sheet one cell thick radiates
+@@ -320,8 +325,11 @@ module antenna
+ 	!> circular polarization.
+ 	subroutine LaunchPlaneAntenna_fst(fxyze,bxyze,wl,x,yp,affp,delta,polardir,tlaunch,&
+ 				                  FWHMt,omega0,a0,ci,dt,phtime,L_PML,&
+-				                  ntime,propdir,BCx,BCy,nx,nyp,nxe,nypmx,laserpulse)
++				                  ntime,propdir,BCx,BCy,nx,nyp,nxe,nypmx,laserpulse,&
++				                  shape,FWHMs,xfocal,yfocal)
+ 		implicit none
++		integer, intent(in), optional               :: shape
++		real, intent(in), optional                  :: FWHMs, xfocal, yfocal
+ 		integer,intent(in)                          :: BCx, BCy, nx, nyp, nxe, nypmx
+ 		integer, intent(in)                         :: ntime, propdir
+ 		real, intent(in)                            :: polardir
+@@ -341,6 +349,8 @@ module antenna
+ 		integer  :: ix, iy
+ 		real     :: phase, cos_phase,sin_phase
+                 real     :: env
++		logical  :: gauss
++		real     :: gamp, gw, gkc, ggouy, yy, gsin
+ !
+ 	    k0 = omega0 * ci
+ 	    omega = sin(omega0*dt)/dt
+@@ -368,11 +378,26 @@ module antenna
+ 			dim2 = 3
+ 			dim3 = 1
+ 		    a = 2.0 * a0 * omega0 / (delta(1) * affp)
++		    gauss = .false.
++		    if (present(shape)) gauss = (shape == 1)
++		    if (gauss) then
++! Gaussian beam: amplitude and phase of each row at the antenna, which
++! is at x = (ix-1)*delta(1), a distance x - xfocal from the focus
++		    	call GaussBeamAtAntenna(omega0*ci,FWHMs,real(ix-1)*delta(1)-xfocal,&
++		    	                        gamp,gw,gkc,ggouy)
++		    	do jj = 1,nyp
++		    		yy = yp(jj) - yfocal
++		    		gsin = gamp * exp(-(yy/gw)**2) * sin(phase - gkc*yy*yy + ggouy)
++		    		fxyze(dim1,ix,jj) = fxyze(dim1,ix,jj) + env * a * alpha * gsin
++		    		fxyze(dim2,ix,jj) = fxyze(dim2,ix,jj) + env * a * beta  * gsin
++		    	end do
++		    else
+ 		    do jj = 1,nyp
+ 		    	fxyze(dim1,ix,jj) =    fxyze(dim1,ix,jj) + env * a * alpha * sin_phase
+ 			fxyze(dim2,ix,jj) =    fxyze(dim2,ix,jj) + env * a * beta  * sin_phase 
+ 			! fxyze(dim3,ii,jj) =   0.
+ 		    end do
++		    end if
+ 		else if (propdir == 2) then
+ 			if (BCy == 0) then
+ 				
+@@ -502,4 +527,37 @@ module antenna
+ ! 		endif
+ ! 	end subroutine LaunchGaussianAntenna
+ 	
++	!> @brief Parameters of a 2D Gaussian beam at the antenna (paraxial).
++	!> @details The beam has its waist at x = xfocal, y = yfocal, with an
++	!> intensity FWHM there of FWHMs, so the field 1/e half width is
++	!> w0 = FWHMs/sqrt(2 ln 2) and the Rayleigh length zR = k0 w0**2/2.  At a
++	!> distance z = x_antenna - xfocal (negative: the focus is downstream)
++	!> the antenna drives row y with amplitude
++	!> amp*exp(-((y-yfocal)/w)**2) and phase omega0*t - kc*(y-yfocal)**2 + gouy,
++	!> where w = w0*sqrt(1+(z/zR)**2), amp = sqrt(w0/w) (2D), kc = k0/(2R),
++	!> R = z*(1+(zR/z)**2) (kc = 0 at the waist) and gouy = atan(z/zR)/2.
++	!> @param[in] k0 vacuum wave number, omega0/c
++	!> @param[in] FWHMs intensity FWHM of the spot at focus
++	!> @param[in] z antenna position minus focal position
++	!> @param[out] amp amplitude factor sqrt(w0/w)
++	!> @param[out] w field 1/e half width at the antenna
++	!> @param[out] kc curvature coefficient k0/(2R)
++	!> @param[out] gouy Gouy phase, atan(z/zR)/2
++	subroutine GaussBeamAtAntenna(k0,FWHMs,z,amp,w,kc,gouy)
++		implicit none
++		real, intent(in)  :: k0, FWHMs, z
++		real, intent(out) :: amp, w, kc, gouy
++		real :: w0, zr
++		w0 = FWHMs/sqrt(2.*log(2.))
++		zr = 0.5*k0*w0*w0
++		w = w0*sqrt(1. + (z/zr)**2)
++		amp = sqrt(w0/w)
++		if (z == 0.) then
++			kc = 0.
++		else
++			kc = 0.5*k0/(z*(1. + (zr/z)**2))
++		end if
++		gouy = 0.5*atan(z/zr)
++	end subroutine GaussBeamAtAntenna
++
+ end module
+diff --git a/source/f90/gpupml2.f90 b/source/f90/gpupml2.f90
+index cab2541..15c5685 100644
+--- a/source/f90/gpupml2.f90
++++ b/source/f90/gpupml2.f90
+@@ -19,6 +19,7 @@
+       public :: GPU_MPMAXWEL2_INIT, GPU_UPDATE_POYNTING, GPU_LAUNCHLASER
+       public :: cgpu_pml_init, cgpu_updatefields, cgpu_dumppml
+       public :: cgpu_pml_energy, cgpu_poynting, cgpu_antenna_plane
++      public :: cgpu_antenna_gauss
+       public :: g_vpml_exyz, g_vpml_bxyz, g_vpml_ecorr, g_vpml_bcorr
+ !
+       interface
+@@ -73,6 +74,15 @@
+          integer(c_int), value :: nyp
+          real(gp), value :: v1, v2
+          end subroutine
++!
++         subroutine cgpu_antenna_gauss(cu,bxyze,ix,dim1,dim2,v1,v2,phase,&
++     &amp,w,kc,gouy,yfocal,dly,noff,nx,nxe,nyp)                          &
++     &bind(C,name='cgpu_antenna_gauss')
++         import :: c_ptr, c_int, gp
++         type(c_ptr), value :: cu, bxyze
++         integer(c_int), value :: ix, dim1, dim2, noff, nx, nxe, nyp
++         real(gp), value :: v1, v2, phase, amp, w, kc, gouy, yfocal, dly
++         end subroutine
+       end interface
+ !
+ ! geometry, set by GPU_PML_SETUP
+@@ -380,14 +390,20 @@
+       end subroutine
+ !
+ !-----------------------------------------------------------------------
+-      !> @brief GPU version of LaunchLaser (plane wave antenna, shape = 0):
+-      !> adds the antenna current sheet to the current g_cu.
+-      !> @details Same arithmetic as LaunchPlaneAntenna_fst.  For propdir = 2
++      !> @brief GPU version of LaunchLaser (plane wave, shape = 0, or Gaussian
++      !> beam, shape = 1): adds the antenna current sheet to the current g_cu.
++      !> @details Same arithmetic as LaunchPlaneAntenna_fst; for shape = 1 the
++      !> rows get the amplitude and phase of GaussBeamAtAntenna (beam focused at
++      !> xfocal, yfocal with intensity FWHM FWHMs; noff = first global row of
++      !> this partition, for the y positions).  For propdir = 2
+       !> the CPU routine uses an uninitialized phase phi; phi = 0 is used here.
+       subroutine GPU_LAUNCHLASER(g_cu,g_bxyze,wl,affp,delta,ci,dt,phtime,&
+      &L_PML,polardir,tlaunch,FWHMt,omega0,a0,BCx,BCy,nx,nyp,nxe,propdir,&
+-     &shape,laserpulse)
++     &shape,laserpulse,FWHMs,xfocal,yfocal,noff)
++      use antenna, only: GaussBeamAtAntenna
+       implicit none
++      real, intent(in) :: FWHMs, xfocal, yfocal
++      integer, intent(in) :: noff
+       type(c_ptr), intent(in) :: g_cu, g_bxyze
+       real, intent(inout) :: wl
+       real, intent(in) :: affp, ci, dt, phtime, L_PML, polardir, tlaunch
+@@ -398,7 +414,8 @@
+ ! local data
+       integer :: ix, iy, dim1, dim2
+       real :: a, alpha, beta, phase, env, sin_phase, phi
+-      if (shape /= 0) return
++      real :: gamp, gw, gkc, ggouy
++      if ((shape /= 0) .and. (shape /= 1)) return
+       alpha = sqrt(abs(polardir))
+       beta  = sqrt(1. - abs(polardir))
+       phase = omega0*(phtime-tlaunch)
+@@ -418,8 +435,17 @@
+          dim1 = 2
+          dim2 = 3
+          a = 2.0 * a0 * omega0 / (delta(1) * affp)
++         if (shape == 1) then
++! Gaussian beam: rows get amplitude and phase of GaussBeamAtAntenna
++            call GaussBeamAtAntenna(omega0*ci,FWHMs,real(ix-1)*delta(1)- &
++     &xfocal,gamp,gw,gkc,ggouy)
++            call cgpu_antenna_gauss(g_cu,g_bxyze,ix,dim1,dim2,           &
++     &env*a*alpha,env*a*beta,phase,gamp,gw,gkc,ggouy,yfocal,delta(2),   &
++     &noff,nx,nxe,nyp)
++         else
+          call cgpu_antenna_plane(g_cu,g_bxyze,1,ix,iy,dim1,dim2,         &
+      &env*a*alpha*sin_phase,env*a*beta*sin_phase,nx,nxe,nyp)
++         end if
+       else if (propdir == 2) then
+          if (BCy == 0) then
+             iy = L_PML/delta(2)+1
+diff --git a/source/f90/input.f90 b/source/f90/input.f90
+index 923593c..0aaf19e 100644
+--- a/source/f90/input.f90
++++ b/source/f90/input.f90
+@@ -75,13 +75,14 @@ module input
+ 		real, public             :: theta
+                 !> \#polardir: polarization, 0 = linear with E along z for propdir = 1.
+                 real, public             :: polardir
+-		!> \#shape: 0 = plane wave (1 = Gaussian is not implemented).
++		!> \#shape: 0 = plane wave, 1 = Gaussian beam (propdir 1: propagation along x).
+ 		integer, public          :: shape
+ 		!> \#tlaunch: antenna switch-on time.
+ 		real, public             :: tlaunch
+-		!> \#FWHMt: total duration of the sin^2 envelope; \#FWHMs: Gaussian spot size (not used).
++		!> \#FWHMt: total duration of the sin^2 envelope; \#FWHMs: intensity FWHM of the
++		!> Gaussian beam at focus (shape 1).
+ 		real, public             :: FWHMt, FWHMs
+-		!> \#xfocal, \#yfocal: focus position (Gaussian beam, not used).
++		!> \#xfocal, \#yfocal: focus (waist) position of the Gaussian beam (shape 1).
+ 		real, public             :: xfocal, yfocal
+ 		!> \#omega0: laser frequency; \#a0: normalized peak vector potential.
+ 		real, public             :: omega0, a0
+diff --git a/source/f90/upic-emma-gpu.f90 b/source/f90/upic-emma-gpu.f90
+index 85c0bcf..fbc69d6 100644
+--- a/source/f90/upic-emma-gpu.f90
++++ b/source/f90/upic-emma-gpu.f90
+@@ -969,7 +969,7 @@
+       if ((phtime >= tlaunch) .and. laserpulse) then
+          call GPU_LAUNCHLASER(g_cutot,g_bxyze,wl,affp,delta,ci,dt,phtime,&
+      &L_PML,polardir,tlaunch,FWHMt,omega0,a0,BCx,BCy,nx,nyp,nxe,propdir,&
+-     &shape,laserpulse)
++     &shape,laserpulse,FWHMs,xfocal,yfocal,noff)
+       end if
+ !
+ ! transform charge and current to fourier space
+diff --git a/source/test/test_gpu.f90 b/source/test/test_gpu.f90
+index 95e7ac8..a337ef2 100644
+--- a/source/test/test_gpu.f90
++++ b/source/test/test_gpu.f90
+@@ -64,7 +64,8 @@
+       integer :: bcx, bcy, scheme, nstep, it
+       real :: lpml, ncond, dtp, wesx, wesy, wfp, wmp, wfd, wmd
+       real :: wfp2, wmp2, wfd2, wmd2, wpe, wpex, wpey, wpe2, wpex2, wpey2
+-      real :: wl, phtime
++      real :: wl, phtime, xf, yf
++      integer :: ishape
+       logical :: lp, lp2
+       type(c_ptr) :: g_ex, g_bx, g_px
+ !
+@@ -566,22 +567,36 @@
+       call check_s('UPDATE_POYNTING escaping energy y',wpey,wpey2)
+       enddo
+ !
+-! laser antenna (plane wave along x)
++! laser antenna along x: plane wave (shape 0) and Gaussian beam (shape 1,
++! focus 3 units beyond the antenna, off-axis to test the y profile)
++      do ishape = 0, 1
+       do bcx = 0, 1
+       call random_number(f); call random_number(fb)
+       call gpu_copyin(g_ex,f,nbr(ndim*nxe*nypmx))
+       call gpu_copyin(g_bx,fb,nbr(ndim*nxe*nypmx))
+       wl = 1.0; lp = .true.; lp2 = .true.; phtime = 3.3
++      xf = 5.0; yf = 5.0
++      if (ishape==1) then
++         xf = real(int(4.0/delta(1))+4)*delta(1) + 3.0
++         if (bcx==1) xf = delta(1) + 3.0
++         yf = 0.4*real(ny)*delta(2)
++      endif
+       call LaunchLaser(f,fb,wl,x,yp,affp,delta,ci,dt,phtime,4.0,0.0,0.3,&
+-     &1.0,5.0,10.0,5.0,5.0,2.0,0.5,bcx,1,nx,nyp,nxe,nypmx,7,1,0,lp)
++     &1.0,5.0,10.0,xf,yf,2.0,0.5,bcx,1,nx,nyp,nxe,nypmx,7,1,ishape,lp)
+       call GPU_LAUNCHLASER(g_ex,g_bx,wl,affp,delta,ci,dt,phtime,4.0,0.3,&
+-     &1.0,5.0,2.0,0.5,bcx,1,nx,nyp,nxe,1,0,lp2)
++     &1.0,5.0,2.0,0.5,bcx,1,nx,nyp,nxe,1,ishape,lp2,10.0,xf,yf,noff)
+       call gpu_copyout(f2,g_ex,nbr(ndim*nxe*nypmx))
+-      call check_r3('LaunchLaser current',f(:,:,1:nyp),f2(:,:,1:nyp))
++      if (ishape==0) then
++         call check_r3('LaunchLaser current',f(:,:,1:nyp),f2(:,:,1:nyp))
++      else
++         call check_r3('LaunchLaser Gaussian current',f(:,:,1:nyp),     &
++     &f2(:,:,1:nyp))
++      endif
+       call gpu_copyout(f2,g_bx,nbr(ndim*nxe*nypmx))
+       call check_r3('LaunchLaser B guard cells',fb(:,:,1:nyp),          &
+      &f2(:,:,1:nyp))
+       enddo
++      enddo
+ !
+       call test_summary()
+       call PPEXIT()
+-- 
+2.43.0
+

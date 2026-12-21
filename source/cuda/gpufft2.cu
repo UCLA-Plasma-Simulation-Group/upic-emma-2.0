@@ -14,8 +14,8 @@
               (nx/2,ny/2).
 
   The algorithm is the CPU one with the butterflies done by cuFFT
-  (FFTW in the CPU emulation) as in the skeleton routines
-  gpupfft2rrcux/gpupfft2rrcuy (gpupfft2.cu):
+  (FFTW in the CPU emulation) as in the
+  skeleton routines gpupfft2rrcux/gpupfft2rrcuy (gpupfft2.cu):
     forward: real FFT in x of each row, x-Nyquist packed into the
              imaginary part of kx = 0, transpose (on the GPU, or with
              PPNTPOSE through the host for nvp > 1), complex FFT in y,
@@ -29,10 +29,34 @@
      the host buffers and PPNTPOSE          (nvp > 1).
 ---------------------------------------------------------------------*/
 #include "gpu_compat.h"
-#ifdef __CUDACC__
+#ifdef GPU_CUFFT
 #include <cufft.h>
+#ifdef GPU_SINGLE
+#define FFT_R2C CUFFT_R2C
+#define FFT_C2R CUFFT_C2R
+#define FFT_C2C CUFFT_C2C
+typedef cufftReal fft_real;
+typedef cufftComplex fft_cplx;
+#define fftExecR2C cufftExecR2C
+#define fftExecC2R cufftExecC2R
+#define fftExecC2C cufftExecC2C
+#else
+#define FFT_R2C CUFFT_D2Z
+#define FFT_C2R CUFFT_Z2D
+#define FFT_C2C CUFFT_Z2Z
+typedef cufftDoubleReal fft_real;
+typedef cufftDoubleComplex fft_cplx;
+#define fftExecR2C cufftExecD2Z
+#define fftExecC2R cufftExecZ2D
+#define fftExecC2C cufftExecZ2Z
+#endif
 #else
 #include <fftw3.h>
+#ifdef GPU_SINGLE
+#define FFTW(name) fftwf_##name
+#else
+#define FFTW(name) fftw_##name
+#endif
 #endif
 
 extern "C" void gpu_malloc(void **g, long nbytes, int *irc);
@@ -42,7 +66,7 @@ static int fnx = 0, fny = 0, fnxh = 0, fnyh = 0, fkxp = 0, fkyp = 0;
 static int fnxvh = 0, fnyv = 0, fks = 0, fkxpp = 0, fkypp = 0;
 
 /* work arrays on the device */
-static double *g_wr = 0;     /* real rows  (nx, ndim*kyp)            */
+static real_t *g_wr = 0;     /* real rows  (nx, ndim*kyp)            */
 static cplx *g_wx = 0;       /* x spectra (nxh+1, ndim*kyp)          */
 static cplx *g_h = 0;        /* x transformed (ndim,nxvh,kyp)        */
 static cplx *g_wy = 0;       /* y columns (ny, ndim*kxp)             */
@@ -50,10 +74,10 @@ static cplx *g_g2 = 0;       /* inverse y transformed (ndim,nyv,kxp) */
 
 /* FFT plans, one per number of components ndim = 1..fndmax */
 #define MAXND 4
-#ifdef __CUDACC__
+#ifdef GPU_CUFFT
 static cufftHandle px_f[MAXND+1], px_b[MAXND+1], py[MAXND+1];
 #else
-static fftw_plan px_f[MAXND+1], px_b[MAXND+1], py_f[MAXND+1],
+static FFTW(plan) px_f[MAXND+1], px_b[MAXND+1], py_f[MAXND+1],
                  py_b[MAXND+1];
 #endif
 static int planned[MAXND+1];
@@ -62,36 +86,36 @@ static void make_plans(int nd) {
    if (planned[nd]) return;
    int bx = nd*fkyp;
    int by = nd*fkxp;
-#ifdef __CUDACC__
+#ifdef GPU_CUFFT
    int n1[1];
    n1[0] = fnx;
-   if (cufftPlanMany(&px_f[nd],1,n1,NULL,1,fnx,NULL,1,fnxh+1,CUFFT_D2Z,
+   if (cufftPlanMany(&px_f[nd],1,n1,NULL,1,fnx,NULL,1,fnxh+1,FFT_R2C,
                      bx) != CUFFT_SUCCESS) {
       printf("cufftPlanMany D2Z failed\n"); exit(1);
    }
-   if (cufftPlanMany(&px_b[nd],1,n1,NULL,1,fnxh+1,NULL,1,fnx,CUFFT_Z2D,
+   if (cufftPlanMany(&px_b[nd],1,n1,NULL,1,fnxh+1,NULL,1,fnx,FFT_C2R,
                      bx) != CUFFT_SUCCESS) {
       printf("cufftPlanMany Z2D failed\n"); exit(1);
    }
    n1[0] = fny;
-   if (cufftPlanMany(&py[nd],1,n1,NULL,1,fny,NULL,1,fny,CUFFT_Z2Z,
+   if (cufftPlanMany(&py[nd],1,n1,NULL,1,fny,NULL,1,fny,FFT_C2C,
                      by) != CUFFT_SUCCESS) {
       printf("cufftPlanMany Z2Z failed\n"); exit(1);
    }
 #else
    int n1[1];
    n1[0] = fnx;
-   px_f[nd] = fftw_plan_many_dft_r2c(1,n1,bx,g_wr,NULL,1,fnx,
-              (fftw_complex *) g_wx,NULL,1,fnxh+1,
+   px_f[nd] = FFTW(plan_many_dft_r2c)(1,n1,bx,g_wr,NULL,1,fnx,
+              (FFTW(complex) *) g_wx,NULL,1,fnxh+1,
               FFTW_ESTIMATE|FFTW_UNALIGNED);
-   px_b[nd] = fftw_plan_many_dft_c2r(1,n1,bx,(fftw_complex *) g_wx,NULL,
+   px_b[nd] = FFTW(plan_many_dft_c2r)(1,n1,bx,(FFTW(complex) *) g_wx,NULL,
               1,fnxh+1,g_wr,NULL,1,fnx,FFTW_ESTIMATE|FFTW_UNALIGNED);
    n1[0] = fny;
-   py_f[nd] = fftw_plan_many_dft(1,n1,by,(fftw_complex *) g_wy,NULL,1,
-              fny,(fftw_complex *) g_wy,NULL,1,fny,FFTW_FORWARD,
+   py_f[nd] = FFTW(plan_many_dft)(1,n1,by,(FFTW(complex) *) g_wy,NULL,1,
+              fny,(FFTW(complex) *) g_wy,NULL,1,fny,FFTW_FORWARD,
               FFTW_ESTIMATE|FFTW_UNALIGNED);
-   py_b[nd] = fftw_plan_many_dft(1,n1,by,(fftw_complex *) g_wy,NULL,1,
-              fny,(fftw_complex *) g_wy,NULL,1,fny,FFTW_BACKWARD,
+   py_b[nd] = FFTW(plan_many_dft)(1,n1,by,(FFTW(complex) *) g_wy,NULL,1,
+              fny,(FFTW(complex) *) g_wy,NULL,1,fny,FFTW_BACKWARD,
               FFTW_ESTIMATE|FFTW_UNALIGNED);
 #endif
    planned[nd] = 1;
@@ -120,7 +144,7 @@ extern "C" void gpufft2_init(int indx, int indy, int kstrt, int nvp,
    if (ndmax > MAXND) ndmax = MAXND;
 
    n = (long) fnx*ndmax*kyp;
-   gpu_malloc((void **) &g_wr,n*sizeof(double),irc);
+   gpu_malloc((void **) &g_wr,n*sizeof(real_t),irc);
    n = (long) (fnxh+1)*ndmax*kyp;
    gpu_malloc((void **) &g_wx,n*sizeof(cplx),irc);
    n = (long) ndmax*nxvh*kyp;
@@ -138,7 +162,7 @@ extern "C" void *gpufft2_hbuf() { return (void *) g_h; }
 extern "C" void *gpufft2_g2buf() { return (void *) g_g2; }
 
 /*--------------------------------------------------------------------*/
-__global__ void fft_gather_rows(const double f[], double wr[], int nx,
+__global__ void fft_gather_rows(const real_t f[], real_t wr[], int nx,
                                 int nxe, int ndim, int kypp) {
 /* wr(x,c,r) = f(c,x,r) */
    long n = threadIdx.x + (long) blockDim.x*blockIdx.x;
@@ -153,7 +177,7 @@ __global__ void fft_gather_rows(const double f[], double wr[], int nx,
    }
 }
 
-__global__ void fft_scatter_rows(double f[], const double wr[], int nx,
+__global__ void fft_scatter_rows(real_t f[], const real_t wr[], int nx,
                                  int nxe, int ndim, int kypp) {
 /* f(c,x,r) = wr(x,c,r), x < nx; guard columns are not touched */
    long n = threadIdx.x + (long) blockDim.x*blockIdx.x;
@@ -169,7 +193,7 @@ __global__ void fft_scatter_rows(double f[], const double wr[], int nx,
 }
 
 __global__ void fft_pack_x(const cplx wx[], cplx h[], int nxh, int nxvh,
-                           int ndim, int kypp, double ani) {
+                           int ndim, int kypp, real_t ani) {
 /* h(c,kx,r) = ani*wx(kx,c,r), kx = 0..nxh-1, with the real x-Nyquist */
 /* mode stored in the imaginary part of kx = 0                        */
    long n = threadIdx.x + (long) blockDim.x*blockIdx.x;
@@ -202,10 +226,10 @@ __global__ void fft_unpack_x(cplx wx[], const cplx h[], int nxh,
       int r = m/ndim;
       cplx z;
       if (kx==0) {
-         z = cmplx(h[c+ndim*(long)nxvh*r].re,0.0);
+         z = cmplx(h[c+ndim*(long)nxvh*r].re,RL(0.0));
       }
       else if (kx==nxh) {
-         z = cmplx(h[c+ndim*(long)nxvh*r].im,0.0);
+         z = cmplx(h[c+ndim*(long)nxvh*r].im,RL(0.0));
       }
       else {
          z = h[c+ndim*(kx+(long)nxvh*r)];
@@ -284,8 +308,8 @@ __global__ void fft_unscramble(cplx g[], int ny, int nyh, int ndim) {
       int ny2 = ny + 2;
       cplx s = g[c+ndim*(ny2-k-1)];
       cplx gk = g[c+ndim*(k-1)];
-      g[c+ndim*(ny2-k-1)] = 0.5*cmplx(aimag(gk + s),real(gk - s));
-      g[c+ndim*(k-1)] = 0.5*cmplx(real(gk + s),aimag(gk - s));
+      g[c+ndim*(ny2-k-1)] = RL(0.5)*cmplx(aimag(gk + s),real(gk - s));
+      g[c+ndim*(k-1)] = RL(0.5)*cmplx(real(gk + s),aimag(gk - s));
    }
 }
 
@@ -313,32 +337,32 @@ static dim3 grid_for(long n) {
 }
 
 /*--------------------------------------------------------------------*/
-extern "C" void gpufft2_xfwd(const double *f, int ndim, int nxe) {
+extern "C" void gpufft2_xfwd(const real_t *f, int ndim, int nxe) {
 /* forward x transform of f(ndim,nxe,kyp) into the buffer h           */
    long n;
-   double ani;
+   real_t ani;
    if (fkypp <= 0) return;
    make_plans(ndim);
    n = (long) fnx*ndim*fkypp;
    GPU_LAUNCH(fft_gather_rows,grid_for(n),dim3(nblock_size),0)(f,g_wr,
               fnx,nxe,ndim,fkypp);
    GPU_CHECK("fft_gather_rows");
-#ifdef __CUDACC__
-   if (cufftExecD2Z(px_f[ndim],(cufftDoubleReal *) g_wr,
-                    (cufftDoubleComplex *) g_wx) != CUFFT_SUCCESS) {
+#ifdef GPU_CUFFT
+   if (fftExecR2C(px_f[ndim],(fft_real *) g_wr,
+                    (fft_cplx *) g_wx) != CUFFT_SUCCESS) {
       printf("cufftExecD2Z failed\n"); exit(1);
    }
 #else
-   fftw_execute_dft_r2c(px_f[ndim],g_wr,(fftw_complex *) g_wx);
+   FFTW(execute_dft_r2c)(px_f[ndim],g_wr,(FFTW(complex) *) g_wx);
 #endif
-   ani = 1.0/((double) fnx*(double) fny);
+   ani = (real_t) (RL(1.0)/((double) fnx*(double) fny));
    n = (long) fnxh*ndim*fkypp;
    GPU_LAUNCH(fft_pack_x,grid_for(n),dim3(nblock_size),0)(g_wx,g_h,fnxh,
               fnxvh,ndim,fkypp,ani);
    GPU_CHECK("fft_pack_x");
 }
 
-extern "C" void gpufft2_xinv(double *f, int ndim, int nxe) {
+extern "C" void gpufft2_xinv(real_t *f, int ndim, int nxe) {
 /* inverse x transform of the buffer h into f(ndim,nxe,kyp)           */
    long n;
    if (fkypp <= 0) return;
@@ -347,13 +371,13 @@ extern "C" void gpufft2_xinv(double *f, int ndim, int nxe) {
    GPU_LAUNCH(fft_unpack_x,grid_for(n),dim3(nblock_size),0)(g_wx,g_h,
               fnxh,fnxvh,ndim,fkypp);
    GPU_CHECK("fft_unpack_x");
-#ifdef __CUDACC__
-   if (cufftExecZ2D(px_b[ndim],(cufftDoubleComplex *) g_wx,
-                    (cufftDoubleReal *) g_wr) != CUFFT_SUCCESS) {
+#ifdef GPU_CUFFT
+   if (fftExecC2R(px_b[ndim],(fft_cplx *) g_wx,
+                    (fft_real *) g_wr) != CUFFT_SUCCESS) {
       printf("cufftExecZ2D failed\n"); exit(1);
    }
 #else
-   fftw_execute_dft_c2r(px_b[ndim],(fftw_complex *) g_wx,g_wr);
+   FFTW(execute_dft_c2r)(px_b[ndim],(FFTW(complex) *) g_wx,g_wr);
 #endif
    n = (long) fnx*ndim*fkypp;
    GPU_LAUNCH(fft_scatter_rows,grid_for(n),dim3(nblock_size),0)(f,g_wr,
@@ -370,15 +394,15 @@ extern "C" void gpufft2_yfwd(cplx *g, int ndim) {
    GPU_LAUNCH(fft_gather_cols,grid_for(n),dim3(nblock_size),0)(g,g_wy,
               fny,fnyv,ndim,fkxpp);
    GPU_CHECK("fft_gather_cols");
-#ifdef __CUDACC__
-   if (cufftExecZ2Z(py[ndim],(cufftDoubleComplex *) g_wy,
-                    (cufftDoubleComplex *) g_wy,CUFFT_FORWARD)
+#ifdef GPU_CUFFT
+   if (fftExecC2C(py[ndim],(fft_cplx *) g_wy,
+                    (fft_cplx *) g_wy,CUFFT_FORWARD)
        != CUFFT_SUCCESS) {
       printf("cufftExecZ2Z failed\n"); exit(1);
    }
 #else
 /* the plan covers all kxp columns; unused ones are ignored */
-   fftw_execute_dft(py_f[ndim],(fftw_complex *) g_wy,(fftw_complex *) g_wy);
+   FFTW(execute_dft)(py_f[ndim],(FFTW(complex) *) g_wy,(FFTW(complex) *) g_wy);
 #endif
    GPU_LAUNCH(fft_scatter_cols,grid_for(n),dim3(nblock_size),0)(g,g_wy,
               fny,fnyv,ndim,fkxpp);
@@ -411,15 +435,15 @@ extern "C" void gpufft2_yinv(const cplx *g, int ndim) {
          GPU_CHECK("fft_rescramble");
       }
    }
-#ifdef __CUDACC__
-   if (cufftExecZ2Z(py[ndim],(cufftDoubleComplex *) g_wy,
-                    (cufftDoubleComplex *) g_wy,CUFFT_INVERSE)
+#ifdef GPU_CUFFT
+   if (fftExecC2C(py[ndim],(fft_cplx *) g_wy,
+                    (fft_cplx *) g_wy,CUFFT_INVERSE)
        != CUFFT_SUCCESS) {
       printf("cufftExecZ2Z failed\n"); exit(1);
    }
 #else
 /* the plan covers all kxp columns; unused ones are ignored */
-   fftw_execute_dft(py_b[ndim],(fftw_complex *) g_wy,(fftw_complex *) g_wy);
+   FFTW(execute_dft)(py_b[ndim],(FFTW(complex) *) g_wy,(FFTW(complex) *) g_wy);
 #endif
    GPU_LAUNCH(fft_scatter_cols,grid_for(n),dim3(nblock_size),0)(g_g2,g_wy,
               fny,fnyv,ndim,fkxpp);

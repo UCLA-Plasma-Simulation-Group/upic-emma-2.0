@@ -7,20 +7,22 @@
 !> type(c_ptr).  Energies are returned in the same arguments.
       module gpufield2_c
       use iso_c_binding
+! gp: kind of the default real, the working precision of the GPU library
+      use gpulib2_c, only: gp
       implicit none
       interface
 
          subroutine cgpu_mppois23(q,fxy,isign,ffc,ax,ay,affp,we,nx,ny,&
      &kstrt,nyv,kxp,nyhd,kx,ky) bind(C,name='cgpu_mppois23')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: q
          type(c_ptr), value :: fxy
          integer(c_int), value :: isign
          type(c_ptr), value :: ffc
-         real(c_double), value :: ax
-         real(c_double), value :: ay
-         real(c_double), value :: affp
-         real(c_double) :: we
+         real(gp), value :: ax
+         real(gp), value :: ay
+         real(gp), value :: affp
+         real(gp) :: we
          integer(c_int), value :: nx
          integer(c_int), value :: ny
          integer(c_int), value :: kstrt
@@ -33,7 +35,7 @@
 !
          subroutine cgpu_mppcuperp2(cu,nx,ny,kstrt,nyv,kxp,kx,&
      &ky) bind(C,name='cgpu_mppcuperp2')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: cu
          integer(c_int), value :: nx
          integer(c_int), value :: ny
@@ -46,7 +48,7 @@
 !
          subroutine cgpu_mppcuperp2yee(cu,nx,ny,kstrt,nyv,kxp,kx,&
      &ky) bind(C,name='cgpu_mppcuperp2yee')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: cu
          integer(c_int), value :: nx
          integer(c_int), value :: ny
@@ -59,12 +61,12 @@
 !
          subroutine cgpu_mippbpoisp23(cu,bxy,ffc,ci,wm,nx,ny,kstrt,&
      &nyv,kxp,nyhd,kx,ky) bind(C,name='cgpu_mippbpoisp23')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: cu
          type(c_ptr), value :: bxy
          type(c_ptr), value :: ffc
-         real(c_double), value :: ci
-         real(c_double) :: wm
+         real(gp), value :: ci
+         real(gp) :: wm
          integer(c_int), value :: nx
          integer(c_int), value :: ny
          integer(c_int), value :: kstrt
@@ -78,18 +80,18 @@
          subroutine cgpu_mppmaxwel2(exy,bxy,exy_corr,bxy_corr,cu,ffc,&
      &affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay) bind(C,&
      &name='cgpu_mppmaxwel2')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: exy
          type(c_ptr), value :: bxy
          type(c_ptr), value :: exy_corr
          type(c_ptr), value :: bxy_corr
          type(c_ptr), value :: cu
          type(c_ptr), value :: ffc
-         real(c_double), value :: affp
-         real(c_double), value :: ci
-         real(c_double), value :: dt
-         real(c_double) :: wf
-         real(c_double) :: wm
+         real(gp), value :: affp
+         real(gp), value :: ci
+         real(gp), value :: dt
+         real(gp) :: wf
+         real(gp) :: wm
          integer(c_int), value :: nx
          integer(c_int), value :: ny
          integer(c_int), value :: kstrt
@@ -98,25 +100,25 @@
          integer(c_int), value :: nyhd
          type(c_ptr), value :: kx
          type(c_ptr), value :: ky
-         real(c_double), value :: ax
-         real(c_double), value :: ay
+         real(gp), value :: ax
+         real(gp), value :: ay
          end subroutine
 !
          subroutine cgpu_mppmaxwel2_psatd(exy,bxy,exy_corr,bxy_corr,&
      &cu,ffc,affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,&
      &ay) bind(C,name='cgpu_mppmaxwel2_psatd')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: exy
          type(c_ptr), value :: bxy
          type(c_ptr), value :: exy_corr
          type(c_ptr), value :: bxy_corr
          type(c_ptr), value :: cu
          type(c_ptr), value :: ffc
-         real(c_double), value :: affp
-         real(c_double), value :: ci
-         real(c_double), value :: dt
-         real(c_double) :: wf
-         real(c_double) :: wm
+         real(gp), value :: affp
+         real(gp), value :: ci
+         real(gp), value :: dt
+         real(gp) :: wf
+         real(gp) :: wm
          integer(c_int), value :: nx
          integer(c_int), value :: ny
          integer(c_int), value :: kstrt
@@ -125,25 +127,25 @@
          integer(c_int), value :: nyhd
          type(c_ptr), value :: kx
          type(c_ptr), value :: ky
-         real(c_double), value :: ax
-         real(c_double), value :: ay
+         real(gp), value :: ax
+         real(gp), value :: ay
          end subroutine
 !
          subroutine cgpu_mppmaxwel2yee(exy,bxy,exy_corr,bxy_corr,cu,&
      &ffc,affp,ci,dt,wf,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,&
      &ay) bind(C,name='cgpu_mppmaxwel2yee')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: exy
          type(c_ptr), value :: bxy
          type(c_ptr), value :: exy_corr
          type(c_ptr), value :: bxy_corr
          type(c_ptr), value :: cu
          type(c_ptr), value :: ffc
-         real(c_double), value :: affp
-         real(c_double), value :: ci
-         real(c_double), value :: dt
-         real(c_double) :: wf
-         real(c_double) :: wm
+         real(gp), value :: affp
+         real(gp), value :: ci
+         real(gp), value :: dt
+         real(gp) :: wf
+         real(gp) :: wm
          integer(c_int), value :: nx
          integer(c_int), value :: ny
          integer(c_int), value :: kstrt
@@ -152,13 +154,13 @@
          integer(c_int), value :: nyhd
          type(c_ptr), value :: kx
          type(c_ptr), value :: ky
-         real(c_double), value :: ax
-         real(c_double), value :: ay
+         real(gp), value :: ax
+         real(gp), value :: ay
          end subroutine
 !
          subroutine cgpu_mppemfield2(fxy,exy,ffc,isign,nx,ny,kstrt,&
      &nyv,kxp,nyhd) bind(C,name='cgpu_mppemfield2')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: fxy
          type(c_ptr), value :: exy
          type(c_ptr), value :: ffc
@@ -173,15 +175,15 @@
 !
          subroutine cgpu_mppemfield2yee(fxy,exy,ffc,isign,kx,ky,ax,ay,&
      &nx,ny,kstrt,nyv,kxp,nyhd) bind(C,name='cgpu_mppemfield2yee')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: fxy
          type(c_ptr), value :: exy
          type(c_ptr), value :: ffc
          integer(c_int), value :: isign
          type(c_ptr), value :: kx
          type(c_ptr), value :: ky
-         real(c_double), value :: ax
-         real(c_double), value :: ay
+         real(gp), value :: ax
+         real(gp), value :: ay
          integer(c_int), value :: nx
          integer(c_int), value :: ny
          integer(c_int), value :: kstrt
@@ -192,7 +194,7 @@
 !
          subroutine cgpu_mppdcuperp23(dcu,amu,nx,ny,kstrt,nyv,kxp,kx,&
      &ky) bind(C,name='cgpu_mppdcuperp23')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: dcu
          type(c_ptr), value :: amu
          integer(c_int), value :: nx
@@ -206,13 +208,13 @@
 !
          subroutine cgpu_mppetfield23(dcu,exy,ffe,affp,ci,wf,nx,ny,&
      &kstrt,nyv,kxp,nyhd) bind(C,name='cgpu_mppetfield23')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: dcu
          type(c_ptr), value :: exy
          type(c_ptr), value :: ffe
-         real(c_double), value :: affp
-         real(c_double), value :: ci
-         real(c_double) :: wf
+         real(gp), value :: affp
+         real(gp), value :: ci
+         real(gp) :: wf
          integer(c_int), value :: nx
          integer(c_int), value :: ny
          integer(c_int), value :: kstrt
@@ -224,15 +226,15 @@
          subroutine cgpu_mppmaxwelb2spectralpml(exy,bxy,cu,ffc,affp,&
      &ci,dt,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay) bind(C,&
      &name='cgpu_mppmaxwelb2spectralpml')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: exy
          type(c_ptr), value :: bxy
          type(c_ptr), value :: cu
          type(c_ptr), value :: ffc
-         real(c_double), value :: affp
-         real(c_double), value :: ci
-         real(c_double), value :: dt
-         real(c_double) :: wm
+         real(gp), value :: affp
+         real(gp), value :: ci
+         real(gp), value :: dt
+         real(gp) :: wm
          integer(c_int), value :: nx
          integer(c_int), value :: ny
          integer(c_int), value :: kstrt
@@ -241,22 +243,22 @@
          integer(c_int), value :: nyhd
          type(c_ptr), value :: kx
          type(c_ptr), value :: ky
-         real(c_double), value :: ax
-         real(c_double), value :: ay
+         real(gp), value :: ax
+         real(gp), value :: ay
          end subroutine
 !
          subroutine cgpu_mppmaxwele2spectralpml(exy,bxy,cu,ffc,affp,&
      &ci,dt,wf,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,ay) bind(C,&
      &name='cgpu_mppmaxwele2spectralpml')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: exy
          type(c_ptr), value :: bxy
          type(c_ptr), value :: cu
          type(c_ptr), value :: ffc
-         real(c_double), value :: affp
-         real(c_double), value :: ci
-         real(c_double), value :: dt
-         real(c_double) :: wf
+         real(gp), value :: affp
+         real(gp), value :: ci
+         real(gp), value :: dt
+         real(gp) :: wf
          integer(c_int), value :: nx
          integer(c_int), value :: ny
          integer(c_int), value :: kstrt
@@ -265,24 +267,24 @@
          integer(c_int), value :: nyhd
          type(c_ptr), value :: kx
          type(c_ptr), value :: ky
-         real(c_double), value :: ax
-         real(c_double), value :: ay
+         real(gp), value :: ax
+         real(gp), value :: ay
          end subroutine
 !
          subroutine cgpu_mppmaxwelb2yeepml(exy,bxy,exy_corr,bxy_corr,&
      &cu,ffc,affp,ci,dt,wm,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,&
      &ay) bind(C,name='cgpu_mppmaxwelb2yeepml')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: exy
          type(c_ptr), value :: bxy
          type(c_ptr), value :: exy_corr
          type(c_ptr), value :: bxy_corr
          type(c_ptr), value :: cu
          type(c_ptr), value :: ffc
-         real(c_double), value :: affp
-         real(c_double), value :: ci
-         real(c_double), value :: dt
-         real(c_double) :: wm
+         real(gp), value :: affp
+         real(gp), value :: ci
+         real(gp), value :: dt
+         real(gp) :: wm
          integer(c_int), value :: nx
          integer(c_int), value :: ny
          integer(c_int), value :: kstrt
@@ -291,24 +293,24 @@
          integer(c_int), value :: nyhd
          type(c_ptr), value :: kx
          type(c_ptr), value :: ky
-         real(c_double), value :: ax
-         real(c_double), value :: ay
+         real(gp), value :: ax
+         real(gp), value :: ay
          end subroutine
 !
          subroutine cgpu_mppmaxwele2yeepml(exy,bxy,exy_corr,bxy_corr,&
      &cu,ffc,affp,ci,dt,wf,nx,ny,kstrt,nyv,kxp,nyhd,kx,ky,ax,&
      &ay) bind(C,name='cgpu_mppmaxwele2yeepml')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: exy
          type(c_ptr), value :: bxy
          type(c_ptr), value :: exy_corr
          type(c_ptr), value :: bxy_corr
          type(c_ptr), value :: cu
          type(c_ptr), value :: ffc
-         real(c_double), value :: affp
-         real(c_double), value :: ci
-         real(c_double), value :: dt
-         real(c_double) :: wf
+         real(gp), value :: affp
+         real(gp), value :: ci
+         real(gp), value :: dt
+         real(gp) :: wf
          integer(c_int), value :: nx
          integer(c_int), value :: ny
          integer(c_int), value :: kstrt
@@ -317,25 +319,25 @@
          integer(c_int), value :: nyhd
          type(c_ptr), value :: kx
          type(c_ptr), value :: ky
-         real(c_double), value :: ax
-         real(c_double), value :: ay
+         real(gp), value :: ax
+         real(gp), value :: ay
          end subroutine
 !
 ! hand-written kernels (gpufield2_hand.cu)
          subroutine cgpu_mpfilter2(cu,ndim,filter_k,kx,ky,nx,ny,kstrt,  &
      &nyv,kxp) bind(C,name='cgpu_mpfilter2')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: cu, kx, ky
          integer(c_int), value :: ndim, nx, ny, kstrt, nyv, kxp
-         real(c_double), value :: filter_k
+         real(gp), value :: filter_k
          end subroutine
 !
          subroutine cgpu_ppbaddext2(bxy,nyp,omx,omy,omz,nx,nxe,nypmx)   &
      &bind(C,name='cgpu_ppbaddext2')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: bxy
          integer(c_int), value :: nyp, nx, nxe, nypmx
-         real(c_double), value :: omx, omy, omz
+         real(gp), value :: omx, omy, omz
          end subroutine
 !
       end interface

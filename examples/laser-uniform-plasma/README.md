@@ -26,7 +26,7 @@ x = 0 ..... 5 ......... 20 ........................ 71.2 ..... 102.4
 | `input_deck_laser_uniform_plasma` | commented input deck (copied to `input_deck` by `run.sh`) |
 | `input_deck_laser_wakefield` | variant with a short, strong pulse that drives a visible plasma wake |
 | `upic-emma-plasma-fixes.patch` | the source fixes this example needs, already applied here; for older checkouts |
-| `run.sh` | creates a run folder with a deck and the output folders, then runs `mpirun` |
+| `run.sh` | creates a run folder with a deck and the output folders, then runs `mpirun` (`--gpu`: on GPUs, `--kokkos`: on GPUs with the Kokkos build) |
 | `plot_laser.py` | plots the laser and the wake at each dump and compares them with theory |
 
 ## Step 1: build
@@ -93,6 +93,22 @@ The run takes about 2 minutes on 2 cores.  The time step is set by the PML
 (dt = 0.0113), giving 6200 steps.  Fields are written every 10 time units to `run/EMF/`
 and the densities to `run/e-CURRENT/` and `run/i-CURRENT/` (openPMD HDF5).  Energies are
 written every step to `run/results/`.
+
+### Running on a GPU
+
+```sh
+make -f makefile-tp12-gpu      # at the top of the repository (tp12: RTX 2060, single
+                               # precision); or makefile-gpu (double precision)
+cd examples/laser-uniform-plasma
+./run.sh --gpu                 # one MPI rank on one GPU; output in ./run
+./run.sh --gpu 1 wake input_deck_laser_wakefield
+./run.sh --kokkos              # the same with upic-emma-kokkos (makefile-kokkos)
+```
+
+`--gpu` runs `upic-emma-gpu` (see `README-GPU.md` at the top of the repository), with one MPI
+rank per GPU (default 1; the ranks must divide 16).  The decks, the output and the plots are
+the same as for the CPU code, PML included.  `--kokkos` does the same with `upic-emma-kokkos`,
+the Kokkos build of the GPU code (`makefile-kokkos`, see `README-GPU.md`).
 
 ## Step 3: check
 

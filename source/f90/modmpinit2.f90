@@ -341,6 +341,8 @@
         real(8), dimension(:,:), allocatable :: Fp
         real(8)  :: rand
         real, dimension(:), allocatable :: xp, yp
+! getdensity1d works in double precision (also for single precision builds)
+        double precision, dimension(:), allocatable :: xpd, ypd
         pi = 3.141592653589793
       	ierr = 0
 ! particle distribution constant
@@ -360,9 +362,12 @@
         	at1 = (x(nx)-x(2))/real(npx)
       	endif
 	mu = (ci*vtx)**(-2.)
-        allocate(xp(npx), yp(npy))
-        call getdensity1d(densx, 'x1', edgelx, x(2)-x(1), nx, npx, 32, xp)
-        call getdensity1d(densy, 'x2', edgely, y(2)-y(1), ny, npy, 32, yp)
+        allocate(xp(npx), yp(npy), xpd(npx), ypd(npy))
+        call getdensity1d(densx, 'x1', dble(edgelx), dble(x(2)-x(1)), nx, npx, 32, xpd)
+        call getdensity1d(densy, 'x2', dble(edgely), dble(y(2)-y(1)), ny, npy, 32, ypd)
+        xp = xpd
+        yp = ypd
+        deallocate(xpd, ypd)
         write(*,*)'calculate constants -- done',nx,ny,npx,npy
         if (Bessel_Kn(2,mu)==0.) then
 ! uniform density profile

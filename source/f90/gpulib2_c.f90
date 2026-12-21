@@ -2,11 +2,15 @@
 !> @brief Fortran interfaces (iso_c_binding) to the UPIC-EMMA GPU library in
 !> source/cuda.
 !> @details Device arrays are held in Fortran as type(c_ptr).  Host arrays are
-!> passed as assumed-size type(*) arguments.  All reals are double precision
-!> (the code is built with -fdefault-real-8).
+!> passed as assumed-size type(*) arguments.  Reals are of the default kind:
+!> double precision when the code is built with -fdefault-real-8 (default),
+!> single precision otherwise (PRECISION=single in makefile-gpu, which also
+!> builds the CUDA library with -DGPU_SINGLE).
       module gpulib2_c
       use iso_c_binding
       implicit none
+! gp: kind of the default real = working precision of the GPU library
+      integer, parameter :: gp = kind(1.0)
 !
       interface
 !
@@ -94,6 +98,7 @@
          end subroutine
 !
          function gpu_dsum(g,n) bind(C,name='gpu_dsum')
+! sum of n reals on the device, accumulated in double precision
          import :: c_ptr, c_long, c_double
          type(c_ptr), value :: g
          integer(c_long), value :: n
@@ -101,9 +106,9 @@
          end function
 !
          subroutine gpu_daxpy(y,x,a,n) bind(C,name='gpu_daxpy')
-         import :: c_ptr, c_long, c_double
+         import :: c_ptr, c_long, gp
          type(c_ptr), value :: y, x
-         real(c_double), value :: a
+         real(gp), value :: a
          integer(c_long), value :: n
          end subroutine
 !
@@ -142,33 +147,33 @@
          subroutine cgpuppgbppush23l(ppart,fxy,bxy,kpic,noff,nyp,qbm,dt,&
      &dtc,ci,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,dlx,dly,ipbc&
      &,relativity) bind(C,name='cgpuppgbppush23l')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: ppart, fxy, bxy, kpic, ek
          integer(c_int), value :: noff, nyp, idimp, nppmx, nx, ny, mx
          integer(c_int), value :: my, nxv, nypmx, mx1, mxyp1, ipbc
          integer(c_int), value :: relativity
-         real(c_double), value :: qbm, dt, dtc, ci, dlx, dly
+         real(gp), value :: qbm, dt, dtc, ci, dlx, dly
          end subroutine
 !
          subroutine cgpu2ppdeposit2l(ppart,cu,kpic,noff,qm,dt,ci,nppmx, &
      &idimp,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,dlx,dly,ipbc,mode)          &
      &bind(C,name='cgpu2ppdeposit2l')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: ppart, cu, kpic
          integer(c_int), value :: noff, nppmx, idimp, nx, ny, mx, my
          integer(c_int), value :: nxv, nypmx, mx1, mxyp1, ipbc, mode
-         real(c_double), value :: qm, dt, ci, dlx, dly
+         real(gp), value :: qm, dt, ci, dlx, dly
          end subroutine
 !
          subroutine cgpupppord2la(ppart,ppbuff,sbufl,sbufr,kpic,ncl,    &
      &ihole,ncll,nclr,nscr,noff,nyp,idimp,nppmx,nx,ny,mx,my,mx1,myp1,   &
      &npbmx,ntmax,nbmax,dlx,dly,irc) bind(C,name='cgpupppord2la')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: ppart, ppbuff, sbufl, sbufr, kpic, ncl
          type(c_ptr), value :: ihole, ncll, nclr, nscr, irc
          integer(c_int), value :: noff, nyp, idimp, nppmx, nx, ny, mx
          integer(c_int), value :: my, mx1, myp1, npbmx, ntmax, nbmax
-         real(c_double), value :: dlx, dly
+         real(gp), value :: dlx, dly
          end subroutine
 !
          subroutine cgpupppord2lb(ppart,ppbuff,rbufl,rbufr,kpic,ncl,    &
@@ -260,17 +265,17 @@
 !
 ! byte counts for the copy routines
       function nbr(n)
-! bytes in n reals (double precision)
+! bytes in n default reals
       integer, intent(in) :: n
       integer(c_long) :: nbr
-      nbr = 8_c_long*int(n,c_long)
+      nbr = int(storage_size(1.0)/8,c_long)*int(n,c_long)
       end function
 !
       function nbc(n)
-! bytes in n complex numbers (double precision)
+! bytes in n default complex numbers
       integer, intent(in) :: n
       integer(c_long) :: nbc
-      nbc = 16_c_long*int(n,c_long)
+      nbc = int(storage_size((1.0,0.0))/8,c_long)*int(n,c_long)
       end function
 !
       function nbi(n)

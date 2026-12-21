@@ -1,0 +1,210 @@
+#######################################################################
+#######################################################################
+##                                                                   ##
+##   UPIC-EMMA EXAMPLE : FOCUSED LASER ON AN OVERDENSE PLASMA SLAB   ##
+##                                                                   ##
+#######################################################################
+#######################################################################
+#
+# A Gaussian laser beam (omega0 = 2 omega_p, intensity FWHM 6 c/omega_p
+# at focus, E along z) is launched by a current-sheet antenna, focused
+# on the front surface of an overdense hydrogen slab in the middle of
+# the box, and reflected.
+#
+#   x = 0 ... 5 ......................... 46.2 ...... 56.2 ......... 102.4
+#       | PML | antenna     vacuum         | overdense |   vacuum    | PML |
+#              (x = 5.4)          focus -->|   slab    |
+#   y = 0 .. 51.2, periodic; beam axis y = 25.6
+#
+# Units (units = EM): length c/omega_p, time 1/omega_p, fields
+# m c omega_p / e.  omega_p is the plasma frequency of the BOX-AVERAGED
+# density: density_x only sets the SHAPE of the profile, and the loader
+# always puts NpicX*nx particles per row in the box.  The slab fills
+# 10/102.4 of the box, so its density is n = 10.24 (omega_pe = 3.2):
+#      critical density  n_c = omega0^2 = 4  ->  n = 2.56 n_c (overdense)
+#      skin depth        1/sqrt(n - omega0^2) = 0.40 c/omega_p
+#                        (4 cells), the decay length of the field
+#                        inside the slab
+#      Gaussian beam     w0 = FWHMs/sqrt(2 ln 2) = 5.1, Rayleigh length
+#                        zR = k0 w0^2/2 = 26; at the antenna the beam is
+#                        41 before focus, w = 9.5
+#
+# Plot with plot_overdense.py (see README.md).
+#
+# Only lines of the form "#keyword value" (no space after '#') are read.
+#
+#######################################################################
+#                       Simulation  parameters                        #
+#######################################################################
+#
+# N_threads : OpenMP threads per MPI rank (0 = all available)
+# FDTD      : 0 = spectral (pseudo-spectral) Maxwell solver,
+#             N = emulate an N-th order finite-difference Yee scheme
+#             (N even)
+# cfl       : time step as a fraction of the stability limit.  With
+#             absorbing (PML) boundaries the code reduces dt further.
+#
+#N_threads 4
+#
+#FDTD 0
+#
+#cfl 0.9
+#
+# relativistic must be .true. (the non-relativistic loader is broken)
+#relativistic .true.
+#
+# Mobile ions are required for a slab: an immobile background is
+# uniform over the WHOLE box, so a slab of electrons alone would not be
+# neutral.  Ions are loaded with the same profile as the electrons.
+#moving_ions .true.
+#
+#laserpulse .true.
+#
+#plasma .true.
+#
+# Cell size and box : nx = 2^indx = 1024, ny = 2^indy = 256 cells
+# (102.4 x 51.2).  31 cells per vacuum wavelength (2 pi / 2 = 3.14) in
+# x, 4 cells per skin depth; the beam is 9.5 wide, 48 cells, in y.
+#Delta_x 0.1
+#
+#Delta_y 0.2
+#
+#indx 10
+#
+#indy 8
+#
+#t_end 150.
+#
+# units : ES or EM (LPI is not implemented in the driver)
+#units EM
+#
+#######################################################################
+#                         Plasma properties                           #
+#######################################################################
+#
+# Hydrogen (A = 1, Z = 1, fully ionized)
+#atomic_weight 1.0
+#
+#atomic_number 1.
+#
+#ionization_state 1.
+#
+# Gaussian particle-shape half-widths (smoothing), in units of length.
+# Smoothing also lowers the launched field by exp(-(k0*ax)^2) ~ 0.91.
+#ax 0.1
+#
+#ay 0.1
+#
+# Real electrons per macro-electron (any value; physics does not
+# depend on it, it only scales the macro charge).
+#den_me 1.0
+#
+# Macro electrons per cell along x and y, averaged over the box
+# (the keyword Npic is NOT read).  All particles are in the slab, so
+# inside it there are 2*2*10.24 = 41 per cell; 1M of each species.
+#NpicX 2.
+#
+#NpicY 2.
+#
+#param 1.
+#
+#tile_density 2.5
+#
+# Thermal momenta (cold plasma) and drift
+#ptx 0.
+#
+#pty 0.
+#
+#ptz 0.
+#
+#px0 0.
+#
+#py0 0.
+#
+#pz0 0.
+#
+#######################################################################
+#                      Laser pulse (antenna)                          #
+#######################################################################
+#
+# propdir  : 1 = propagate along x.  The antenna is a sheet of current
+#            one cell thick at x = L_PML + 5 cells (PML in x) or at the
+#            second cell (periodic in x).  It radiates in both
+#            directions; the backward half is absorbed by the left PML.
+# polardir : 0 -> E along z (for propdir = 1)
+# shape    : 1 = Gaussian beam (0 = plane wave).  The beam is focused
+#            at (xfocal, yfocal) with intensity FWHM FWHMs there.
+# tlaunch  : antenna switch-on time
+# FWHMt    : TOTAL duration of the sin^2 envelope (the intensity FWHM
+#            of the field envelope is FWHMt/2)
+# omega0   : laser frequency in units of omega_p
+# a0       : peak normalized vector potential at focus
+#            (E0 = a0 * omega0 = 0.2): weakly relativistic, so the
+#            reflection is close to that of a cold, fixed surface
+#
+#propdir 1
+#
+#theta 0.
+#
+#polardir 0.
+#
+#shape 1
+#
+#tlaunch 0.
+#
+#FWHMt 30.
+#
+#xfocal 46.2
+#
+#yfocal 25.6
+#
+#FWHMs 6.0
+#
+#omega0 2.0
+#
+#a0 10.0
+#
+#######################################################################
+#                       Boundary conditions                           #
+#######################################################################
+#
+# Fields: PML along x (BCx = 0), periodic along y (BCy = 1): the beam
+# is narrow enough (w <= 9.5 in a 51.2 wide box) not to see its images.
+# The reflected beam leaves through the left PML.
+# L_PML is the PML thickness in units of length (5 = 50 cells; keep it
+# a whole number of cells).
+#
+#BCx 0
+#
+#BCy 1
+#
+#PML_scheme 0
+#
+#L_PML 5.
+#
+#n_cond_PML 3.5
+#
+#######################################################################
+#                            Diagnostics                              #
+#######################################################################
+#
+# Fields (EMF/), currents and densities (e-CURRENT/, i-CURRENT/) are
+# written as openPMD HDF5 files every Delta_t_diag; energies are
+# written every step in results/.  The pulse reaches the slab at about
+# t = 41 + 15 and its reflection is back in the left PML by t ~ 110.
+#
+#Delta_t_diag 5.
+#
+#phase_space .true.
+#phase_pmax 0.15
+#
+#######################################################################
+#                          Density profile                            #
+#######################################################################
+#
+# x1 = x, x2 = y.  step(u) = 1 for u >= 0; if(cond, a, b) also works.
+# Keep the shape in [0,1].  Slab of width 10 centred at x = 51.2.
+#
+#density_x step(x1-46.2)*step(56.2-x1)
+#density_y 1.0
+#

@@ -19,6 +19,7 @@
       public :: GPU_MPMAXWEL2_INIT, GPU_UPDATE_POYNTING, GPU_LAUNCHLASER
       public :: cgpu_pml_init, cgpu_updatefields, cgpu_dumppml
       public :: cgpu_pml_energy, cgpu_poynting, cgpu_antenna_plane
+      public :: cgpu_antenna_gauss
       public :: g_vpml_exyz, g_vpml_bxyz, g_vpml_ecorr, g_vpml_bcorr
 !
       interface
@@ -38,40 +39,49 @@
 !
          subroutine cgpu_dumppml(f,g,mode,dx,dy,sigma,dt,nx,nxe,nyp)    &
      &bind(C,name='cgpu_dumppml')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: f, g, sigma
          integer(c_int), value :: mode, dx, dy, nx, nxe, nyp
-         real(c_double), value :: dt
+         real(gp), value :: dt
          end subroutine
 !
          subroutine cgpu_pml_energy(sigma,vf,dx,dy,bcx,bcy,lpml,dt,dlx, &
      &dly,affp,noff,nx,ny,nyp,nxe,wpml,wdump)                           &
      &bind(C,name='cgpu_pml_energy')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: sigma, vf
          integer(c_int), value :: dx, dy, bcx, bcy, noff, nx, ny, nyp
          integer(c_int), value :: nxe
-         real(c_double), value :: lpml, dt, dlx, dly, affp
-         real(c_double) :: wpml, wdump
+         real(gp), value :: lpml, dt, dlx, dly, affp
+         real(gp) :: wpml, wdump
          end subroutine
 !
          subroutine cgpu_poynting(fxyze,bxyze,pixyze,ci,affp,dt,lpml,dlx&
      &,dly,bcx,bcy,noff,nx,ny,nyp,nxe,wpescx,wpescy)                    &
      &bind(C,name='cgpu_poynting')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: fxyze, bxyze, pixyze
-         real(c_double), value :: ci, affp, dt, lpml, dlx, dly
+         real(gp), value :: ci, affp, dt, lpml, dlx, dly
          integer(c_int), value :: bcx, bcy, noff, nx, ny, nyp, nxe
-         real(c_double) :: wpescx, wpescy
+         real(gp) :: wpescx, wpescy
          end subroutine
 !
          subroutine cgpu_antenna_plane(cu,bxyze,propdir,ix,iy,dim1,dim2,&
      &v1,v2,nx,nxe,nyp) bind(C,name='cgpu_antenna_plane')
-         import :: c_ptr, c_int, c_double
+         import :: c_ptr, c_int, gp
          type(c_ptr), value :: cu, bxyze
          integer(c_int), value :: propdir, ix, iy, dim1, dim2, nx, nxe
          integer(c_int), value :: nyp
-         real(c_double), value :: v1, v2
+         real(gp), value :: v1, v2
+         end subroutine
+!
+         subroutine cgpu_antenna_gauss(cu,bxyze,ix,dim1,dim2,v1,v2,phase,&
+     &amp,w,kc,gouy,yfocal,dly,noff,nx,nxe,nyp)                          &
+     &bind(C,name='cgpu_antenna_gauss')
+         import :: c_ptr, c_int, gp
+         type(c_ptr), value :: cu, bxyze
+         integer(c_int), value :: ix, dim1, dim2, noff, nx, nxe, nyp
+         real(gp), value :: v1, v2, phase, amp, w, kc, gouy, yfocal, dly
          end subroutine
       end interface
 !
@@ -380,14 +390,20 @@
       end subroutine
 !
 !-----------------------------------------------------------------------
-      !> @brief GPU version of LaunchLaser (plane wave antenna, shape = 0):
-      !> adds the antenna current sheet to the current g_cu.
-      !> @details Same arithmetic as LaunchPlaneAntenna_fst.  For propdir = 2
+      !> @brief GPU version of LaunchLaser (plane wave, shape = 0, or Gaussian
+      !> beam, shape = 1): adds the antenna current sheet to the current g_cu.
+      !> @details Same arithmetic as LaunchPlaneAntenna_fst; for shape = 1 the
+      !> rows get the amplitude and phase of GaussBeamAtAntenna (beam focused at
+      !> xfocal, yfocal with intensity FWHM FWHMs; noff = first global row of
+      !> this partition, for the y positions).  For propdir = 2
       !> the CPU routine uses an uninitialized phase phi; phi = 0 is used here.
       subroutine GPU_LAUNCHLASER(g_cu,g_bxyze,wl,affp,delta,ci,dt,phtime,&
      &L_PML,polardir,tlaunch,FWHMt,omega0,a0,BCx,BCy,nx,nyp,nxe,propdir,&
-     &shape,laserpulse)
+     &shape,laserpulse,FWHMs,xfocal,yfocal,noff)
+      use antenna, only: GaussBeamAtAntenna
       implicit none
+      real, intent(in) :: FWHMs, xfocal, yfocal
+      integer, intent(in) :: noff
       type(c_ptr), intent(in) :: g_cu, g_bxyze
       real, intent(inout) :: wl
       real, intent(in) :: affp, ci, dt, phtime, L_PML, polardir, tlaunch
@@ -398,7 +414,8 @@
 ! local data
       integer :: ix, iy, dim1, dim2
       real :: a, alpha, beta, phase, env, sin_phase, phi
-      if (shape /= 0) return
+      real :: gamp, gw, gkc, ggouy
+      if ((shape /= 0) .and. (shape /= 1)) return
       alpha = sqrt(abs(polardir))
       beta  = sqrt(1. - abs(polardir))
       phase = omega0*(phtime-tlaunch)
@@ -418,8 +435,17 @@
          dim1 = 2
          dim2 = 3
          a = 2.0 * a0 * omega0 / (delta(1) * affp)
+         if (shape == 1) then
+! Gaussian beam: rows get amplitude and phase of GaussBeamAtAntenna
+            call GaussBeamAtAntenna(omega0*ci,FWHMs,real(ix-1)*delta(1)- &
+     &xfocal,gamp,gw,gkc,ggouy)
+            call cgpu_antenna_gauss(g_cu,g_bxyze,ix,dim1,dim2,           &
+     &env*a*alpha,env*a*beta,phase,gamp,gw,gkc,ggouy,yfocal,delta(2),   &
+     &noff,nx,nxe,nyp)
+         else
          call cgpu_antenna_plane(g_cu,g_bxyze,1,ix,iy,dim1,dim2,         &
      &env*a*alpha*sin_phase,env*a*beta*sin_phase,nx,nxe,nyp)
+         end if
       else if (propdir == 2) then
          if (BCy == 0) then
             iy = L_PML/delta(2)+1
@@ -432,7 +458,7 @@
          call cgpu_antenna_plane(g_cu,g_bxyze,2,ix,iy,dim1,dim2,         &
      &a0*omega0*alpha*sin(phi),a0*omega0*beta*sin(phi),nx,nxe,nyp)
       else
-         call cgpu_antenna_plane(g_cu,g_bxyze,0,ix,iy,1,1,0.0d0,0.0d0,nx,&
+         call cgpu_antenna_plane(g_cu,g_bxyze,0,ix,iy,1,1,0.0,0.0,nx,&
      &nxe,nyp)
       end if
       if (phtime >= (tlaunch + 2.*FWHMt)) then

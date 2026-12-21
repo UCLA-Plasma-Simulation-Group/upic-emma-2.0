@@ -141,7 +141,7 @@ def tr_expr(e, arrays, locals_):
         i += 1
     s = out
     s = re.sub(r'\babs\(', 'fabs(', s)
-    s = re.sub(r'\bfloat\(', '(double)(', s)
+    s = re.sub(r'\bfloat\(', '(real_t)(', s)
     s = re.sub(r'\bzero\b', 'czero', s)
     # x*conjg(x) -> cabs2(x) (real part of a complex square)
     s = re.sub(r'([A-Za-z_]\w*(?:\([^()]*\)|\[[^\[\]]*\])?)\s*\*\s*conjg\(\s*\1\s*\)',
@@ -242,7 +242,9 @@ if __name__ == '__main__' and len(sys.argv) == 3:
 # ----------------------------------------------------------------------
 # kernel generator
 # ----------------------------------------------------------------------
-CTYPE = {'complex': 'cplx', 'real': 'double', 'integer': 'int',
+# Fortran real is the working precision real_t of the GPU library;
+# double precision (energy sums) stays double
+CTYPE = {'complex': 'cplx', 'real': 'real_t', 'integer': 'int',
          'double precision': 'double'}
 
 def gen_kernel(fname, name, kname=None, outputs=None, fixups=None):

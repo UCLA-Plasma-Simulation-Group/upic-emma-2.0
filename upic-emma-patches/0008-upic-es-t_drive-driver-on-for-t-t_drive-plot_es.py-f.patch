@@ -1,0 +1,358 @@
+From cf3ec0fcf6b27927cc130fd6777e121cdbb82b34 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 18:44:05 -0800
+Subject: [PATCH] upic-es: #t_drive (driver on for t < t_drive); plot_es.py
+ fits the free decay; example input_deck_pulse_kld035
+
+---
+ examples/es-plasma-wave/README.md             | 19 +++++
+ .../es-plasma-wave/input_deck_pulse_kld035    | 81 +++++++++++++++++++
+ examples/es-plasma-wave/plot_es.py            | 35 +++++++-
+ source/f90/input.f90                          |  4 +
+ source/f90/upic-es-gpu.f90                    | 14 +++-
+ source/f90/upic-es.f90                        | 14 +++-
+ 6 files changed, 158 insertions(+), 9 deletions(-)
+ create mode 100644 examples/es-plasma-wave/input_deck_pulse_kld035
+
+diff --git a/examples/es-plasma-wave/README.md b/examples/es-plasma-wave/README.md
+index e836e68..6edd050 100644
+--- a/examples/es-plasma-wave/README.md
++++ b/examples/es-plasma-wave/README.md
+@@ -44,6 +44,7 @@ The driver is added to the self-consistent field before every push. The
+ | `#modes` | mode number along x. This mode (kx, ky = 0) of E_x and of the charge density is written to `results/es_mode.dat` every step, with or without a driver |
+ | `#omega0` | driver frequency, in ω_pe |
+ | `#w0` | 1/e half-width of the transverse profile, in dx; 0 = uniform in y |
++| `#t_drive` | the driver is on for 0 ≤ t < t_drive; 0 (default) = the whole run |
+ 
+ Other ES keywords: `#dt` (the time step), and `#counter_stream .true.`, which
+ gives half of the electrons the drift +(px0,py0,pz0) and half the opposite drift
+@@ -73,6 +74,7 @@ cd examples/es-plasma-wave
+ ./run.sh --gpu                              # the same on 1 GPU
+ ./run.sh 2 run_ts input_deck_two_stream     # two-stream instability
+ ./run.sh 2 run_g input_deck_gaussian_driver_kld035   # Gaussian driver, k lambda_De = 0.35
++./run.sh 2 run_p input_deck_pulse_kld035             # short strong drive, then free damping
+ python3 plot_es.py run                      # run/es_summary.png
+ python3 plot_es.py run --time 150           # snapshots at t = 150
+ ```
+@@ -108,6 +110,23 @@ The `run.sh` script must be executable; if it isn't, run `chmod +x run.sh`.
+   - For a linear response, keep the wave below E = γ²/k = 0.007
+     (e0 ≤ 5·10⁻⁴), with more particles per cell.
+ 
++- **`input_deck_pulse_kld035`**: the same plasma, with e0 = 1.0 on
++  resonance for t < 6 only (`#t_drive 6.0`), then a free wave to t = 200
++  (about 7 minutes on 2 CPU cores; dumps every 2).
++  - The drive is far into the nonlinear regime. The local amplitude is
++    about 0.5 at the beam center, giving a trapping frequency of 0.3,
++    ten times the Landau rate. The driver's work heats the electrons by
++    7% of their thermal energy.
++  - The y-averaged mode first damps at about the Landau rate
++    (γ = −0.039 for t = 7–25; theory −0.034). The trapped electrons then
++    stop the damping (γ = −0.003 for t > 60), and the frequency shifts down
++    to 1.16 and then 1.14 (theory 1.221).
++  - The wave packet spreads in y at the thermal group velocity
++    3v_te²k_y/ω. By t = 200 it has damped at the beam center but survives
++    near y = 0 = L_y.
++  - `plot_es.py` fits the free decay and draws the Landau rate when
++    `#t_drive` > 0. Use `--time 20` to see the trapped electrons.
++
+ ## Tests
+ 
+ These were run while writing the code. The tests used ax = ay = 0 (no
+diff --git a/examples/es-plasma-wave/input_deck_pulse_kld035 b/examples/es-plasma-wave/input_deck_pulse_kld035
+new file mode 100644
+index 0000000..a7ebf60
+--- /dev/null
++++ b/examples/es-plasma-wave/input_deck_pulse_kld035
+@@ -0,0 +1,81 @@
++#######################################################################
++##                                                                   ##
++##   upic-es EXAMPLE : SHORT STRONG DRIVE AT k lambda_De = 0.35      ##
++##                                                                   ##
++#######################################################################
++#
++# The deck input_deck_gaussian_driver_kld035 with a short, strong drive:
++# e0 = 1.0 on resonance (omega0 = 1.221) for t < 6 (#t_drive 6.0), then
++# the wave is free, to t = 200.  Linear theory (kinetic, Maxwellian):
++#     omega = 1.2210 - 0.0343 i,  k lambda_De = 0.350
++# The drive puts the wave far into the nonlinear regime (local amplitude
++# about 0.5 at y = Ly/2; trapping frequency sqrt(k E) = 0.3, ten times
++# the Landau rate) and heats the electrons (the driver does work equal to
++# 7% of the thermal energy).  The y-averaged mode first damps at about
++# the Landau rate (t = 7..25: gamma = -0.039), then the trapped electrons
++# stop the damping (t > 60: gamma = -0.003); the frequency is shifted
++# down (1.16 then 1.14).  The wave packet also spreads in y (thermal
++# group velocity 3 v_te^2 k_y/omega): at t = 200 the wave sits near
++# y = 0 = Ly (periodic) and has damped at y = Ly/2.
++# Dumps every 2: plot_es.py run --time 20 shows the trapped electrons.
++#
++# Units of upic-es: length in cells along x (dx = 1), time in
++# 1/omega_pe (box-averaged density), velocity in dx*omega_pe, so
++# ptx = lambda_De/dx, field in m omega_pe^2 dx / e.
++#
++# Only lines of the form "#keyword value" are read.
++#
++#N_threads 4
++#
++# grid: nx, ny cells (even); dy = Delta_y in units of dx (dx = 1)
++#nx 256
++#ny 128
++#Delta_y 1.0
++#
++# time step and end, in 1/omega_pe
++#dt 0.1
++#t_end 200.
++#
++# particles: NpicX*NpicY electrons per cell on average
++#NpicX 16
++#NpicY 16
++#density_x 1.0
++#density_y 1.0
++#
++# Maxwellian, thermal velocity = lambda_De/dx; no drift
++#ptx 2.0372
++#pty 2.0372
++#ptz 2.0372
++#px0 0.0
++#py0 0.0
++#pz0 0.0
++#counter_stream .false.
++#
++# immobile ions (a background equal to the initial electron charge)
++#moving_ions .false.
++#atomic_weight 1.0
++#atomic_number 1.0
++#ionization_state 1.0
++#
++# particle shape (Gaussian smoothing half-widths, cells): 0 = none
++#ax 0.0
++#ay 0.0
++#
++# driver (e0 = 0 switches it off; modes also selects the mode
++# written to results/es_mode.dat); on for t < t_drive
++#e0 1.0
++#modes 7
++#omega0 1.221
++#w0 12.0
++#
++# output every Delta_t_diag: EMF/ (E1, E2), e-CURRENT/ (rho),
++# results/phase_x_px_ele_*.bin (x-vx phase space) when phase_space
++#Delta_t_diag 2.
++#phase_space .true.
++#phase_pmax 14.
++#phase_np 200
++#
++# particle buffer per tile, as a multiple of the initial maximum
++#tile_density 1.5
++#t_drive 6.0
++end
+diff --git a/examples/es-plasma-wave/plot_es.py b/examples/es-plasma-wave/plot_es.py
+index b3094db..b23b385 100644
+--- a/examples/es-plasma-wave/plot_es.py
++++ b/examples/es-plasma-wave/plot_es.py
+@@ -6,6 +6,8 @@ EMF/EandB*.h5, results/phase_x_px_ele_*.bin) and writes es_summary.png:
+ 
+   (a) amplitude of the diagnostic mode (k = 2 pi modes/nx, ky = 0) of E_x
+       against time, with linear theory:
++        pulsed driver (#t_drive > 0): linear Landau damping of the free wave
++            after the driver stops, and the fitted frequency and decay rate
+         driven wave (e0 > 0): steady-state response |E_self| = |1/eps - 1|
+             times the drive of that mode (e0 times the y-average of the
+             transverse profile), eps(k, omega0) the kinetic (Maxwellian)
+@@ -78,6 +80,8 @@ def main():
+     vt, v0 = float(deck['ptx']), float(deck['px0'])
+     e0, modes = float(deck.get('e0', 0)), int(deck.get('modes', 0))
+     omega0, w0 = float(deck.get('omega0', 0)), float(deck.get('w0', 0))
++    t_drive = float(deck.get('t_drive', 0))
++    pulsed = (e0 != 0) and (t_drive > 0)
+ 
+     mo = np.loadtxt(os.path.join(run, 'results', 'es_mode.dat'))
+     with open(os.path.join(run, 'results', 'es_mode.dat')) as f:
+@@ -97,7 +101,28 @@ def main():
+     yy = np.arange(ny) * dy
+     gbar = np.mean(np.exp(-((yy - 0.5 * ny * dy) / w0)**2)) if w0 > 0 else 1.0
+     edrv = e0 * gbar
+-    if e0 != 0 and modes == m:
++    decay = None
++    if pulsed and modes == m and vt > 0:
++        lt = langmuir(k, vt, omega0)
++        root = lt[0] if lt is not None else None
++        # free oscillation after the driver stops: decay rate from |E_k|,
++        # frequency from the phase of E_k (E_k ~ exp(-i omega t))
++        a0i = np.argmax(t >= t_drive + 1.0)
++        span = 40.0 if root is None else min(3.0 / abs(root.imag), 0.5 * (t[-1] - t[a0i]))
++        w = (t >= t[a0i]) & (t <= t[a0i] + span)
++        g = np.polyfit(t[w], np.log(amp[w]), 1)[0]
++        om = -np.polyfit(t[w], np.unwrap(np.angle(ek[w])), 1)[0]
++        print(f'driver on for t < {t_drive:g} (e0 = {e0:g}); free oscillation fitted over '
++              f't = {t[w][0]:.0f} to {t[w][-1]:.0f}: omega = {om:.4f}, gamma = {g:.4f}')
++        if root is not None:
++            print(f'kinetic theory (linear Landau damping): omega = {root.real:.4f}, '
++                  f'gamma = {root.imag:.4f}')
++            decay = (t[a0i], amp[a0i], root.imag)
++        amax = amp.max()
++        print(f'largest mode amplitude {amax:.3g} at t = {t[np.argmax(amp)]:.1f}; trapping '
++              f'frequency sqrt(k E) = {np.sqrt(k * amax):.3f}' +
++              (f' (|gamma_L| = {abs(root.imag):.3f})' if root is not None else ''))
++    if e0 != 0 and modes == m and not pulsed:
+         lt = langmuir(k, vt, omega0) if vt > 0 else None
+         if vt == 0:
+             r = 1 / (omega0**2 - 1)
+@@ -156,6 +181,12 @@ def main():
+         ax.axhline(theory[1], color='k', ls='--', lw=1, label=theory[0])
+         ax.axhline(abs(edrv), color='0.5', ls=':', lw=1,
+                    label='driver (mode ky = 0)')
++    if decay:
++        tt = np.linspace(decay[0], t[-1], 100)
++        ax.semilogy(tt, decay[1] * np.exp(decay[2] * (tt - decay[0])), 'k--', lw=1,
++                    label=f'linear Landau damping, $\\gamma$ = {decay[2]:.4f}')
++        ax.set_ylim(max(amp[t > 1].min() / 3, amp.max() * 1e-4), amp.max() * 3)
++        ax.axvspan(0, t_drive, color='0.85', lw=0, label=f'driver on (t < {t_drive:g})')
+     if growth:
+         j = np.argmax(amp > amp.max() / 30)
+         tt = np.linspace(0, t[j] + 5, 50)
+@@ -206,6 +237,8 @@ def main():
+     if e0 != 0:
+         title += (f'driver e0 = {e0:g}, mode {modes}, $\\omega_0$ = {omega0:g}, '
+                   f'w0 = {w0:g}')
++        if pulsed:
++            title += f', on for t < {t_drive:g}'
+     elif flag(deck, 'counter_stream'):
+         title += f'two-stream, beams $\\pm${v0:g}'
+     else:
+diff --git a/source/f90/input.f90 b/source/f90/input.f90
+index e6a2f28..861a563 100644
+--- a/source/f90/input.f90
++++ b/source/f90/input.f90
+@@ -148,6 +148,8 @@ module input
+         integer, public          :: modes = 0
+         !> \#w0: transverse 1/e half-width of the upic-es driver in dx (0 = uniform in y).
+         real, public             :: w0 = 0.
++        !> \#t_drive: the upic-es driver is on for 0 <= t < t_drive (<= 0: the whole run).
++        real, public             :: t_drive = 0.
+         !> \#counter_stream: upic-es loads half of the electrons with drift +(px0,py0,pz0)
+         !> and half with the opposite drift (two-stream set-up).
+         logical, public          :: counter_stream = .false.
+@@ -321,6 +323,8 @@ module input
+ 				modes = get_integer(str(istr+1:))
+ 			case ('#w0')
+ 				w0 = get_real(str(istr+1:))
++			case ('#t_drive')
++				t_drive = get_real(str(istr+1:))
+ 			case ('#counter_stream')
+ 				counter_stream = get_logical(str(istr+1:))
+ 
+diff --git a/source/f90/upic-es-gpu.f90 b/source/f90/upic-es-gpu.f90
+index c5a4db6..4f993d2 100644
+--- a/source/f90/upic-es-gpu.f90
++++ b/source/f90/upic-es-gpu.f90
+@@ -27,7 +27,7 @@
+       !> Driver: E_x(x,y,t) = e0*exp(-((y - Ly/2)/w0)**2)*sin(k x - omega0 t),
+       !> k = 2 pi modes/(nx dx), added to the self-consistent field before
+       !> each push (\#e0, \#modes, \#omega0, \#w0; w0 <= 0 gives a uniform
+-      !> profile in y).
++      !> profile in y), for t < \#t_drive (the whole run if t_drive <= 0).
+       !>
+       !> Time step (n = 1 .. nloop, t = (n-1)*dt):
+       !>  1. deposit the charge (mppost2), add guard cells
+@@ -77,7 +77,7 @@
+       real :: vtx, vty, vtz, vtxi, vtyi, vtzi
+       real :: we = 0., wke = 0., wki = 0.
+       real :: pmax_ps
+-      double precision :: wt8
++      double precision :: wt8, drv
+       double precision, dimension(8) :: wtot, work
+       complex :: ek, rk
+       logical :: movion, store_cond
+@@ -200,6 +200,8 @@
+          if (e0 /= 0.) write (*,'(a,es11.3,a,i5,a,f9.5,a,f9.5,a,f9.3)')  &
+      &'  driver: e0 = ', e0, ', modes = ', modes, ', k = ', ak,           &
+      &', omega0 = ', omega0, ', w0 = ', w0
++         if ((e0 /= 0.) .and. (t_drive > 0.)) write (*,'(a,f10.3)')      &
++     &'  driver on for t < ', t_drive
+          write (*,'(a,i5,a,f9.5,a,f9.5)') '  diagnostic mode ', imode,   &
+      &': k = ', 6.2831853*imode/nx, ', k lambda_De = ',                   &
+      &6.2831853*imode/nx*vtx
+@@ -412,7 +414,8 @@
+       endif
+ !
+ ! driver, then push and sort
+-      if (e0 /= 0.) then
++      if ((e0 /= 0.) .and. ((t_drive <= 0.) .or.                         &
++     &    (real(ntime)*dt < t_drive))) then
+          call cgpu_es_driver(g_fxyze,nx,nyp,noff,nxe,delta(1),delta(2),  &
+      &e0,ak,real(cos(dble(omega0)*dble(ntime)*dble(dt))),                 &
+      &real(sin(dble(omega0)*dble(ntime)*dble(dt))),yc,w0)
+@@ -444,10 +447,13 @@
+       wtot(6) = real(rk); wtot(7) = aimag(rk)
+       call PPDSUM(wtot,work,8)
+       if (kstrt==1) then
++         drv = 0.d0
++         if ((t_drive <= 0.) .or. (real(ntime)*dt < t_drive))             &
++     &      drv = e0*sin(-dble(omega0)*dble(ntime)*dble(dt))
+          wt8 = wtot(1) + wtot(2) + wtot(3)
+          write (uen,'(5es16.8)') phtime, wtot(1), wtot(2), wtot(3), wt8
+          write (umo,'(6es16.8)') phtime, wtot(4), wtot(5), wtot(6),       &
+-     &wtot(7), e0*sin(-dble(omega0)*dble(ntime)*dble(dt))
++     &wtot(7), drv
+       endif
+       phtime = phtime + dt
+       enddo
+diff --git a/source/f90/upic-es.f90 b/source/f90/upic-es.f90
+index a6ddd89..375b842 100644
+--- a/source/f90/upic-es.f90
++++ b/source/f90/upic-es.f90
+@@ -25,7 +25,7 @@
+       !> Driver: E_x(x,y,t) = e0*exp(-((y - Ly/2)/w0)**2)*sin(k x - omega0 t),
+       !> k = 2 pi modes/(nx dx), added to the self-consistent field before
+       !> each push (\#e0, \#modes, \#omega0, \#w0; w0 <= 0 gives a uniform
+-      !> profile in y).
++      !> profile in y), for t < \#t_drive (the whole run if t_drive <= 0).
+       !>
+       !> Time step (n = 1 .. nloop, t = (n-1)*dt):
+       !>  1. deposit the charge (mppost2), add guard cells
+@@ -71,7 +71,7 @@
+       real :: vtx, vty, vtz, vtxi, vtyi, vtzi
+       real :: we = 0., wke = 0., wki = 0.
+       real :: pmax_ps
+-      double precision :: wt8
++      double precision :: wt8, drv
+       double precision, dimension(8) :: wtot, work
+       complex :: ek, rk
+       logical :: movion, store_cond
+@@ -171,6 +171,8 @@
+          if (e0 /= 0.) write (*,'(a,es11.3,a,i5,a,f9.5,a,f9.5,a,f9.3)')  &
+      &'  driver: e0 = ', e0, ', modes = ', modes, ', k = ', ak,           &
+      &', omega0 = ', omega0, ', w0 = ', w0
++         if ((e0 /= 0.) .and. (t_drive > 0.)) write (*,'(a,f10.3)')      &
++     &'  driver on for t < ', t_drive
+          write (*,'(a,i5,a,f9.5,a,f9.5)') '  diagnostic mode ', imode,   &
+      &': k = ', 6.2831853*imode/nx, ', k lambda_De = ',                   &
+      &6.2831853*imode/nx*vtx
+@@ -313,7 +315,8 @@
+       endif
+ !
+ ! driver, then push and sort
+-      if (e0 /= 0.) then
++      if ((e0 /= 0.) .and. ((t_drive <= 0.) .or.                         &
++     &    (real(ntime)*dt < t_drive))) then
+          call es_driver_add(fxyze,nx,nyp,noff,delta,e0,ak,               &
+      &real(cos(dble(omega0)*dble(ntime)*dble(dt))),                       &
+      &real(sin(dble(omega0)*dble(ntime)*dble(dt))),yc,w0)
+@@ -344,10 +347,13 @@
+       wtot(6) = real(rk); wtot(7) = aimag(rk)
+       call PPDSUM(wtot,work,8)
+       if (kstrt==1) then
++         drv = 0.d0
++         if ((t_drive <= 0.) .or. (real(ntime)*dt < t_drive))             &
++     &      drv = e0*sin(-dble(omega0)*dble(ntime)*dble(dt))
+          wt8 = wtot(1) + wtot(2) + wtot(3)
+          write (uen,'(5es16.8)') phtime, wtot(1), wtot(2), wtot(3), wt8
+          write (umo,'(6es16.8)') phtime, wtot(4), wtot(5), wtot(6),       &
+-     &wtot(7), e0*sin(-dble(omega0)*dble(ntime)*dble(dt))
++     &wtot(7), drv
+       endif
+       phtime = phtime + dt
+       enddo
+-- 
+2.43.0
+

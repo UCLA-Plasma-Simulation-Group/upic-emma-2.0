@@ -10,6 +10,8 @@ solver, openPMD/HDF5 output and density profiles, and Han Wen wrote the expressi
 - @ref input_deck : every input keyword and its meaning
 - @ref example_laser : a laser launched into a uniform plasma, with the fixes it needs
 - @ref example_shock : a relativistic pair shock from colliding γ = 20 flows (psatd + current filter)
+- @ref example_overdense : a focused Gaussian laser beam reflected by an overdense plasma slab
+- @ref example_gradient : a weak laser propagating up a density gradient in an underdense plasma
 - program upic_emma : the structure of a time step
 
 ## Building
@@ -74,7 +76,7 @@ are shown on the source pages linked from each routine.
 
 - The non-relativistic loader crashes: use `relativistic .true.`.
 - `units LPI` is not implemented in the driver.
-- The Gaussian laser antenna (`shape 1`) is not implemented.
+- The Gaussian laser antenna (`shape 1`) is implemented for propagation along x (`propdir 1`) only.
 - diag_hdf5.f90 is an unused copy of diag.f90 and is excluded from this documentation.
 
 ## Generating this documentation

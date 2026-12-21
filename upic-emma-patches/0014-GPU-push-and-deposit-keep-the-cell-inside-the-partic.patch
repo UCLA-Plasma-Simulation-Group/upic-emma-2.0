@@ -1,0 +1,49 @@
+From 4c5b5e72bbd5f33a7c2363d34d860282916e9e18 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 10:14:38 -0800
+Subject: [PATCH] GPU push and deposit: keep the cell inside the particle's
+ tile
+
+In single precision floor(x/dx) can round a particle that the sort keeps
+just below a tile edge up to the edge cell (e.g. x = 57.5999985 with
+dx = 0.1: 3 of 63 x tile edges, 1 of 15 y tile edges at dy = 0.2).  The
+push then reads, and the deposit writes, outside the tile's shared array;
+in the overdense-slab example the charge deposit (gpu2ppdeposit2l) failed
+with error 700 once hot electrons passed x = 57.6.  Clamp the local cell
+to the tile and shift dxp/dyp by one cell, which gives the same weights.
+---
+ source/cuda/gpupush2.cu | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/source/cuda/gpupush2.cu b/source/cuda/gpupush2.cu
+index b69b70d..f277f0e 100644
+--- a/source/cuda/gpupush2.cu
++++ b/source/cuda/gpupush2.cu
+@@ -126,6 +126,12 @@ __global__ void gpuppgbppush23l(real_t ppart[], const real_t fxy[],
+ /* 0-based offsets into the shared tile */
+          nn = nn - 1 - noffp;
+          mm = mm - 1 - mnoff;
++/* keep the cell inside the tile: the sort keeps x < edge, but in     */
++/* single precision floor(x/dlx) can round up to the edge cell         */
++         if (nn > mx-1) { nn = mx - 1; dxp += dlx; }
++         else if (nn < 0) { nn = 0; dxp -= dlx; }
++         if (mm > my-1) { mm = my - 1; dyp += dly; }
++         else if (mm < 0) { mm = 0; dyp -= dly; }
+          amx = (dlx - dxp)/dlx;
+          amy = (dly - dyp)/dly;
+          dxp = dxp/dlx;
+@@ -305,6 +311,11 @@ __global__ void gpu2ppdeposit2l(real_t ppart[], real_t cu[],
+          dyp = yy - (real_t) (mm-1)*dly;
+          nn = nn - 1 - noffp;
+          mm = mm - 1 - mnoff;
++/* keep the cell inside the tile (see the push above)                 */
++         if (nn > mx-1) { nn = mx - 1; dxp += dlx; }
++         else if (nn < 0) { nn = 0; dxp -= dlx; }
++         if (mm > my-1) { mm = my - 1; dyp += dly; }
++         else if (mm < 0) { mm = 0; dyp -= dly; }
+          amx = (dlx - dxp)/(dlx*dlx);
+          dxp = dxp/(dlx*dlx);
+          amy = (dly - dyp)/(dly*dly);
+-- 
+2.43.0
+

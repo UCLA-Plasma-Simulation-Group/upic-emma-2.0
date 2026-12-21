@@ -64,7 +64,8 @@
       integer :: bcx, bcy, scheme, nstep, it
       real :: lpml, ncond, dtp, wesx, wesy, wfp, wmp, wfd, wmd
       real :: wfp2, wmp2, wfd2, wmd2, wpe, wpex, wpey, wpe2, wpex2, wpey2
-      real :: wl, phtime
+      real :: wl, phtime, xf, yf
+      integer :: ishape
       logical :: lp, lp2
       type(c_ptr) :: g_ex, g_bx, g_px
 !
@@ -261,7 +262,7 @@
       call mppost2(ppart,q,kpic,noff,qm,tdpost,mx,my,mx1,x,yp,delta)
       call wmpaguard2(q,nyp,tguard,nx,kstrt,nvp)
       call gpu_zero(g_cu,nbr(nxe*nypmx))
-      call cgpu2ppdeposit2l(g_ppart,g_cu,g_kpic,noff,qm,0.0d0,ci,nppmx0,&
+      call cgpu2ppdeposit2l(g_ppart,g_cu,g_kpic,noff,qm,0.0,ci,nppmx0,&
      &idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),1,0)
       call GPU_WNACGUARD2(g_cu,nyp,nx,1,nxe,kstrt,nvp,tguard)
       call gpu_copyout(q2,g_cu,nbr(nxe*nypmx))
@@ -273,7 +274,7 @@
      &relativity,x,yp,delta)
       call wmpnacguard2(amu,nyp,tguard,nx,kstrt,nvp)
       call gpu_zero(g_cu,nbr(4*nxe*nypmx))
-      call cgpu2ppdeposit2l(g_ppart,g_cu,g_kpic,noff,qm,0.0d0,ci,nppmx0,&
+      call cgpu2ppdeposit2l(g_ppart,g_cu,g_kpic,noff,qm,0.0,ci,nppmx0,&
      &idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),1,        &
      &3+relativity)
       call GPU_WNACGUARD2(g_cu,nyp,nx,4,nxe,kstrt,nvp,tguard)
@@ -494,7 +495,7 @@
       call random_number(f)
       call gpu_copyin(g_f,f,nbr(ndim*nxe*nypmx))
       call mpbaddext2(f,nyp,tt,0.1,-0.2,0.3,nx)
-      call cgpu_ppbaddext2(g_f,nyp,0.1d0,-0.2d0,0.3d0,nx,nxe,nypmx)
+      call cgpu_ppbaddext2(g_f,nyp,0.1,-0.2,0.3,nx,nxe,nypmx)
       call gpu_copyout(f2,g_f,nbr(ndim*nxe*nypmx))
       call check_r3('mpbaddext2',f,f2)
 
@@ -566,21 +567,35 @@
       call check_s('UPDATE_POYNTING escaping energy y',wpey,wpey2)
       enddo
 !
-! laser antenna (plane wave along x)
+! laser antenna along x: plane wave (shape 0) and Gaussian beam (shape 1,
+! focus 3 units beyond the antenna, off-axis to test the y profile)
+      do ishape = 0, 1
       do bcx = 0, 1
       call random_number(f); call random_number(fb)
       call gpu_copyin(g_ex,f,nbr(ndim*nxe*nypmx))
       call gpu_copyin(g_bx,fb,nbr(ndim*nxe*nypmx))
       wl = 1.0; lp = .true.; lp2 = .true.; phtime = 3.3
+      xf = 5.0; yf = 5.0
+      if (ishape==1) then
+         xf = real(int(4.0/delta(1))+4)*delta(1) + 3.0
+         if (bcx==1) xf = delta(1) + 3.0
+         yf = 0.4*real(ny)*delta(2)
+      endif
       call LaunchLaser(f,fb,wl,x,yp,affp,delta,ci,dt,phtime,4.0,0.0,0.3,&
-     &1.0,5.0,10.0,5.0,5.0,2.0,0.5,bcx,1,nx,nyp,nxe,nypmx,7,1,0,lp)
+     &1.0,5.0,10.0,xf,yf,2.0,0.5,bcx,1,nx,nyp,nxe,nypmx,7,1,ishape,lp)
       call GPU_LAUNCHLASER(g_ex,g_bx,wl,affp,delta,ci,dt,phtime,4.0,0.3,&
-     &1.0,5.0,2.0,0.5,bcx,1,nx,nyp,nxe,1,0,lp2)
+     &1.0,5.0,2.0,0.5,bcx,1,nx,nyp,nxe,1,ishape,lp2,10.0,xf,yf,noff)
       call gpu_copyout(f2,g_ex,nbr(ndim*nxe*nypmx))
-      call check_r3('LaunchLaser current',f(:,:,1:nyp),f2(:,:,1:nyp))
+      if (ishape==0) then
+         call check_r3('LaunchLaser current',f(:,:,1:nyp),f2(:,:,1:nyp))
+      else
+         call check_r3('LaunchLaser Gaussian current',f(:,:,1:nyp),     &
+     &f2(:,:,1:nyp))
+      endif
       call gpu_copyout(f2,g_bx,nbr(ndim*nxe*nypmx))
       call check_r3('LaunchLaser B guard cells',fb(:,:,1:nyp),          &
      &f2(:,:,1:nyp))
+      enddo
       enddo
 !
       call test_summary()

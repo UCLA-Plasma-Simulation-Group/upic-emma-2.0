@@ -30,6 +30,18 @@ mpirun -np <number of GPUs> ./upic-emma-gpu
 - No CUDA Fortran is needed: the kernels are CUDA C, called from gfortran through `iso_c_binding`.
 - ny must be divisible by the number of MPI processes.
 
+## Single precision
+
+`PRECISION=single` builds everything (Fortran without `-fdefault-real-8`, CUDA with `-DGPU_SINGLE`) in single precision. This is the right choice for GeForce cards, which run double precision 32× slower than single. Energy sums are still accumulated in double, as in the CPU code. Objects go to `build-gpu-single/`, so both precisions can be built side by side.
+
+```
+make -f makefile-gpu PRECISION=single GPUARCH=sm_75
+make -f makefile-tp12-gpu                   # the same, for tp12 (RTX 2060)
+make -f makefile-tp12-gpu test-cuda
+```
+
+Checked: all 108 kernel tests pass in single precision; the largest difference from the single precision CPU routines is 1.4e-6 relative. The pair-shock run agrees with the single precision CPU code to 1e-7 to 1e-6 in every energy over the run. In single mode the kernels do no double precision arithmetic other than the energy accumulations.
+
 ## Perlmutter (NERSC)
 
 ```
@@ -39,6 +51,58 @@ make -f makefile-perlmutter              # -> upic-emma-gpu (A100, sm_80)
 make -f makefile-perlmutter test-cuda    # on a GPU node (salloc -C gpu -q interactive -N 1 -A <project>_g)
 sbatch examples/perlmutter-job.sh        # one MPI process per GPU, 4 per node
 ```
+
+## Kokkos
+
+`makefile-kokkos` builds the Kokkos version of the GPU library, `source/kokkos`, with the Fortran of the GPU branch (`upic-emma-kokkos`). The Kokkos files are written in the style of the Kokkos skeleton codes (`PIC-skeleton-codes/kokkos`): each kernel is a `KOKKOS_INLINE_FUNCTION` that takes the team handle and its scratch memory, and is launched with `kk_launch` and a `KOKKOS_LAMBDA`, with the algorithms of the CUDA kernels unchanged:
+
+| CUDA | Kokkos |
+|---|---|
+| thread block | team of a `Kokkos::TeamPolicy` (one team per block) |
+| `threadIdx.x`, `blockDim.x` | `team.team_rank()`, `team.team_size()` |
+| `blockIdx.x + gridDim.x*blockIdx.y`, `blockIdx.x` | `team.league_rank()` |
+| `gridDim.x` (1D grids) | `team.league_size()` |
+| dynamic `__shared__` memory | team scratch memory, level 0 (`kk_shm`) |
+| `__syncthreads()` | `team.team_barrier()` |
+| `atomicAdd` | `Kokkos::atomic_fetch_add` |
+| `kernel<<<grid,block,ns>>>(args)` | `kk_launch("kernel",grid,block,ns,KOKKOS_LAMBDA(const kk_team &team, char *kk_shm) {kernel(team,kk_shm,args);})` |
+| `cudaMalloc`, `cudaMemcpy`, `cudaMemset` | `kokkos_malloc`, `deep_copy` of unmanaged views |
+| cuFFT | cuFFT on the Kokkos stream (CUDA backend), FFTW (host backends) |
+
+| file | content | CUDA source |
+|---|---|---|
+| `source/kokkos/kkdefs.h` | Kokkos types, `kk_launch`, complex type, `block_sum` | `gpu_compat.h` |
+| `source/kokkos/kklib2.cpp` | Kokkos init, device memory, guard cells, reductions | `gpulib2.cu` |
+| `source/kokkos/kkpush2.cpp` | push, deposits, tile sort | `gpupush2.cu` |
+| `source/kokkos/kkfft2.cpp` | 2D FFT (cuFFT or FFTW) | `gpufft2.cu` |
+| `source/kokkos/kkfield2.cpp`, `kkfield2_hand.cpp` | Fourier-space field solvers, filter | `gpufield2.cu`, `gpufield2_hand.cu` |
+| `source/kokkos/kkpml2.cpp` | PML, Poynting vector, antenna | `gpupml2.cu` |
+
+Each `kk*.cpp` file is a routine-for-routine translation of one CUDA file: every kernel, device function and `extern "C"` entry point keeps its name, arguments and algorithm, so the Fortran interfaces (`gpulib2_c.f90`, `gpufield2_c.f90`, ...) serve both libraries. The CUDA sources in `source/cuda` are plain CUDA (plus the CPU emulation) and contain no Kokkos code. A change to a CUDA kernel, or a regenerated `gpufield2.cu`, has to be carried over to the matching `kk*.cpp` by hand; `make -f makefile-kokkos test` then checks it against the CPU routines.
+
+Build Kokkos once (4.x or 5.x, CMake install), with the CUDA backend for GPUs (Kokkos 5 needs `-DCMAKE_CXX_STANDARD=20`):
+
+```
+git clone https://github.com/kokkos/kokkos.git
+cmake -S kokkos -B kokkos/build-cuda -DCMAKE_CXX_COMPILER=$PWD/kokkos/bin/nvcc_wrapper \
+      -DCMAKE_CXX_STANDARD=20 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$HOME/software/kokkos-install \
+      -DKokkos_ENABLE_CUDA=ON -DKokkos_ENABLE_SERIAL=ON -DKokkos_ARCH_AMPERE80=ON     # or TURING75, VOLTA70, HOPPER90, ...
+cmake --build kokkos/build-cuda -j 8 && cmake --install kokkos/build-cuda
+```
+
+With CUDA 12.4-12.6 set `NVCC_WRAPPER_DEFAULT_COMPILER=g++-13` (or another supported GCC) for this build. For the CPU, use `-DCMAKE_CXX_COMPILER=g++ -DKokkos_ENABLE_OPENMP=ON` instead.
+
+```
+make -f makefile-kokkos                  # -> upic-emma-kokkos, Kokkos from $HOME/software/kokkos-install
+make -f makefile-kokkos test             # kernel tests, 1 and 2 MPI ranks
+make -f makefile-kokkos KOKKOS_HOME=<other Kokkos install>
+mpirun -np <number of GPUs> ./upic-emma-kokkos
+```
+
+- The backend (CUDA or host), the C++ standard and the GPU architecture are read from the Kokkos install. An install with CUDA and OpenMP both enabled (as `~/software/kokkos-install`) runs the kernels with CUDA; the OpenMP flags are passed along because the Kokkos headers require them. `CUDA_PATH`, `NVCC_CCBIN`, `HDF_LIBPATH`, `FINC` and `PRECISION=single` work as in `makefile-gpu`.
+- Objects go to `build-kokkos-<install name>[-single]/`, so several installs and precisions can be built side by side.
+- With a host backend (OpenMP), a team is a group of OpenMP threads. The particle sort needs teams of at least 8, so run with `OMP_NUM_THREADS=8` or more (or `KOKKOS_NUM_THREADS`), and use `mpirun --bind-to none` so that the threads are not all pinned to one core. This build is for testing and portability, not for speed.
+- Only the CUDA and host backends are supported: the FFTs use cuFFT or FFTW. HIP (AMD) would need hipFFT in `gpufft2.cu`.
 
 ## Tests (no GPU needed)
 
@@ -75,6 +139,8 @@ python3 source/cuda/tools/gen_gpufield2.py
 make -f makefile-gpu test
 ```
 
+then carry the changed kernels over to `source/kokkos/kkfield2.cpp`.
+
 ## Differences from the CPU code
 
 - Particles are sorted in 16×16-cell tiles. The CPU code uses 8×2048, which cannot fit in GPU shared memory. Only the particle order changes, so results agree to round-off.
@@ -96,4 +162,5 @@ The GPU solvers reproduce these exactly so that results match; they look like bu
 - Full runs, CPU `upic-emma` against emulated `upic-emma-gpu`:
   - pair shock (PSATD, filter, relativistic pairs): all energies agree to 1e-14; HDF5 fields and phase-space bins identical;
   - laser into plasma with Yee PML (355 steps): energies, PML and escaped energies agree to 1e-14.
-- Not yet run on a real GPU. `make -f makefile-gpu test-cuda` is the first thing to run on one.
+- On an RTX 2060 (sm_75, CUDA 12.6, Kokkos 4.7.1): the 112 kernel tests pass with `upic-emma-gpu` (CUDA) and with `upic-emma-kokkos` (Kokkos CUDA, 1 and 2 MPI ranks, double and single precision), and with Kokkos OpenMP on the CPU. In the pair-shock deck run to t = 20, all energies of the Kokkos and CUDA runs agree to 1e-14 relative, at the same speed.
+- With Kokkos 5.3 (CUDA + OpenMP + Serial, `~/software/kokkos-install`): the 112 kernel tests pass for `test_gpu_kokkos`, `test_gpu` and `test_gpu_emu` on 1 and 2 ranks. In `examples/laser-uniform-plasma` (13,328 steps) the Kokkos and CUDA runs print identical energies, and the HDF5 fields and currents agree to ~1e-10 relative (round-off from the order of the atomic adds in the deposit).

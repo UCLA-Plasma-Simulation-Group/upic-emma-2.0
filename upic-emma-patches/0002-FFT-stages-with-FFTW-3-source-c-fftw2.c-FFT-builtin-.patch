@@ -1,0 +1,4340 @@
+From ca7924aa6f160595af0edf451f811de9c99f4ebc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 20:04:12 -0800
+Subject: [PATCH 2/4] FFT stages with FFTW 3 (source/c/fftw2.c), FFT=builtin
+ keeps the original
+
+The x and y stages of the parallel 2D FFT (PPFFT2RM*XX/XY) move from
+libmpfft2.f to libmpfft2x.f; fftw2.c provides the same routines with
+FFTW, same layout and normalization.  Makefile option FFT=fftw|builtin
+(default fftw) in the CPU makefiles; the GPU build links libmpfft2x.
+test_fft.f90 + compare_fft.py (make -f makefile-tp12 test-fft) check
+round trips and agreement (<5e-15).  Fixes the twiddle stride of the
+scalar inverse x transform (unused by the code) found by the test.
+---
+ README.md                  |   19 +
+ makefile-gnu               |   34 +-
+ makefile-gpu               |    2 +-
+ makefile-hoffman2          |   34 +-
+ makefile-tp12              |   49 +-
+ makefile-wsl               |   34 +-
+ source/c/fftw2.c           |  335 +++++++
+ source/f77/libmpfft2.f     | 1700 +----------------------------------
+ source/f77/libmpfft2x.f    | 1713 ++++++++++++++++++++++++++++++++++++
+ source/test/compare_fft.py |   32 +
+ source/test/test_fft.f90   |  126 +++
+ 11 files changed, 2370 insertions(+), 1708 deletions(-)
+ create mode 100644 source/c/fftw2.c
+ create mode 100644 source/f77/libmpfft2x.f
+ create mode 100644 source/test/compare_fft.py
+ create mode 100644 source/test/test_fft.f90
+
+diff --git a/README.md b/README.md
+index eaffb6d..2e4da93 100644
+--- a/README.md
++++ b/README.md
+@@ -30,6 +30,25 @@ It also supports Doxygen documentation, to use it, type:
+ doxygen Doxyfile
+ 
+ 
++## FFT
++
++The CPU code does the 1D stages of its parallel 2D FFT with FFTW 3
++(`source/c/fftw2.c`); the MPI transposes, the data layout and the
++normalization are those of the original code, so the field solvers are
++unchanged.  The CPU makefiles (`makefile-tp12`, `makefile-gnu`,
++`makefile-wsl`, `makefile-hoffman2`) take two options:
++
++    make -f makefile-tp12                     # FFTW (needs libfftw3-dev)
++    make -f makefile-tp12 FFT=builtin         # original radix-2 FFT, no FFTW
++    make -f makefile-tp12 FFTW_DIR=/path      # FFTW installed in /path/include, /path/lib
++    make -f makefile-tp12 test-fft            # FFTW against the built-in FFT
++
++The plans use `FFTW_ESTIMATE`, so repeated runs give identical results;
++`export UPIC_FFTW_MEASURE=1` lets FFTW time its algorithms instead
++(slightly faster, but the last bits can then change from run to run).
++The GPU build (`README-GPU.md`) uses cuFFT and is not affected.
++
++
+ 
+ ## Input parameters:
+ 
+diff --git a/makefile-gnu b/makefile-gnu
+index a8e2352..6bb8144 100755
+--- a/makefile-gnu
++++ b/makefile-gnu
+@@ -29,6 +29,8 @@ OPTSF77 = -O3 -fdefault-real-8 -fdefault-double-8 -fbounds-check
+ #OPTSF77 = -O1 -g -fbacktrace #-fdefault-real-8 -Wall
+ 
+ OPTSCC = -O3 -std=c99 -fbounds-check
++# fftw2.c: OpenMP over rows and columns
++OPTSFFTW = -O3 -std=c99 -fopenmp
+ #OPTSCC = -O3 -Wall -std=c99
+ 
+ ###################
+@@ -72,6 +74,28 @@ OPENPMD_PATH = ../../Fortran-OpenPMD-File-Writers/
+ # OPENPMD_PATH = /Users/franktsung/vst-extra/FranksFolder/Work/codes/Fortran-OpenPMD-File-Writers
+ HDF_LIBPATH = -L/usr/local/lib -lhdf5_fortran -lhdf5_hl -lhdf5 
+ 
++#######
++# FFT #
++#######
++# The x and y stages of the 2D FFT:
++#   FFT = fftw     FFTW 3 (source/c/fftw2.c), the default
++#   FFT = builtin  the original radix-2 butterflies (source/f77/libmpfft2x.f)
++# e.g.  make -f makefile-gnu FFT=builtin
++# FFTW_DIR: where FFTW 3 is installed (include/ and lib/), if not in a
++# standard place, e.g. make -f makefile-gnu FFTW_DIR=$HOME/fftw-3.3.10
++FFT ?= fftw
++FFTW_DIR ?=
++FFTW_INC = $(if $(FFTW_DIR),-I$(FFTW_DIR)/include)
++comma := ,
++FFTW_LIBS = $(if $(FFTW_DIR),-L$(FFTW_DIR)/lib -Wl$(comma)-rpath$(comma)$(FFTW_DIR)/lib) -lfftw3
++ifeq ($(FFT),builtin)
++FFTOBJ = $(OBJ_PATH)libmpfft2x.o
++FFTLIB =
++else
++FFTOBJ = $(OBJ_PATH)fftw2.o
++FFTLIB = $(FFTW_LIBS)
++endif
++
+ #############
+ # shortcuts #
+ #############
+@@ -107,12 +131,12 @@ OPENPMD_MODS = $(OPENPMD_PATH)/parallel_class.o $(OPENPMD_PATH)/hdf5io_class.o
+ 
+ all : upic-emma clean_mod clean_obj
+ 
+-upic-emma : $(OBJ_PATH)upic-emma.o $(ESOBJS) $(EMOBJS) dtimer.o 
++upic-emma : $(OBJ_PATH)upic-emma.o $(ESOBJS) $(EMOBJS) $(FFTOBJ) dtimer.o 
+ 	$(MPIFC) $(OPTSF90) -o $(TRG_PATH)upic-emma $(OBJ_PATH)upic-emma.o \
+ 	$(ESOBJS) $(EMOBJS) $(ESMODS) $(EMMODS) \
+ 	$(OBJ_PATH)mpplib2.o $(OBJ_PATH)mppmod2.o \
+ 	$(OBJ_PATH)omplib.o $(OBJ_PATH)ompplib2.o \
+-	$(ESHOBJS) $(EMHOBJS) $(OPENPMD_MODS) $(HDF_LIBPATH) dtimer.o 
++	$(ESHOBJS) $(EMHOBJS) $(OPENPMD_MODS) $(FFTOBJ) $(HDF_LIBPATH) dtimer.o $(FFTLIB) 
+ 
+ $(OBJ_PATH)upic-params.o : $(SRC_PATH_F90)upic-params.f90
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)upic-params.o -c $(SRC_PATH_F90)upic-params.f90
+@@ -147,6 +171,12 @@ $(OBJ_PATH)libmpsort2.o : $(SRC_PATH_F77)libmpsort2.f
+ $(OBJ_PATH)libmpgard2.o : $(SRC_PATH_F77)libmpgard2.f
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpgard2.o -c $(SRC_PATH_F77)libmpgard2.f
+ 
++$(OBJ_PATH)libmpfft2x.o : $(SRC_PATH_F77)libmpfft2x.f
++	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpfft2x.o -c $(SRC_PATH_F77)libmpfft2x.f
++
++$(OBJ_PATH)fftw2.o : $(SRC_PATH_C)fftw2.c
++	$(MPICC) $(OPTSFFTW) $(FFTW_INC) -o $(OBJ_PATH)fftw2.o -c $(SRC_PATH_C)fftw2.c
++
+ $(OBJ_PATH)libmpfft2.o : $(SRC_PATH_F77)libmpfft2.f
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpfft2.o -c $(SRC_PATH_F77)libmpfft2.f
+ 
+diff --git a/makefile-gpu b/makefile-gpu
+index 9960065..bc0929a 100644
+--- a/makefile-gpu
++++ b/makefile-gpu
+@@ -88,7 +88,7 @@ FINC =
+ #############
+ # shortcuts #
+ #############
+-F77SRC = libmpinit2 libmpsort2 libmpgard2 libmpfft2 libmpfield2 \
++F77SRC = libmpinit2 libmpsort2 libmpgard2 libmpfft2 libmpfft2x libmpfield2 \
+          libmpfieldpml2 libmpbpush2 libmpcurd2
+ F77OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F77SRC)))
+ 
+diff --git a/makefile-hoffman2 b/makefile-hoffman2
+index 7b11dbf..0d9e695 100755
+--- a/makefile-hoffman2
++++ b/makefile-hoffman2
+@@ -29,6 +29,8 @@ OPTSF77 = -O3 -r8
+ #OPTSF77 = -O1 -g -fbacktrace #-fdefault-real-8 -Wall
+ 
+ OPTSCC = -O3 -std=c99
++# fftw2.c: OpenMP over rows and columns
++OPTSFFTW = -O3 -std=c99 -qopenmp
+ #OPTSCC = -O3 -Wall -std=c99
+ 
+ ###################
+@@ -72,6 +74,28 @@ TRG_PATH =
+ OPENPMD_PATH = ../Fortran-OpenPMD-File-Writers
+ HDF_LIBPATH = -L$(HDF5_LIB) -lhdf5_fortran -lhdf5_hl -lhdf5 -lz
+ 
++#######
++# FFT #
++#######
++# The x and y stages of the 2D FFT:
++#   FFT = fftw     FFTW 3 (source/c/fftw2.c), the default
++#   FFT = builtin  the original radix-2 butterflies (source/f77/libmpfft2x.f)
++# e.g.  make -f makefile-hoffman2 FFT=builtin
++# FFTW_DIR: where FFTW 3 is installed (include/ and lib/), if not in a
++# standard place, e.g. make -f makefile-hoffman2 FFTW_DIR=$HOME/fftw-3.3.10
++FFT ?= fftw
++FFTW_DIR ?=
++FFTW_INC = $(if $(FFTW_DIR),-I$(FFTW_DIR)/include)
++comma := ,
++FFTW_LIBS = $(if $(FFTW_DIR),-L$(FFTW_DIR)/lib -Wl$(comma)-rpath$(comma)$(FFTW_DIR)/lib) -lfftw3
++ifeq ($(FFT),builtin)
++FFTOBJ = $(OBJ_PATH)libmpfft2x.o
++FFTLIB =
++else
++FFTOBJ = $(OBJ_PATH)fftw2.o
++FFTLIB = $(FFTW_LIBS)
++endif
++
+ #############
+ # shortcuts #
+ #############
+@@ -107,12 +131,12 @@ OPENPMD_MODS = $(OPENPMD_PATH)/parallel_class.o $(OPENPMD_PATH)/hdf5io_class.o
+ 
+ all : upic-emma clean_mod clean_obj
+ 
+-upic-emma : $(OBJ_PATH)upic-emma.o $(ESOBJS) $(EMOBJS) dtimer.o 
++upic-emma : $(OBJ_PATH)upic-emma.o $(ESOBJS) $(EMOBJS) $(FFTOBJ) dtimer.o 
+ 	$(MPIFC) $(HDF_LIBPATH) $(OPTSF90) -o $(TRG_PATH)upic-emma $(OBJ_PATH)upic-emma.o \
+ 	$(ESOBJS) $(EMOBJS) $(ESMODS) $(EMMODS) \
+ 	$(OBJ_PATH)mpplib2.o $(OBJ_PATH)mppmod2.o \
+ 	$(OBJ_PATH)omplib.o $(OBJ_PATH)ompplib2.o \
+-	$(ESHOBJS) $(EMHOBJS) $(OPENPMD_MODS) dtimer.o 
++	$(ESHOBJS) $(EMHOBJS) $(OPENPMD_MODS) $(FFTOBJ) dtimer.o $(FFTLIB) 
+ 
+ dtimer.o : $(SRC_PATH_C)dtimer.c
+ 	$(CC) $(OPTSCC) -c $(SRC_PATH_C)dtimer.c
+@@ -147,6 +171,12 @@ $(OBJ_PATH)libmpsort2.o : $(SRC_PATH_F77)libmpsort2.f
+ $(OBJ_PATH)libmpgard2.o : $(SRC_PATH_F77)libmpgard2.f
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpgard2.o -c $(SRC_PATH_F77)libmpgard2.f
+ 
++$(OBJ_PATH)libmpfft2x.o : $(SRC_PATH_F77)libmpfft2x.f
++	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpfft2x.o -c $(SRC_PATH_F77)libmpfft2x.f
++
++$(OBJ_PATH)fftw2.o : $(SRC_PATH_C)fftw2.c
++	$(MPICC) $(OPTSFFTW) $(FFTW_INC) -o $(OBJ_PATH)fftw2.o -c $(SRC_PATH_C)fftw2.c
++
+ $(OBJ_PATH)libmpfft2.o : $(SRC_PATH_F77)libmpfft2.f
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpfft2.o -c $(SRC_PATH_F77)libmpfft2.f
+ 
+diff --git a/makefile-tp12 b/makefile-tp12
+index 8ef1689..0da9f82 100644
+--- a/makefile-tp12
++++ b/makefile-tp12
+@@ -8,11 +8,13 @@
+ #   make -f makefile-tp12            build ./upic-emma
+ #   make -f makefile-tp12 -j8        parallel build
+ #   make -f makefile-tp12 check      show the compilers and libraries found
++#   make -f makefile-tp12 test-fft   check the FFTW FFT against the built-in one
++#   make -f makefile-tp12 FFT=builtin  build with the original FFT instead of FFTW
+ #   make -f makefile-tp12 doc        build the Doxygen documentation (html/)
+ #   make -f makefile-tp12 clean      remove build/ and the executable
+ #
+ # Needs (Ubuntu packages):
+-#   gfortran libopenmpi-dev openmpi-bin libhdf5-openmpi-dev git
++#   gfortran libopenmpi-dev openmpi-bin libhdf5-openmpi-dev libfftw3-dev git
+ #
+ # The openPMD writer (Fortran-OpenPMD-File-Writers) is used from the
+ # first of these that holds its source: ../Fortran-OpenPMD-File-Writers
+@@ -38,6 +40,17 @@ HDF5_DIR ?= /usr/lib/x86_64-linux-gnu/hdf5/openmpi
+ HDF5_INC  = -I$(HDF5_DIR)/include
+ HDF5_LIBS = -L$(HDF5_DIR)/lib -Wl,-rpath,$(HDF5_DIR)/lib -lhdf5_fortran -lhdf5_hl -lhdf5
+ 
++# FFT: the x and y stages of the 2D FFT are done by FFTW 3
++# (source/c/fftw2.c, the default) or, with FFT=builtin, by the original
++# radix-2 butterflies (source/f77/libmpfft2x.f).  Both give the same
++# layout and normalization; FFTW is faster.  FFTW_DIR: where FFTW 3 is
++# installed, if not in a standard place (Ubuntu: apt install libfftw3-dev).
++FFT ?= fftw
++FFTW_DIR ?=
++FFTW_INC  = $(if $(FFTW_DIR),-I$(FFTW_DIR)/include)
++comma := ,
++FFTW_LIBS = $(if $(FFTW_DIR),-L$(FFTW_DIR)/lib -Wl$(comma)-rpath$(comma)$(FFTW_DIR)/lib) -lfftw3
++
+ # Double precision everywhere, legacy F77 argument checking.
+ # Use OPT="-O0 -g -fbacktrace -fcheck=all" for debugging.
+ OPT     = -O2 
+@@ -82,18 +95,26 @@ F90_OBJS = $(addprefix $(B)/, libmpinit2_h.o libmpbpush2_h.o libmpcurd2_h.o \
+ 
+ OPENPMD_OBJS = $(B)/parallel_class.o $(B)/hdf5io_class.o
+ 
+-OBJS = $(F77_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o $(B)/upic-emma.o
++ifeq ($(FFT),builtin)
++FFT_OBJS = $(B)/libmpfft2x.o
++FFT_LIBS =
++else
++FFT_OBJS = $(B)/fftw2.o
++FFT_LIBS = $(FFTW_LIBS)
++endif
++
++OBJS = $(F77_OBJS) $(FFT_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o $(B)/upic-emma.o
+ 
+ #########
+ # Rules #
+ #########
+ 
+-.PHONY: all check doc extract clean clean_results
++.PHONY: all check doc extract clean clean_results test-fft
+ 
+ all: $(EXE)
+ 
+ $(EXE): $(OBJS)
+-	$(MPIFC) $(FFLAGS) -o $@ $(OBJS) $(HDF5_LIBS)
++	$(MPIFC) $(FFLAGS) -o $@ $(OBJS) $(HDF5_LIBS) $(FFT_LIBS)
+ 
+ $(B):
+ 	mkdir -p $(B)
+@@ -113,6 +134,10 @@ $(B)/rvm.o: $(SRC_F90)/parser.f90 | $(B)
+ $(B)/dtimer.o: $(SRC_C)/dtimer.c | $(B)
+ 	$(MPICC) $(CFLAGS) -c $< -o $@
+ 
++# --- FFTW stages of the 2D FFT
++$(B)/fftw2.o: $(SRC_C)/fftw2.c | $(B)
++	$(MPICC) $(CFLAGS) $(FFTW_INC) -c $< -o $@
++
+ # --- openPMD writer (fetched if missing)
+ # one rule fetches both files (safe with make -j)
+ $(OPENPMD_SRC)/hdf5io_class.f:
+@@ -148,6 +173,19 @@ $(B)/upic-emma.o:     $(F90_OBJS) $(OPENPMD_OBJS)
+ # Extras #
+ ##########
+ 
++# Built-in and FFTW transforms of random data of 1 to 5 components, on
++# 1 and 2 ranks and two grid shapes: round trips and agreement (1e-12)
++TESTFFT_RUN ?= mpirun -np
++test-fft: $(B)/libmpfft2.o $(B)/libmpfft2x.o $(B)/fftw2.o $(B)/mpplib2.o
++	$(MPIFC) $(FFLAGS) $(MODFLAGS) -c source/test/test_fft.f90 -o $(B)/test_fft.o
++	$(MPIFC) $(FFLAGS) -o $(B)/test_fft_builtin $(B)/test_fft.o $(B)/libmpfft2.o $(B)/libmpfft2x.o $(B)/mpplib2.o
++	$(MPIFC) $(FFLAGS) -o $(B)/test_fft_fftw $(B)/test_fft.o $(B)/libmpfft2.o $(B)/fftw2.o $(B)/mpplib2.o $(FFTW_LIBS)
++	@cd $(B) && for g in "7 6" "5 7"; do for n in 1 2; do rm -f fft_*.bin; \
++	  $(TESTFFT_RUN) $$n ./test_fft_builtin builtin $$g || exit 1; \
++	  $(TESTFFT_RUN) $$n ./test_fft_fftw fftw $$g || exit 1; \
++	  echo "grid $$g, $$n ranks:"; python3 ../source/test/compare_fft.py builtin fftw | tail -1 || exit 1; \
++	  done; done; rm -f fft_*.bin
++
+ check:
+ 	@echo "MPI Fortran : $$(command -v $(MPIFC) || echo 'NOT FOUND (apt install libopenmpi-dev)')"
+ 	@$(MPIFC) --version 2>/dev/null | head -1 || true
+@@ -157,6 +195,9 @@ check:
+ 	 then echo "HDF5        : $(HDF5_DIR)"; \
+ 	 else echo "HDF5        : Fortran library NOT FOUND in $(HDF5_DIR) (apt install libhdf5-openmpi-dev)"; fi
+ 	@echo "openPMD     : $(OPENPMD_SRC) $$([ -e $(OPENPMD_SRC)/hdf5io_class.f ] && echo '(present)' || echo '(will be cloned)')"
++	@if [ -n "$(FFTW_DIR)" ] && [ -e $(FFTW_DIR)/include/fftw3.h ] || [ -z "$(FFTW_DIR)" ] && echo '#include <fftw3.h>' | $(MPICC) -E -x c - >/dev/null 2>&1; \
++	 then echo "FFTW        : found (FFT=$(FFT))"; \
++	 else echo "FFTW        : fftw3.h NOT FOUND (apt install libfftw3-dev, or make FFT=builtin)"; fi
+ 	@echo "doxygen     : $$(command -v doxygen || echo 'not found (only needed for make doc)')"
+ 
+ doc:
+diff --git a/makefile-wsl b/makefile-wsl
+index 595ea05..480a575 100644
+--- a/makefile-wsl
++++ b/makefile-wsl
+@@ -29,6 +29,8 @@ OPTSF77 = -O3 -fdefault-real-8 -fdefault-double-8 -fbounds-check
+ #OPTSF77 = -O1 -g -fbacktrace #-fdefault-real-8 -Wall
+ 
+ OPTSCC = -O3 -std=c99 -fbounds-check
++# fftw2.c: OpenMP over rows and columns
++OPTSFFTW = -O3 -std=c99 -fopenmp
+ #OPTSCC = -O3 -Wall -std=c99
+ 
+ ###################
+@@ -73,6 +75,28 @@ OPENPMD_PATH = ../Fortran-OpenPMD-File-Writers/
+ # HDF_LIBPATH = -L/usr/local/lib -lhdf5_fortran -lhdf5_hl -lhdf5 -lz
+ HDF_LIBPATH = -L/usr/local/lib -lz -lhdf5 -lhdf5_hl -lhdf5_fortran 
+ 
++#######
++# FFT #
++#######
++# The x and y stages of the 2D FFT:
++#   FFT = fftw     FFTW 3 (source/c/fftw2.c), the default
++#   FFT = builtin  the original radix-2 butterflies (source/f77/libmpfft2x.f)
++# e.g.  make -f makefile-wsl FFT=builtin
++# FFTW_DIR: where FFTW 3 is installed (include/ and lib/), if not in a
++# standard place, e.g. make -f makefile-wsl FFTW_DIR=$HOME/fftw-3.3.10
++FFT ?= fftw
++FFTW_DIR ?=
++FFTW_INC = $(if $(FFTW_DIR),-I$(FFTW_DIR)/include)
++comma := ,
++FFTW_LIBS = $(if $(FFTW_DIR),-L$(FFTW_DIR)/lib -Wl$(comma)-rpath$(comma)$(FFTW_DIR)/lib) -lfftw3
++ifeq ($(FFT),builtin)
++FFTOBJ = $(OBJ_PATH)libmpfft2x.o
++FFTLIB =
++else
++FFTOBJ = $(OBJ_PATH)fftw2.o
++FFTLIB = $(FFTW_LIBS)
++endif
++
+ #############
+ # shortcuts #
+ #############
+@@ -108,12 +132,12 @@ OPENPMD_MODS = $(OPENPMD_PATH)/parallel_class.o $(OPENPMD_PATH)/hdf5io_class.o
+ 
+ all : upic-emma clean_mod clean_obj
+ 
+-upic-emma : $(OBJ_PATH)upic-emma.o $(ESOBJS) $(EMOBJS) dtimer.o 
++upic-emma : $(OBJ_PATH)upic-emma.o $(ESOBJS) $(EMOBJS) $(FFTOBJ) dtimer.o 
+ 	$(MPIFC) $(OPTSF90) -o $(TRG_PATH)upic-emma $(OBJ_PATH)upic-emma.o \
+ 	$(ESOBJS) $(EMOBJS) $(ESMODS) $(EMMODS) \
+ 	$(OBJ_PATH)mpplib2.o $(OBJ_PATH)mppmod2.o \
+ 	$(OBJ_PATH)omplib.o $(OBJ_PATH)ompplib2.o \
+-	$(ESHOBJS) $(EMHOBJS) $(OPENPMD_MODS) $(HDF_LIBPATH) dtimer.o 
++	$(ESHOBJS) $(EMHOBJS) $(OPENPMD_MODS) $(FFTOBJ) $(HDF_LIBPATH) dtimer.o $(FFTLIB) 
+ 
+ $(OBJ_PATH)upic-params.o : $(SRC_PATH_F90)upic-params.f90
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)upic-params.o -c $(SRC_PATH_F90)upic-params.f90
+@@ -148,6 +172,12 @@ $(OBJ_PATH)libmpsort2.o : $(SRC_PATH_F77)libmpsort2.f
+ $(OBJ_PATH)libmpgard2.o : $(SRC_PATH_F77)libmpgard2.f
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpgard2.o -c $(SRC_PATH_F77)libmpgard2.f
+ 
++$(OBJ_PATH)libmpfft2x.o : $(SRC_PATH_F77)libmpfft2x.f
++	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpfft2x.o -c $(SRC_PATH_F77)libmpfft2x.f
++
++$(OBJ_PATH)fftw2.o : $(SRC_PATH_C)fftw2.c
++	$(MPICC) $(OPTSFFTW) $(FFTW_INC) -o $(OBJ_PATH)fftw2.o -c $(SRC_PATH_C)fftw2.c
++
+ $(OBJ_PATH)libmpfft2.o : $(SRC_PATH_F77)libmpfft2.f
+ 	$(MPIFC) $(OPTSF90) -o $(OBJ_PATH)libmpfft2.o -c $(SRC_PATH_F77)libmpfft2.f
+ 
+diff --git a/source/c/fftw2.c b/source/c/fftw2.c
+new file mode 100644
+index 0000000..b18b07b
+--- /dev/null
++++ b/source/c/fftw2.c
+@@ -0,0 +1,335 @@
++/*---------------------------------------------------------------------
++  fftw2.c : x and y stages of UPIC-EMMA's parallel 2D real-to-complex
++            FFT, done with FFTW 3
++
++  Replaces source/f77/libmpfft2x.f (Decyk's radix-2 butterflies) when
++  the code is built with FFT=fftw.  The routines have the same Fortran
++  names, arguments, data layout and normalization, so the wrappers
++  WPPFFT2RM, WPPFFT2RM2, WPPFFT2RM3, WPPFFT2RMN (libmpfft2.f), the MPI
++  transposes and all field solvers are unchanged.  The tables mixup and
++  sct are accepted and ignored.
++
++  Layout (Fortran indices, nxh = nx/2, ks = kstrt - 1):
++    x stage, f(ndim,nxvh,kypd):
++      real space    the row i holds the reals f_r(c,x), x = 1..nx, in
++                    the real array f_r(ndim,2*nxvh,kypd) that f overlays
++      fourier space f(c,j,i) = mode kx = j-1 of component c, j = 1..nxh,
++                    forward (isign = -1, exp(-i kx x)) scaled by
++                    1/(nx*ny); imag(f(c,1,i)) = real part of the mode
++                    kx = nx/2
++    y stage, g(ndim,nyv,kxp):
++      g(c,k,j) = mode ky = k-1, complex FFT in y without scaling;
++      on ks = 0 the column j = 1 holds kx = 0 in k = 1..ny/2+1 and
++      kx = nx/2 in k = ny/2+2..ny (unscrambled after the forward
++      transform, scrambled before the inverse, as in PPFFT2RMXY)
++
++  Each row (x stage) or column (y stage) is gathered into an aligned
++  buffer, transformed by a 1D FFTW plan and scattered back; rows and
++  columns are shared among OpenMP threads.
++
++  Precision: Fortran real must match real_t.  The CPU makefiles compile
++  Fortran with -fdefault-real-8, which is the default here; add
++  -DUPIC_SINGLE (and link -lfftw3f) for a single precision build.
++
++  Plans use FFTW_ESTIMATE, so a run gives the same answer each time.
++  Set the environment variable UPIC_FFTW_MEASURE=1 to let FFTW time
++  its algorithms when the plans are made (slightly faster transforms,
++  but the choice, and so the last bits of the result, can change from
++  run to run).
++---------------------------------------------------------------------*/
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <fftw3.h>
++#ifdef _OPENMP
++#include <omp.h>
++#endif
++
++#ifdef UPIC_SINGLE
++typedef float real_t;
++#define FFTW(name) fftwf_##name
++#else
++typedef double real_t;
++#define FFTW(name) fftw_##name
++#endif
++typedef FFTW(complex) cplx_t;
++
++/* Fortran external names: lower case with a trailing underscore      */
++/* (gfortran, ifort/ifx, nvfortran, Cray ftn defaults)                */
++#ifndef FNAME
++#define FNAME(name) name##_
++#endif
++
++/*--------------------------------------------------------------------*/
++/* plans, one set per (nx, ny); made outside parallel regions          */
++static int pnx = 0, pny = 0;
++static FFTW(plan) plan_r2c = NULL, plan_c2r = NULL;
++static FFTW(plan) plan_yf = NULL, plan_yb = NULL;
++
++/* per-thread work buffers, aligned by fftw_malloc like the planning  */
++/* buffers, so the new-array execute functions may use them          */
++static int nthr = 0;
++static long wlen = 0;
++static real_t **wr = NULL;     /* nx reals                              */
++static cplx_t **wc = NULL;     /* max(nx/2+1, ny) complex               */
++static real_t **row = NULL;    /* one row of the x stage, all components */
++static long rowlen = 0;
++
++static int nthreads(void) {
++#ifdef _OPENMP
++   return omp_get_max_threads();
++#else
++   return 1;
++#endif
++}
++
++static int thread_id(void) {
++#ifdef _OPENMP
++   return omp_get_thread_num();
++#else
++   return 0;
++#endif
++}
++
++static void *xmalloc(size_t n) {
++   void *p = FFTW(malloc)(n > 0 ? n : 1);
++   if (p == NULL) {
++      fprintf(stderr,"fftw2: out of memory (%lu bytes)\n",
++              (unsigned long) n);
++      exit(1);
++   }
++   return p;
++}
++
++static void free_buffers(void) {
++   int t;
++   for (t = 0; t < nthr; t++) {
++      FFTW(free)(wr[t]);
++      FFTW(free)(wc[t]);
++      FFTW(free)(row[t]);
++   }
++   free(wr); free(wc); free(row);
++   wr = NULL; wc = NULL; row = NULL;
++   nthr = 0; wlen = 0; rowlen = 0;
++}
++
++/* make sure the plans for (nx, ny) and the buffers for rows of ndim  */
++/* components exist; called serially at the start of each routine     */
++static void setup(int nx, int ny, int ndim) {
++   int nxh = nx/2, t, nt = nthreads();
++   long need = (nxh + 1) > ny ? (nxh + 1) : ny;
++   long nrow = 2L*(nxh + 1)*ndim;
++   if (nt != nthr || need > wlen || nrow > rowlen || nx != pnx || ny != pny) {
++      long wl = need > wlen ? need : wlen;
++      long rl = nrow > rowlen ? nrow : rowlen;
++      if (nthr > 0) free_buffers();
++      nthr = nt;
++      wlen = wl;
++      rowlen = rl;
++      wr = (real_t **) malloc(nthr*sizeof(real_t *));
++      wc = (cplx_t **) malloc(nthr*sizeof(cplx_t *));
++      row = (real_t **) malloc(nthr*sizeof(real_t *));
++      if (wr == NULL || wc == NULL || row == NULL) {
++         fprintf(stderr,"fftw2: out of memory\n");
++         exit(1);
++      }
++      for (t = 0; t < nthr; t++) {
++         wr[t] = (real_t *) xmalloc((size_t) (nx > 2*wlen ? nx : 2*wlen)
++                                    *sizeof(real_t));
++         wc[t] = (cplx_t *) xmalloc((size_t) wlen*sizeof(cplx_t));
++         row[t] = (real_t *) xmalloc((size_t) rowlen*sizeof(real_t));
++      }
++   }
++   if (nx != pnx || ny != pny) {
++      unsigned flags = FFTW_ESTIMATE;
++      const char *e = getenv("UPIC_FFTW_MEASURE");
++      if (e != NULL && e[0] != '\0' && e[0] != '0') flags = FFTW_MEASURE;
++      if (plan_r2c) {
++         FFTW(destroy_plan)(plan_r2c); FFTW(destroy_plan)(plan_c2r);
++         FFTW(destroy_plan)(plan_yf); FFTW(destroy_plan)(plan_yb);
++      }
++      /* FFTW_MEASURE overwrites the arrays: plan on thread 0's work  */
++      /* buffers, which hold nothing at this point                    */
++      plan_r2c = FFTW(plan_dft_r2c_1d)(nx,wr[0],wc[0],flags);
++      plan_c2r = FFTW(plan_dft_c2r_1d)(nx,wc[0],wr[0],flags);
++      plan_yf = FFTW(plan_dft_1d)(ny,wc[0],wc[0],FFTW_FORWARD,flags);
++      plan_yb = FFTW(plan_dft_1d)(ny,wc[0],wc[0],FFTW_BACKWARD,flags);
++      if (!plan_r2c || !plan_c2r || !plan_yf || !plan_yb) {
++         fprintf(stderr,"fftw2: FFTW could not make plans for nx=%d ny=%d\n",
++                 nx,ny);
++         exit(1);
++      }
++      pnx = nx;
++      pny = ny;
++   }
++}
++
++/*--------------------------------------------------------------------*/
++/* x stage for rows kypi..kypi+kypp-1 of f(ndim,nxvh,kypd)            */
++static void fft_x(real_t *f, int isign, int indx, int indy, int kstrt,
++                  int kypi, int kypp, int nxvh, int ndim) {
++   int nx = 1 << indx, ny = 1 << indy, nxh = nx/2;
++   int i;
++   long nxe = 2L*nxvh;               /* reals per component row      */
++   real_t ani = (real_t) (1.0/((double) nx*(double) ny));
++   if (kstrt > ny || kypp <= 0) return;
++   setup(nx,ny,ndim);
++#pragma omp parallel for schedule(static)
++   for (i = kypi - 1; i < kypi - 1 + kypp; i++) {
++      int t = thread_id(), c, x, kx;
++      real_t *r = wr[t];
++      cplx_t *w = wc[t];
++      real_t *b = row[t];
++      real_t *fi = f + (long) ndim*nxe*i;   /* row i, ndim*nxe reals  */
++      if (isign < 0) {
++/* real (c,x) -> complex (c,kx); copy the row first, since input and  */
++/* output share the row with different layouts                        */
++         memcpy(b,fi,(size_t) ndim*nx*sizeof(real_t));
++         for (c = 0; c < ndim; c++) {
++            for (x = 0; x < nx; x++) r[x] = b[c + (long) ndim*x];
++            FFTW(execute_dft_r2c)(plan_r2c,r,w);
++            /* kx = 0 holds (mode 0, mode nx/2), both real            */
++            fi[2*c] = ani*w[0][0];
++            fi[2*c+1] = ani*w[nxh][0];
++            for (kx = 1; kx < nxh; kx++) {
++               long o = 2L*(c + (long) ndim*kx);
++               fi[o] = ani*w[kx][0];
++               fi[o+1] = ani*w[kx][1];
++            }
++         }
++      }
++      else {
++/* complex (c,kx) -> real (c,x), not scaled                           */
++         memcpy(b,fi,(size_t) 2*ndim*nxh*sizeof(real_t));
++         for (c = 0; c < ndim; c++) {
++            w[0][0] = b[2*c];
++            w[0][1] = 0.0;
++            w[nxh][0] = b[2*c+1];
++            w[nxh][1] = 0.0;
++            for (kx = 1; kx < nxh; kx++) {
++               long o = 2L*(c + (long) ndim*kx);
++               w[kx][0] = b[o];
++               w[kx][1] = b[o+1];
++            }
++            FFTW(execute_dft_c2r)(plan_c2r,w,r);
++            for (x = 0; x < nx; x++) fi[c + (long) ndim*x] = r[x];
++         }
++      }
++   }
++}
++
++/*--------------------------------------------------------------------*/
++/* y stage for columns kxpi..kxpi+kxpp-1 of g(ndim,nyv,kxp)           */
++static void fft_y(real_t *g, int isign, int indx, int indy, int kstrt,
++                  int kxpi, int kxpp, int nyv, int ndim) {
++   int nx = 1 << indx, ny = 1 << indy, nxh = nx/2, nyh = ny/2;
++   int ny2 = ny + 2;
++   int j, c, k;
++   int ks = kstrt - 1;
++   if (kstrt > nxh || kxpp <= 0) return;
++   setup(nx,ny,ndim);
++/* inverse (Fourier to real): combine modes kx = 0 and kx = nx/2 of   */
++/* column 1 first                                                     */
++   if (isign > 0 && ks == 0 && kxpi == 1) {
++      for (c = 0; c < ndim; c++) {
++         for (k = 2; k <= nyh; k++) {
++            real_t *a = g + 2L*(c + (long) ndim*(k-1));
++            real_t *z = g + 2L*(c + (long) ndim*(ny2-k-1));
++            real_t sr = z[1], si = z[0];          /* s = (im z, re z) */
++            real_t ar = a[0], ai = a[1];
++            z[0] = ar - sr;  z[1] = -(ai - si);   /* conjg(a - s)     */
++            a[0] = ar + sr;  a[1] = ai + si;      /* a + s            */
++         }
++      }
++   }
++#pragma omp parallel for schedule(static)
++   for (j = kxpi - 1; j < kxpi - 1 + kxpp; j++) {
++      int t = thread_id(), cc, kk;
++      cplx_t *w = wc[t];
++      for (cc = 0; cc < ndim; cc++) {
++         real_t *col = g + 2L*(cc + (long) ndim*(long) nyv*j);
++         for (kk = 0; kk < ny; kk++) {
++            w[kk][0] = col[2L*ndim*kk];
++            w[kk][1] = col[2L*ndim*kk+1];
++         }
++         FFTW(execute_dft)(isign < 0 ? plan_yf : plan_yb,w,w);
++         for (kk = 0; kk < ny; kk++) {
++            col[2L*ndim*kk] = w[kk][0];
++            col[2L*ndim*kk+1] = w[kk][1];
++         }
++      }
++   }
++/* forward (real to Fourier): separate modes kx = 0 and kx = nx/2     */
++   if (isign < 0 && ks == 0 && kxpi == 1) {
++      for (c = 0; c < ndim; c++) {
++         for (k = 2; k <= nyh; k++) {
++            real_t *a = g + 2L*(c + (long) ndim*(k-1));
++            real_t *z = g + 2L*(c + (long) ndim*(ny2-k-1));
++            real_t sr = z[0], si = z[1];
++            real_t ar = a[0], ai = a[1];
++/* z = 0.5*(aimag(a + s), real(a - s)), a = 0.5*(real(a + s), aimag(a - s)) */
++            z[0] = 0.5*(ai + si);  z[1] = 0.5*(ar - sr);
++            a[0] = 0.5*(ar + sr);  a[1] = 0.5*(ai - si);
++         }
++      }
++   }
++}
++
++/*--------------------------------------------------------------------*/
++/* Fortran entry points, same arguments as in libmpfft2x.f            */
++
++void FNAME(ppfft2rmxx)(real_t *f, int *isign, int *mixup, real_t *sct,
++                       int *indx, int *indy, int *kstrt, int *kypi,
++                       int *kypp, int *nxvh, int *kypd, int *nxhyd,
++                       int *nxyhd) {
++   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,1);
++}
++
++void FNAME(ppfft2rmxy)(real_t *g, int *isign, int *mixup, real_t *sct,
++                       int *indx, int *indy, int *kstrt, int *kxpi,
++                       int *kxpp, int *nyv, int *kxp, int *nxhyd,
++                       int *nxyhd) {
++   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,1);
++}
++
++void FNAME(ppfft2rm2xx)(real_t *f, int *isign, int *mixup, real_t *sct,
++                        int *indx, int *indy, int *kstrt, int *kypi,
++                        int *kypp, int *nxvh, int *kypd, int *nxhyd,
++                        int *nxyhd) {
++   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,2);
++}
++
++void FNAME(ppfft2rm2xy)(real_t *g, int *isign, int *mixup, real_t *sct,
++                        int *indx, int *indy, int *kstrt, int *kxpi,
++                        int *kxpp, int *nyv, int *kxp, int *nxhyd,
++                        int *nxyhd) {
++   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,2);
++}
++
++void FNAME(ppfft2rm3xx)(real_t *f, int *isign, int *mixup, real_t *sct,
++                        int *indx, int *indy, int *kstrt, int *kypi,
++                        int *kypp, int *nxvh, int *kypd, int *nxhyd,
++                        int *nxyhd) {
++   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,3);
++}
++
++void FNAME(ppfft2rm3xy)(real_t *g, int *isign, int *mixup, real_t *sct,
++                        int *indx, int *indy, int *kstrt, int *kxpi,
++                        int *kxpp, int *nyv, int *kxp, int *nxhyd,
++                        int *nxyhd) {
++   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,3);
++}
++
++void FNAME(ppfft2rmnxx)(real_t *f, real_t *ss, int *isign, int *mixup,
++                        real_t *sct, int *indx, int *indy, int *kstrt,
++                        int *kypi, int *kypp, int *nxvh, int *kypd,
++                        int *ndim, int *nxhyd, int *nxyhd) {
++   fft_x(f,*isign,*indx,*indy,*kstrt,*kypi,*kypp,*nxvh,*ndim);
++}
++
++void FNAME(ppfft2rmnxy)(real_t *g, int *isign, int *mixup, real_t *sct,
++                        int *indx, int *indy, int *kstrt, int *kxpi,
++                        int *kxpp, int *nyv, int *kxp, int *ndim,
++                        int *nxhyd, int *nxyhd) {
++   fft_y(g,*isign,*indx,*indy,*kstrt,*kxpi,*kxpp,*nyv,*ndim);
++}
+diff --git a/source/f77/libmpfft2.f b/source/f77/libmpfft2.f
+index 980edc1..8a5c7ca 100644
+--- a/source/f77/libmpfft2.f
++++ b/source/f77/libmpfft2.f
+@@ -12,15 +12,9 @@
+ ! WPPFFT2RM2 wrapper function for 2 component vector 2d real/complex FFT
+ ! WPPFFT2RM3 wrapper function for 3 component vector 2d real/complex FFT
+ ! WPPFFT2RMN wrapper function for n component vector 2d real/complex FFT
+-! PPFFT2RMXX performs x part of scalar 2d real/complex FFT
+-! PPFFT2RMXY performs y part of scalar 2d real/complex FFT
+-! PPFFT2RM2XX performs x part of 2 component vector 2d real/complex FFT
+-! PPFFT2RM2XY performs y part of 2 component vector 2d real/complex FFT
+-! PPFFT2RM3XX performs x part of 3 component vector 2d real/complex FFT
+-! PPFFT2RM3XY performs y part of 3 component vector 2d real/complex FFT
+-! PPFFT2RMNXX performs x part of n component vector 2d real/complex FFT
+-! PPFFT2RMNXY performs y part of n component vector 2d real/complex FFT
+-! MPPSWAPC2N swaps components for multiple ffts
++! The x and y parts they call (PPFFT2RM*XX, PPFFT2RM*XY) are in
++! libmpfft2x.f (built-in butterflies) or source/c/fftw2.c (FFTW); the
++! makefile option FFT selects one.
+ ! written by Viktor K. Decyk, UCLA
+ ! copyright 2016, regents of the university of california
+ ! update: january 20, 2016
+@@ -478,1691 +472,3 @@
+       if (ntpose.eq.0) ttp = ttp + tf
+       return
+       end
+-!-----------------------------------------------------------------------
+-!> @brief Performs the x part of a two dimensional real to complex fast fourier
+-!> transform and its inverse, for a subset of y, using complex arithmetic, with
+-!> OpenMP, for data which is distributed in blocks
+-!>
+-!> @param[in,out] f field array (see the routine description for its layout)
+-!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+-!>        Fourier space to real space
+-!> @param[in] mixup array of bit reversed addresses
+-!> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] kstrt starting data block number
+-!> @param[in] kypi initial y index used
+-!> @param[in] kypp number of y indices used
+-!> @param[in] nxvh first dimension of f
+-!> @param[in] kypd second dimension of f
+-!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+-!> @param[in] nxyhd one half of maximum of (nx,ny)
+-!>
+-!> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RMXX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp,&
+-     &nxvh,kypd,nxhyd,nxyhd)
+-! this subroutine performs the x part of a two dimensional real to
+-! complex fast fourier transform and its inverse, for a subset of y,
+-! using complex arithmetic, with OpenMP,
+-! for data which is distributed in blocks
+-! for isign = (-1,1), input: all, output: f
+-! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+-! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+-! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
+-! if isign = -1, an inverse fourier transform is performed
+-! f(n,m) = (1/nx*ny)*sum(f(j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
+-! if isign = 1, a forward fourier transform is performed
+-! f(j,k) = sum(f(n,m)*exp(sqrt(-1)*2pi*n*j/nx)
+-! kstrt = starting data block number
+-! kypi = initial y index used
+-! kypp = number of y indices used
+-! nxvh = first dimension of f
+-! kypd = second dimension of f
+-! mixup = array of bit reversed addresses
+-! sct = sine/cosine table
+-! nxhyd = maximum of (nx/2,ny)
+-! nxyhd = one half of maximum of (nx,ny)
+-! the real data is stored in a complex array of length nx/2, ny
+-! with the odd/even x points stored in the real/imaginary parts.
+-! in complex notation, fourier coefficients are stored as follows:
+-! f(j,k) = mode j-1,kk-1, where kk = k + kyp*(kstrt - 1)
+-! 1 <= j <= nx/2 and 1 <= kk <= ny, except for
+-! f(1,k) = mode nx/2,kk-1, where ny/2+2 <= kk <= ny, and
+-! imaginary part of f(1,1) = real part of mode nx/2,0 on mode kstrt=0
+-! imaginary part of f(1,1) = real part of mode nx/2,ny/2
+-! on mode kstrt=(ny/2)/kyp
+-! written by viktor k. decyk, ucla
+-! parallel, RISC optimized version
+-      implicit none
+-      integer isign, indx, indy, kstrt, nxvh, kypi, kypp, kypd
+-      integer nxhyd, nxyhd, mixup
+-      complex f, sct
+-      dimension f(nxvh,kypd)
+-      dimension mixup(nxhyd), sct(nxyhd)
+-! local data
+-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+-      integer nxy, nxhy, kypt, j, k, nrx
+-      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
+-      real ani
+-      complex s, t, t1
+-      indx1 = indx - 1
+-      indx1y = max0(indx1,indy)
+-      nx = 2**indx
+-      nxh = nx/2
+-      nxhh = nx/4
+-      nxh2 = nxh + 2
+-      ny = 2**indy
+-      nxy = max0(nx,ny)
+-      nxhy = 2**indx1y
+-      kypt = kypi + kypp - 1
+-      if (kstrt.gt.ny) return
+-      if (isign.gt.0) go to 70
+-! inverse fourier transform
+-      ani = 0.5/(real(nx)*real(ny))
+-      nrxb = nxhy/nxh
+-      nrx = nxy/nxh
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t,t1)
+-      do 60 i = kypi, kypt
+-! bit-reverse array elements in x
+-      do 10 j = 1, nxh
+-      j1 = (mixup(j) - 1)/nrxb + 1
+-      if (j.lt.j1) then
+-         t = f(j1,i)
+-         f(j1,i) = f(j,i)
+-         f(j,i) = t
+-      endif
+-   10 continue
+-! then transform in x
+-      do 40 m = 1, indx1
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nxhh/ns
+-      kmr = km*nrx
+-      do 30 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 20 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = sct(1+kmr*(j-1))
+-      t = s*f(j2,i)
+-      f(j2,i) = f(j1,i) - t
+-      f(j1,i) = f(j1,i) + t
+-   20 continue
+-   30 continue
+-   40 continue
+-! unscramble coefficients and normalize
+-      kmr = nxy/nx
+-      do 50 j = 2, nxhh
+-      t1 = cmplx(aimag(sct(1+kmr*(j-1))),-real(sct(1+kmr*(j-1))))
+-      t = conjg(f(nxh2-j,i))
+-      s = f(j,i) + t
+-      t = (f(j,i) - t)*t1
+-      f(j,i) = ani*(s + t)
+-      f(nxh2-j,i) = ani*conjg(s - t)
+-   50 continue
+-      f(1,i) = 2.0*ani*cmplx(real(f(1,i)) + aimag(f(1,i)),              &
+-     &                       real(f(1,i)) - aimag(f(1,i)))
+-      if (nxhh.gt.0) f(nxhh+1,i) = 2.0*ani*conjg(f(nxhh+1,i))
+-   60 continue
+-!$OMP END PARALLEL DO
+-      return
+-! forward fourier transform
+-   70 nrxb = nxhy/nxh
+-      nrx = nxhy/nxh
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t,t1)
+-      do 130 i = kypi, kypt
+-! scramble coefficients
+-      kmr = nxy/nx
+-      do 80 j = 2, nxhh
+-      t1 = cmplx(aimag(sct(1+kmr*(j-1))),real(sct(1+kmr*(j-1))))
+-      t = conjg(f(nxh2-j,i))
+-      s = f(j,i) + t
+-      t = (f(j,i) - t)*t1
+-      f(j,i) = s + t
+-      f(nxh2-j,i) = conjg(s - t)
+-   80 continue
+-      f(1,i) = cmplx(real(f(1,i)) + aimag(f(1,i)),                      &
+-     &               real(f(1,i)) - aimag(f(1,i)))
+-      if (nxhh.gt.0) f(nxhh+1,i) = 2.0*conjg(f(nxhh+1,i))
+-! bit-reverse array elements in x
+-      do 90 j = 1, nxh
+-      j1 = (mixup(j) - 1)/nrxb + 1
+-      if (j.lt.j1) then
+-         t = f(j1,i)
+-         f(j1,i) = f(j,i)
+-         f(j,i) = t
+-      endif
+-   90 continue
+-! then transform in x
+-      do 120 m = 1, indx1
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nxhh/ns
+-      kmr = km*nrx
+-      do 110 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 100 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = conjg(sct(1+kmr*(j-1)))
+-      t = s*f(j2,i)
+-      f(j2,i) = f(j1,i) - t
+-      f(j1,i) = f(j1,i) + t
+-  100 continue
+-  110 continue
+-  120 continue
+-  130 continue
+-!$OMP END PARALLEL DO
+-      return
+-      end
+-!-----------------------------------------------------------------------
+-!> @brief Performs the y part of a two dimensional real to complex fast fourier
+-!> transform and its inverse, for a subset of x, using complex arithmetic, with
+-!> OpenMP, for data which is distributed in blocks
+-!>
+-!> @param[in,out] g second field array (see the routine description)
+-!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+-!>        Fourier space to real space
+-!> @param[in] mixup array of bit reversed addresses
+-!> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] kstrt starting data block number
+-!> @param[in] kxpi initial x index used
+-!> @param[in] kxpp number of x indices used
+-!> @param[in] nyv first dimension of g
+-!> @param[in] kxp number of x indices per block; number of data values per block
+-!>        in x
+-!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+-!> @param[in] nxyhd one half of maximum of (nx,ny)
+-!>
+-!> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RMXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,&
+-     &nyv,kxp,nxhyd,nxyhd)
+-! this subroutine performs the y part of a two dimensional real to
+-! complex fast fourier transform and its inverse, for a subset of x,
+-! using complex arithmetic, with OpenMP,
+-! for data which is distributed in blocks
+-! for isign = (-1,1), input: all, output: g
+-! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+-! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+-! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
+-! if isign = -1, an inverse fourier transform is performed
+-! g(m,n) = sum(g(k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
+-! if isign = 1, a forward fourier transform is performed
+-! g(k,j) = sum(g(m,n)*exp(sqrt(-1)*2pi*m*k/ny))
+-! kstrt = starting data block number
+-! kxp = number of x indices per block
+-! kxpi = initial x index used
+-! kxpp = number of x indices used
+-! nyv = first dimension of g
+-! kxp = number of data values per block in x
+-! mixup = array of bit reversed addresses
+-! sct = sine/cosine table
+-! nxhyd = maximum of (nx/2,ny)
+-! nxyhd = one half of maximum of (nx,ny)
+-! the real data is stored in a complex array of length nx/2, ny
+-! with the odd/even x points stored in the real/imaginary parts.
+-! in complex notation, fourier coefficients are stored as follows:
+-! g(k,j) = mode jj-1,k-1, where jj = j + kxp*(kstrt - 1)
+-! 1 <= jj <= nx/2 and 1 <= k <= ny, except for
+-! g(k,1) = mode nx/2,k-1, where ny/2+2 <= k <= ny, and
+-! imaginary part of g(1,1) = real part of mode nx/2,0 and
+-! imaginary part of g(ny/2+1,1) = real part of mode nx/2,ny/2
+-! on node kstrt=0
+-! written by viktor k. decyk, ucla
+-! parallel, RISC optimized version
+-      implicit none
+-      integer isign, indx, indy, kstrt, kxpi, kxpp, nyv, kxp
+-      integer nxhyd, nxyhd, mixup
+-      complex g, sct
+-      dimension g(nyv,kxp)
+-      dimension mixup(nxhyd), sct(nxyhd)
+-! local data
+-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
+-      integer nxy, nxhy, ks, kxpt, j, k, nry
+-      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
+-      complex s, t
+-      indx1 = indx - 1
+-      indx1y = max0(indx1,indy)
+-      nx = 2**indx
+-      nxh = nx/2
+-      ny = 2**indy
+-      nyh = ny/2
+-      ny2 = ny + 2
+-      nxy = max0(nx,ny)
+-      nxhy = 2**indx1y
+-      ks = kstrt - 1
+-      kxpt = kxpi + kxpp - 1
+-      if (kstrt.gt.nxh) return
+-      if (isign.gt.0) go to 70
+-! inverse fourier transform
+-      nryb = nxhy/ny
+-      nry = nxy/ny
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t)
+-      do 50 i = kxpi, kxpt
+-! bit-reverse array elements in y
+-      do 10 k = 1, ny
+-      k1 = (mixup(k) - 1)/nryb + 1
+-      if (k.lt.k1) then
+-         t = g(k1,i)
+-         g(k1,i) = g(k,i)
+-         g(k,i) = t
+-      endif
+-   10 continue
+-! then transform in y
+-      do 40 m = 1, indy
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nyh/ns
+-      kmr = km*nry
+-      do 30 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 20 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = sct(1+kmr*(j-1))
+-      t = s*g(j2,i)
+-      g(j2,i) = g(j1,i) - t
+-      g(j1,i) = g(j1,i) + t
+-   20 continue
+-   30 continue
+-   40 continue
+-   50 continue
+-!$OMP END PARALLEL DO
+-! unscramble modes kx = 0, nx/2
+-      if ((ks.eq.0).and.(kxpi.eq.1)) then
+-         do 60 k = 2, nyh
+-         s = g(ny2-k,1)
+-         g(ny2-k,1) = 0.5*cmplx(aimag(g(k,1) + s),real(g(k,1) - s))
+-         g(k,1) = 0.5*cmplx(real(g(k,1) + s),aimag(g(k,1) - s))
+-   60    continue
+-      endif
+-      return
+-! forward fourier transform
+-   70 nryb = nxhy/ny
+-      nry = nxy/ny
+-! scramble modes kx = 0, nx/2
+-      if ((ks.eq.0).and.(kxpi.eq.1)) then
+-         do 80 k = 2, nyh
+-         s = cmplx(aimag(g(ny2-k,1)),real(g(ny2-k,1)))
+-         g(ny2-k,1) = conjg(g(k,1) - s)
+-         g(k,1) = g(k,1) + s
+-   80    continue
+-      endif
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t)
+-      do 130 i = kxpi, kxpt
+-! bit-reverse array elements in y
+-      do 90 k = 1, ny
+-      k1 = (mixup(k) - 1)/nryb + 1
+-      if (k.lt.k1) then
+-         t = g(k1,i)
+-         g(k1,i) = g(k,i)
+-         g(k,i) = t
+-      endif
+-   90 continue
+-! then transform in y
+-      do 120 m = 1, indy
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nyh/ns
+-      kmr = km*nry
+-      do 110 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 100 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = conjg(sct(1+kmr*(j-1)))
+-      t = s*g(j2,i)
+-      g(j2,i) = g(j1,i) - t
+-      g(j1,i) = g(j1,i) + t
+-  100 continue
+-  110 continue
+-  120 continue
+-  130 continue
+-!$OMP END PARALLEL DO
+-      return
+-      end
+-!-----------------------------------------------------------------------
+-!> @brief Performs the x part of 2 two dimensional real to complex fast fourier
+-!> transforms and their inverses, for a subset of y, using complex arithmetic,
+-!> with OpenMP, for data which is distributed in blocks
+-!>
+-!> @param[in,out] f field array (see the routine description for its layout)
+-!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+-!>        Fourier space to real space
+-!> @param[in] mixup array of bit reversed addresses
+-!> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] kstrt starting data block number
+-!> @param[in] kypi initial y index used
+-!> @param[in] kypp number of y indices used
+-!> @param[in] nxvh first dimension of f
+-!> @param[in] kypd second dimension of f
+-!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+-!> @param[in] nxyhd one half of maximum of (nx,ny)
+-!>
+-!> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RM2XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
+-     &,nxvh,kypd,nxhyd,nxyhd)
+-! this subroutine performs the x part of 2 two dimensional real to
+-! complex fast fourier transforms and their inverses, for a subset of y,
+-! using complex arithmetic, with OpenMP,
+-! for data which is distributed in blocks
+-! for isign = (-1,1), input: all, output: f
+-! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+-! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+-! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
+-! if isign = -1, an inverse fourier transform is performed
+-! f(1:2,n,m) = (1/nx*ny)*sum(f(1:2,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
+-! if isign = 1, a forward fourier transform is performed
+-! f(1:2,j,k) = sum(f(1:2,n,m)*exp(sqrt(-1)*2pi*n*j/nx)*
+-! kstrt = starting data block number
+-! kypi = initial y index used
+-! kypp = number of y indices used
+-! nxvh = first dimension of f
+-! kypd = second dimension of f
+-! mixup = array of bit reversed addresses
+-! sct = sine/cosine table
+-! nxhyd = maximum of (nx/2,ny)
+-! nxyhd = one half of maximum of (nx,ny)
+-! the real data is stored in a complex array of length nx/2, ny
+-! with the odd/even x points stored in the real/imaginary parts.
+-! in complex notation, fourier coefficients are stored as follows:
+-! f(1:2,j,k) = mode j-1,kk-1, where kk = k + kyp*(kstrt - 1)
+-! 1 <= j <= nx/2 and 1 <= kk <= ny, except for
+-! f(1:2,1,k) = mode nx/2,kk-1, where ny/2+2 <= kk <= ny, and
+-! imaginary part of f(1:2,1,1) = real part of mode nx/2,0
+-! on mode kstrt=0
+-! imaginary part of f(1:2,1,1) = real part of mode nx/2,ny/2
+-! on mode kstrt=(ny/2)/kyp
+-! written by viktor k. decyk, ucla
+-! parallel, RISC optimized version
+-      implicit none
+-      integer isign, indx, indy, kstrt, nxvh, kypi, kypp, kypd
+-      integer nxhyd, nxyhd, mixup
+-      complex f, sct
+-      dimension f(2,nxvh,kypd)
+-      dimension mixup(nxhyd), sct(nxyhd)
+-! local data
+-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+-      integer nxy, nxhy, kypt, j, k, nrx
+-      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
+-      real ani, at1
+-      complex s, t, t1, t2
+-      indx1 = indx - 1
+-      indx1y = max0(indx1,indy)
+-      nx = 2**indx
+-      nxh = nx/2
+-      nxhh = nx/4
+-      nxh2 = nxh + 2
+-      ny = 2**indy
+-      nxy = max0(nx,ny)
+-      nxhy = 2**indx1y
+-      kypt = kypi + kypp - 1
+-      if (kstrt.gt.ny) return
+-      if (isign.gt.0) go to 100
+-! inverse fourier transform
+-      ani = 0.5/(real(nx)*real(ny))
+-      nrxb = nxhy/nxh
+-      nrx = nxy/nxh
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,at1,s,t,t1,t2)
+-      do 90 i = kypi, kypt
+-! swap complex components
+-      do 10 j = 1, nxh
+-      at1 = aimag(f(1,j,i))
+-      f(1,j,i) = cmplx(real(f(1,j,i)),real(f(2,j,i)))
+-      f(2,j,i) = cmplx(at1,aimag(f(2,j,i)))
+-   10 continue
+-! bit-reverse array elements in x
+-      do 20 j = 1, nxh
+-      j1 = (mixup(j) - 1)/nrxb + 1
+-      if (j.lt.j1) then
+-         t1 = f(1,j1,i)
+-         t2 = f(2,j1,i)
+-         f(1,j1,i) = f(1,j,i)
+-         f(2,j1,i) = f(2,j,i)
+-         f(1,j,i) = t1
+-         f(2,j,i) = t2
+-      endif
+-   20 continue
+-! then transform in x
+-      do 50 m = 1, indx1
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nxhh/ns
+-      kmr = km*nrx
+-      do 40 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 30 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = sct(1+kmr*(j-1))
+-      t1 = s*f(1,j2,i)
+-      t2 = s*f(2,j2,i)
+-      f(1,j2,i) = f(1,j1,i) - t1
+-      f(2,j2,i) = f(2,j1,i) - t2
+-      f(1,j1,i) = f(1,j1,i) + t1
+-      f(2,j1,i) = f(2,j1,i) + t2
+-   30 continue
+-   40 continue
+-   50 continue
+-! unscramble coefficients and normalize
+-      kmr = nxy/nx
+-      do 70 j = 2, nxhh
+-      t1 = cmplx(aimag(sct(1+kmr*(j-1))),-real(sct(1+kmr*(j-1))))
+-      do 60 k = 1, 2
+-      t = conjg(f(k,nxh2-j,i))
+-      s = f(k,j,i) + t
+-      t = (f(k,j,i) - t)*t1
+-      f(k,j,i) = ani*(s + t)
+-      f(k,nxh2-j,i) = ani*conjg(s - t)
+-   60 continue
+-   70 continue
+-      do 80 k = 1, 2
+-      f(k,1,i) = 2.0*ani*cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),        &
+-     &                         real(f(k,1,i)) - aimag(f(k,1,i)))
+-      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*ani*conjg(f(k,nxhh+1,i))
+-   80 continue
+-   90 continue
+-!$OMP END PARALLEL DO
+-      return
+-! forward fourier transform
+-  100 nrxb = nxhy/nxh
+-      nrx = nxy/nxh
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,at1,s,t,t1,t2)
+-      do 190 i = kypi, kypt
+-! scramble coefficients
+-      kmr = nxy/nx
+-      do 120 j = 2, nxhh
+-      t1 = cmplx(aimag(sct(1+kmr*(j-1))),real(sct(1+kmr*(j-1))))
+-      do 110 k = 1, 2
+-      t = conjg(f(k,nxh2-j,i))
+-      s = f(k,j,i) + t
+-      t = (f(k,j,i) - t)*t1
+-      f(k,j,i) = s + t
+-      f(k,nxh2-j,i) = conjg(s - t)
+-  110 continue
+-  120 continue
+-      do 130 k = 1, 2
+-      f(k,1,i) = cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),                &
+-     &                 real(f(k,1,i)) - aimag(f(k,1,i)))
+-      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*conjg(f(k,nxhh+1,i))
+-  130 continue
+-! bit-reverse array elements in x
+-      do 140 j = 1, nxh
+-      j1 = (mixup(j) - 1)/nrxb + 1
+-      if (j.lt.j1) then
+-         t1 = f(1,j1,i)
+-         t2 = f(2,j1,i)
+-         f(1,j1,i) = f(1,j,i)
+-         f(2,j1,i) = f(2,j,i)
+-         f(1,j,i) = t1
+-         f(2,j,i) = t2
+-      endif
+-  140 continue
+-! then transform in x
+-      do 170 m = 1, indx1
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nxhh/ns
+-      kmr = km*nrx
+-      do 160 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 150 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = conjg(sct(1+kmr*(j-1)))
+-      t1 = s*f(1,j2,i)
+-      t2 = s*f(2,j2,i)
+-      f(1,j2,i) = f(1,j1,i) - t1
+-      f(2,j2,i) = f(2,j1,i) - t2
+-      f(1,j1,i) = f(1,j1,i) + t1
+-      f(2,j1,i) = f(2,j1,i) + t2
+-  150 continue
+-  160 continue
+-  170 continue
+-! swap complex components
+-      do 180 j = 1, nxh
+-      at1 = aimag(f(1,j,i))
+-      f(1,j,i) = cmplx(real(f(1,j,i)),real(f(2,j,i)))
+-      f(2,j,i) = cmplx(at1,aimag(f(2,j,i)))
+-  180 continue
+-  190 continue
+-!$OMP END PARALLEL DO
+-      return
+-      end
+-!-----------------------------------------------------------------------
+-!> @brief Performs the y part of 2 two dimensional real to complex fast fourier
+-!> transforms and their inverses, for a subset of x, using complex arithmetic,
+-!> with OpenMP, for data which is distributed in blocks
+-!>
+-!> @param[in,out] g second field array (see the routine description)
+-!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+-!>        Fourier space to real space
+-!> @param[in] mixup array of bit reversed addresses
+-!> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] kstrt starting data block number
+-!> @param[in] kxpi initial x index used
+-!> @param[in] kxpp number of x indices used
+-!> @param[in] nyv first dimension of g
+-!> @param[in] kxp number of data values per block in x
+-!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+-!> @param[in] nxyhd one half of maximum of (nx,ny)
+-!>
+-!> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RM2XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
+-     &,nyv,kxp,nxhyd,nxyhd)
+-! this subroutine performs the y part of 2 two dimensional real to
+-! complex fast fourier transforms and their inverses, for a subset of x,
+-! using complex arithmetic, with OpenMP,
+-! for data which is distributed in blocks
+-! for isign = (-1,1), input: all, output: g
+-! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+-! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+-! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
+-! if isign = -1, an inverse fourier transform is performed
+-! g(1:2,m,n) = sum(g(1:2,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
+-! if isign = 1, a forward fourier transform is performed
+-! g(1:2,k,j) = sum(g(1:2,m,n)*exp(sqrt(-1)*2pi*m*k/ny))
+-! kstrt = starting data block number
+-! kxpi = initial x index used
+-! kxpp = number of x indices used
+-! nyv = first dimension of g
+-! kxp = number of data values per block in x
+-! mixup = array of bit reversed addresses
+-! sct = sine/cosine table
+-! nxhyd = maximum of (nx/2,ny)
+-! nxyhd = one half of maximum of (nx,ny)
+-! the real data is stored in a complex array of length nx/2, ny
+-! with the odd/even x points stored in the real/imaginary parts.
+-! in complex notation, fourier coefficients are stored as follows:
+-! g(1:2,k,j) = mode jj-1,k-1, where jj = j + kxp*(kstrt - 1)
+-! 1 <= jj <= nx/2 and 1 <= k <= ny, except for
+-! g(1:2,k,1) = mode nx/2,k-1, where ny/2+2 <= k <= ny, and
+-! imaginary part of g(1:2,1,1) = real part of mode nx/2,0 and
+-! imaginary part of g(1:2,ny/2+1,1) = real part of mode nx/2,ny/2
+-! on node kstrt=0
+-! written by viktor k. decyk, ucla
+-! parallel, RISC optimized version
+-      implicit none
+-      integer isign, indx, indy, kstrt, kxpi, kxpp, nyv, kxp
+-      integer nxhyd, nxyhd, mixup
+-      complex g, sct
+-      dimension g(2,nyv,kxp)
+-      dimension mixup(nxhyd), sct(nxyhd)
+-! local data
+-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
+-      integer nxy, nxhy, ks, kxpt, j, k, nry
+-      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
+-      complex s, t1, t2
+-      indx1 = indx - 1
+-      indx1y = max0(indx1,indy)
+-      nx = 2**indx
+-      nxh = nx/2
+-      ny = 2**indy
+-      nyh = ny/2
+-      ny2 = ny + 2
+-      nxy = max0(nx,ny)
+-      nxhy = 2**indx1y
+-      ks = kstrt - 1
+-      kxpt = kxpi + kxpp - 1
+-      if (kstrt.gt.nxh) return
+-      if (isign.gt.0) go to 80
+-! inverse fourier transform
+-      nryb = nxhy/ny
+-      nry = nxy/ny
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t1,t2)
+-      do 50 i = kxpi, kxpt
+-! bit-reverse array elements in y
+-      do 10 k = 1, ny
+-      k1 = (mixup(k) - 1)/nryb + 1
+-      if (k.lt.k1) then
+-         t1 = g(1,k1,i)
+-         t2 = g(2,k1,i)
+-         g(1,k1,i) = g(1,k,i)
+-         g(2,k1,i) = g(2,k,i)
+-         g(1,k,i) = t1
+-         g(2,k,i) = t2
+-      endif
+-   10 continue
+-! then transform in y
+-      do 40 m = 1, indy
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nyh/ns
+-      kmr = km*nry
+-      do 30 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 20 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = sct(1+kmr*(j-1))
+-      t1 = s*g(1,j2,i)
+-      t2 = s*g(2,j2,i)
+-      g(1,j2,i) = g(1,j1,i) - t1
+-      g(2,j2,i) = g(2,j1,i) - t2
+-      g(1,j1,i) = g(1,j1,i) + t1
+-      g(2,j1,i) = g(2,j1,i) + t2
+-   20 continue
+-   30 continue
+-   40 continue
+-   50 continue
+-!$OMP END PARALLEL DO
+-! unscramble modes kx = 0, nx/2
+-      if ((ks.eq.0).and.(kxpi.eq.1)) then
+-         do 70 k = 2, nyh
+-         do 60 j = 1, 2
+-         s = g(j,ny2-k,1)
+-         g(j,ny2-k,1) = 0.5*cmplx(aimag(g(j,k,1) + s),                  &
+-     &                            real(g(j,k,1) - s))
+-         g(j,k,1) = 0.5*cmplx(real(g(j,k,1) + s),aimag(g(j,k,1) - s))
+-   60    continue
+-   70    continue
+-      endif
+-      return
+-! forward fourier transform
+-   80 nryb = nxhy/ny
+-      nry = nxy/ny
+-! scramble modes kx = 0, nx/2
+-      if ((ks.eq.0).and.(kxpi.eq.1)) then
+-         do 100 k = 2, nyh
+-         do 90 j = 1, 2
+-         s = cmplx(aimag(g(j,ny2-k,1)),real(g(j,ny2-k,1)))
+-         g(j,ny2-k,1) = conjg(g(j,k,1) - s)
+-         g(j,k,1) = g(j,k,1) + s
+-   90    continue
+-  100    continue
+-      endif
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t1,t2)
+-      do 150 i = kxpi, kxpt
+-! bit-reverse array elements in y
+-      do 110 k = 1, ny
+-      k1 = (mixup(k) - 1)/nryb + 1
+-      if (k.lt.k1) then
+-         t1 = g(1,k1,i)
+-         t2 = g(2,k1,i)
+-         g(1,k1,i) = g(1,k,i)
+-         g(2,k1,i) = g(2,k,i)
+-         g(1,k,i) = t1
+-         g(2,k,i) = t2
+-      endif
+-  110 continue
+-! then transform in y
+-      do 140 m = 1, indy
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nyh/ns
+-      kmr = km*nry
+-      do 130 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 120 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = conjg(sct(1+kmr*(j-1)))
+-      t1 = s*g(1,j2,i)
+-      t2 = s*g(2,j2,i)
+-      g(1,j2,i) = g(1,j1,i) - t1
+-      g(2,j2,i) = g(2,j1,i) - t2
+-      g(1,j1,i) = g(1,j1,i) + t1
+-      g(2,j1,i) = g(2,j1,i) + t2
+-  120 continue
+-  130 continue
+-  140 continue
+-  150 continue
+-!$OMP END PARALLEL DO
+-      return
+-      end
+-!-----------------------------------------------------------------------
+-!> @brief Performs the x part of 3 two dimensional real to complex fast fourier
+-!> transforms and their inverses, for a subset of y, using complex arithmetic,
+-!> with OpenMP, for data which is distributed in blocks
+-!>
+-!> @param[in,out] f field array (see the routine description for its layout)
+-!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+-!>        Fourier space to real space
+-!> @param[in] mixup array of bit reversed addresses
+-!> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] kstrt starting data block number
+-!> @param[in] kypi initial y index used
+-!> @param[in] kypp number of y indices used
+-!> @param[in] nxvh first dimension of f
+-!> @param[in] kypd second dimension of f
+-!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+-!> @param[in] nxyhd one half of maximum of (nx,ny)
+-!>
+-!> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RM3XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
+-     &,nxvh,kypd,nxhyd,nxyhd)
+-! this subroutine performs the x part of 3 two dimensional real to
+-! complex fast fourier transforms and their inverses, for a subset of y,
+-! using complex arithmetic, with OpenMP,
+-! for data which is distributed in blocks
+-! for isign = (-1,1), input: all, output: f
+-! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+-! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+-! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
+-! if isign = -1, an inverse fourier transform is performed
+-! f(1:3,n,m) = (1/nx*ny)*sum(f(1:3,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
+-! if isign = 1, a forward fourier transform is performed
+-! f(1:3,j,k) = sum(f(1:3,n,m)*exp(sqrt(-1)*2pi*n*j/nx)*
+-! kstrt = starting data block number
+-! kypi = initial y index used
+-! kypp = number of y indices used
+-! nxvh = first dimension of f
+-! kypd = second dimension of f
+-! mixup = array of bit reversed addresses
+-! sct = sine/cosine table
+-! nxhyd = maximum of (nx/2,ny)
+-! nxyhd = one half of maximum of (nx,ny)
+-! the real data is stored in a complex array of length nx/2, ny
+-! with the odd/even x points stored in the real/imaginary parts.
+-! in complex notation, fourier coefficients are stored as follows:
+-! f(1:3,j,k) = mode j-1,kk-1, where kk = k + kyp*(kstrt - 1)
+-! 1 <= j <= nx/2 and 1 <= kk <= ny, except for
+-! f(1:3,1,k) = mode nx/2,kk-1, where ny/2+2 <= kk <= ny, and
+-! imaginary part of f(1:3,1,1) = real part of mode nx/2,0
+-! on mode kstrt=0
+-! imaginary part of f(1:3,1,1) = real part of mode nx/2,ny/2
+-! on mode kstrt=(ny/2)/kyp
+-! written by viktor k. decyk, ucla
+-! parallel, RISC optimized version
+-      implicit none
+-      integer isign, mixup, indx, indy, kstrt, nxvh, kypi, kypp
+-      integer kypd, nxhyd, nxyhd
+-      complex f, sct
+-      dimension f(3,nxvh,kypd)
+-      dimension mixup(nxhyd), sct(nxyhd)
+-! local data
+-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+-      integer nxy, nxhy, kypt, j, k, nrx
+-      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
+-      real ani, at1, at2
+-      complex s, t, t1, t2, t3
+-      indx1 = indx - 1
+-      indx1y = max0(indx1,indy)
+-      nx = 2**indx
+-      nxh = nx/2
+-      nxhh = nx/4
+-      nxh2 = nxh + 2
+-      ny = 2**indy
+-      nxy = max0(nx,ny)
+-      nxhy = 2**indx1y
+-      kypt = kypi + kypp - 1
+-      if (kstrt.gt.ny) return
+-      if (isign.gt.0) go to 100
+-! inverse fourier transform
+-      ani = 0.5/(real(nx)*real(ny))
+-      nrxb = nxhy/nxh
+-      nrx = nxy/nxh
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,at1,at2,s,t,t1,t2,t3)
+-      do 90 i = kypi, kypt
+-! swap complex components
+-      do 10 j = 1, nxh
+-      at1 = real(f(3,j,i))
+-      f(3,j,i) = cmplx(real(f(2,j,i)),aimag(f(3,j,i)))
+-      at2 = aimag(f(2,j,i))
+-      f(2,j,i) = cmplx(aimag(f(1,j,i)),at1)
+-      f(1,j,i) = cmplx(real(f(1,j,i)),at2)
+-   10 continue
+-! bit-reverse array elements in x
+-      do 20 j = 1, nxh
+-      j1 = (mixup(j) - 1)/nrxb + 1
+-      if (j.lt.j1) then
+-         t1 = f(1,j1,i)
+-         t2 = f(2,j1,i)
+-         t3 = f(3,j1,i)
+-         f(1,j1,i) = f(1,j,i)
+-         f(2,j1,i) = f(2,j,i)
+-         f(3,j1,i) = f(3,j,i)
+-         f(1,j,i) = t1
+-         f(2,j,i) = t2
+-         f(3,j,i) = t3
+-      endif
+-   20 continue
+-! then transform in x
+-      do 50 m = 1, indx1
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nxhh/ns
+-      kmr = km*nrx
+-      do 40 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 30 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = sct(1+kmr*(j-1))
+-      t1 = s*f(1,j2,i)
+-      t2 = s*f(2,j2,i)
+-      t3 = s*f(3,j2,i)
+-      f(1,j2,i) = f(1,j1,i) - t1
+-      f(2,j2,i) = f(2,j1,i) - t2
+-      f(3,j2,i) = f(3,j1,i) - t3
+-      f(1,j1,i) = f(1,j1,i) + t1
+-      f(2,j1,i) = f(2,j1,i) + t2
+-      f(3,j1,i) = f(3,j1,i) + t3
+-   30 continue
+-   40 continue
+-   50 continue
+-! unscramble coefficients and normalize
+-      kmr = nxy/nx
+-      do 70 j = 2, nxhh
+-      t1 = cmplx(aimag(sct(1+kmr*(j-1))),-real(sct(1+kmr*(j-1))))
+-      do 60 k = 1, 3
+-      t = conjg(f(k,nxh2-j,i))
+-      s = f(k,j,i) + t
+-      t = (f(k,j,i) - t)*t1
+-      f(k,j,i) = ani*(s + t)
+-      f(k,nxh2-j,i) = ani*conjg(s - t)
+-   60 continue
+-   70 continue
+-      do 80 k = 1, 3
+-      f(k,1,i) = 2.0*ani*cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),        &
+-     &                         real(f(k,1,i)) - aimag(f(k,1,i)))
+-      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*ani*conjg(f(k,nxhh+1,i))
+-   80 continue
+-   90 continue
+-!$OMP END PARALLEL DO
+-      return
+-! forward fourier transform
+-  100 nrxb = nxhy/nxh
+-      nrx = nxy/nxh
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,at1,at2,s,t,t1,t2,t3)
+-      do 190 i = kypi, kypt
+-! scramble coefficients
+-      kmr = nxy/nx
+-      do 120 j = 2, nxhh
+-      t1 = cmplx(aimag(sct(1+kmr*(j-1))),real(sct(1+kmr*(j-1))))
+-      do 110 k = 1, 3
+-      t = conjg(f(k,nxh2-j,i))
+-      s = f(k,j,i) + t
+-      t = (f(k,j,i) - t)*t1
+-      f(k,j,i) = s + t
+-      f(k,nxh2-j,i) = conjg(s - t)
+-  110 continue
+-  120 continue
+-      do 130 k = 1, 3
+-      f(k,1,i) = cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),                &
+-     &                 real(f(k,1,i)) -aimag(f(k,1,i)))
+-      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*conjg(f(k,nxhh+1,i))
+-  130 continue
+-! bit-reverse array elements in x
+-      do 140 j = 1, nxh
+-      j1 = (mixup(j) - 1)/nrxb + 1
+-      if (j.lt.j1) then
+-         t1 = f(1,j1,i)
+-         t2 = f(2,j1,i)
+-         t3 = f(3,j1,i)
+-         f(1,j1,i) = f(1,j,i)
+-         f(2,j1,i) = f(2,j,i)
+-         f(3,j1,i) = f(3,j,i)
+-         f(1,j,i) = t1
+-         f(2,j,i) = t2
+-         f(3,j,i) = t3
+-      endif
+-  140 continue
+-! then transform in x
+-      do 170 m = 1, indx1
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nxhh/ns
+-      kmr = km*nrx
+-      do 160 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 150 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = conjg(sct(1+kmr*(j-1)))
+-      t1 = s*f(1,j2,i)
+-      t2 = s*f(2,j2,i)
+-      t3 = s*f(3,j2,i)
+-      f(1,j2,i) = f(1,j1,i) - t1
+-      f(2,j2,i) = f(2,j1,i) - t2
+-      f(3,j2,i) = f(3,j1,i) - t3
+-      f(1,j1,i) = f(1,j1,i) + t1
+-      f(2,j1,i) = f(2,j1,i) + t2
+-      f(3,j1,i) = f(3,j1,i) + t3
+-  150 continue
+-  160 continue
+-  170 continue
+-! swap complex components
+-      do 180 j = 1, nxh
+-      at1 = real(f(3,j,i))
+-      f(3,j,i) = cmplx(aimag(f(2,j,i)),aimag(f(3,j,i)))
+-      at2 = real(f(2,j,i))
+-      f(2,j,i) = cmplx(at1,aimag(f(1,j,i)))
+-      f(1,j,i) = cmplx(real(f(1,j,i)),at2)
+-  180 continue
+-  190 continue
+-!$OMP END PARALLEL DO
+-      return
+-      end
+-!-----------------------------------------------------------------------
+-!> @brief Performs the y part of 3 two dimensional real to complex fast fourier
+-!> transforms and their inverses, for a subset of x, using complex arithmetic,
+-!> with OpenMP, for data which is distributed in blocks
+-!>
+-!> @param[in,out] g second field array (see the routine description)
+-!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+-!>        Fourier space to real space
+-!> @param[in] mixup array of bit reversed addresses
+-!> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] kstrt starting data block number
+-!> @param[in] kxpi initial x index used
+-!> @param[in] kxpp number of x indices used
+-!> @param[in] nyv first dimension of g
+-!> @param[in] kxp number of data values per block in x
+-!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+-!> @param[in] nxyhd one half of maximum of (nx,ny)
+-!>
+-!> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RM3XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
+-     &,nyv,kxp,nxhyd,nxyhd)
+-! this subroutine performs the y part of 3 two dimensional real to
+-! complex fast fourier transforms and their inverses, for a subset of x,
+-! using complex arithmetic, with OpenMP,
+-! for data which is distributed in blocks
+-! for isign = (-1,1), input: all, output: g
+-! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
+-! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
+-! where N = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
+-! if isign = -1, an inverse fourier transform is performed
+-! g(1:3,m,n) = sum(g(1:3,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
+-! if isign = 1, a forward fourier transform is performed
+-! g(1:3,k,j) = sum(g(1:3,m,n)*exp(sqrt(-1)*2pi*m*k/ny))
+-! kstrt = starting data block number
+-! kxpi = initial x index used
+-! kxpp = number of x indices used
+-! nyv = first dimension of g
+-! kxp = number of data values per block in x
+-! mixup = array of bit reversed addresses
+-! sct = sine/cosine table
+-! nxhyd = maximum of (nx/2,ny)
+-! nxyhd = one half of maximum of (nx,ny)
+-! the real data is stored in a complex array of length nx/2, ny
+-! with the odd/even x points stored in the real/imaginary parts.
+-! in complex notation, fourier coefficients are stored as follows:
+-! g(1:3,k,j) = mode jj-1,k-1, where jj = j + kxp*(kstrt - 1)
+-! 1 <= jj <= nx/2 and 1 <= k <= ny, except for
+-! g(1:3,k,1) = mode nx/2,k-1, where ny/2+2 <= k <= ny, and
+-! imaginary part of g(1:3,1,1) = real part of mode nx/2,0 and
+-! imaginary part of g(1:3,ny/2+1,1) = real part of mode nx/2,ny/2
+-! on node kstrt=0
+-! written by viktor k. decyk, ucla
+-! parallel, RISC optimized version
+-      implicit none
+-      integer isign, mixup, indx, indy, kstrt, kxpi, kxpp, nyv
+-      integer kxp, nxhyd, nxyhd
+-      complex g, sct
+-      dimension g(3,nyv,kxp)
+-      dimension mixup(nxhyd), sct(nxyhd)
+-! local data
+-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
+-      integer nxy, nxhy, ks, kxpt, j, k, nry
+-      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
+-      complex s, t1, t2, t3
+-      indx1 = indx - 1
+-      indx1y = max0(indx1,indy)
+-      nx = 2**indx
+-      nxh = nx/2
+-      ny = 2**indy
+-      nyh = ny/2
+-      ny2 = ny + 2
+-      nxy = max0(nx,ny)
+-      nxhy = 2**indx1y
+-      ks = kstrt - 1
+-      kxpt = kxpi + kxpp - 1
+-      if (kstrt.gt.nxh) return
+-      if (isign.gt.0) go to 80
+-! inverse fourier transform
+-      nryb = nxhy/ny
+-      nry = nxy/ny
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t1,t2,t3)
+-      do 50 i = kxpi, kxpt
+-! bit-reverse array elements in y
+-      do 10 k = 1, ny
+-      k1 = (mixup(k) - 1)/nryb + 1
+-      if (k.lt.k1) then
+-         t1 = g(1,k1,i)
+-         t2 = g(2,k1,i)
+-         t3 = g(3,k1,i)
+-         g(1,k1,i) = g(1,k,i)
+-         g(2,k1,i) = g(2,k,i)
+-         g(3,k1,i) = g(3,k,i)
+-         g(1,k,i) = t1
+-         g(2,k,i) = t2
+-         g(3,k,i) = t3
+-      endif
+-   10 continue
+-! then transform in y
+-      do 40 m = 1, indy
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nyh/ns
+-      kmr = km*nry
+-      do 30 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 20 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = sct(1+kmr*(j-1))
+-      t1 = s*g(1,j2,i)
+-      t2 = s*g(2,j2,i)
+-      t3 = s*g(3,j2,i)
+-      g(1,j2,i) = g(1,j1,i) - t1
+-      g(2,j2,i) = g(2,j1,i) - t2
+-      g(3,j2,i) = g(3,j1,i) - t3
+-      g(1,j1,i) = g(1,j1,i) + t1
+-      g(2,j1,i) = g(2,j1,i) + t2
+-      g(3,j1,i) = g(3,j1,i) + t3
+-   20 continue
+-   30 continue
+-   40 continue
+-   50 continue
+-!$OMP END PARALLEL DO
+-! unscramble modes kx = 0, nx/2
+-      if ((ks.eq.0).and.(kxpi.eq.1)) then
+-         do 70 k = 2, nyh
+-         do 60 j = 1, 3
+-         s = g(j,ny2-k,1)
+-         g(j,ny2-k,1) = 0.5*cmplx(aimag(g(j,k,1) + s),                  &
+-     &                            real(g(j,k,1) - s))
+-         g(j,k,1) = 0.5*cmplx(real(g(j,k,1) + s),aimag(g(j,k,1) - s))
+-   60    continue
+-   70    continue
+-      endif
+-      return
+-! forward fourier transform
+-   80 nryb = nxhy/ny
+-      nry = nxy/ny
+-! scramble modes kx = 0, nx/2
+-      if ((ks.eq.0).and.(kxpi.eq.1)) then
+-         do 100 k = 2, nyh
+-         do 90 j = 1, 3
+-         s = cmplx(aimag(g(j,ny2-k,1)),real(g(j,ny2-k,1)))
+-         g(j,ny2-k,1) = conjg(g(j,k,1) - s)
+-         g(j,k,1) = g(j,k,1) + s
+-   90    continue
+-  100    continue
+-      endif
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t1,t2,t3)
+-      do 150 i = kxpi, kxpt
+-! bit-reverse array elements in y
+-      do 110 k = 1, ny
+-      k1 = (mixup(k) - 1)/nryb + 1
+-      if (k.lt.k1) then
+-         t1 = g(1,k1,i)
+-         t2 = g(2,k1,i)
+-         t3 = g(3,k1,i)
+-         g(1,k1,i) = g(1,k,i)
+-         g(2,k1,i) = g(2,k,i)
+-         g(3,k1,i) = g(3,k,i)
+-         g(1,k,i) = t1
+-         g(2,k,i) = t2
+-         g(3,k,i) = t3
+-      endif
+-  110 continue
+-! then transform in y
+-      do 140 m = 1, indy
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nyh/ns
+-      kmr = km*nry
+-      do 130 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 120 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = conjg(sct(1+kmr*(j-1)))
+-      t1 = s*g(1,j2,i)
+-      t2 = s*g(2,j2,i)
+-      t3 = s*g(3,j2,i)
+-      g(1,j2,i) = g(1,j1,i) - t1
+-      g(2,j2,i) = g(2,j1,i) - t2
+-      g(3,j2,i) = g(3,j1,i) - t3
+-      g(1,j1,i) = g(1,j1,i) + t1
+-      g(2,j1,i) = g(2,j1,i) + t2
+-      g(3,j1,i) = g(3,j1,i) + t3
+-  120 continue
+-  130 continue
+-  140 continue
+-  150 continue
+-!$OMP END PARALLEL DO
+-      return
+-      end
+-!-----------------------------------------------------------------------
+-!> @brief Performs the x part of N two dimensional real to complex fast fourier
+-!> transforms and their inverses, for a subset of y, using complex arithmetic,
+-!> where N = ndim, with OpenMP, for data which is distributed in blocks
+-!>
+-!> @param[in,out] f field array (see the routine description for its layout)
+-!> @param[in] ss scratch array
+-!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+-!>        Fourier space to real space
+-!> @param[in] mixup array of bit reversed addresses
+-!> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] kstrt starting data block number
+-!> @param[in] kypi initial y index used
+-!> @param[in] kypp number of y indices used
+-!> @param[in] nxvh second dimension of f
+-!> @param[in] kypd third dimension of f
+-!> @param[in] ndim leading dimension of arrays f and g
+-!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+-!> @param[in] nxyhd one half of maximum of (nx,ny)
+-!>
+-!> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RMNXX(f,ss,isign,mixup,sct,indx,indy,kstrt,kypi, &
+-     &kypp,nxvh,kypd,ndim,nxhyd,nxyhd)
+-! this subroutine performs the x part of N two dimensional real to
+-! complex fast fourier transforms and their inverses, for a subset of y,
+-! using complex arithmetic, where N = ndim, with OpenMP,
+-! for data which is distributed in blocks
+-! for isign = (-1,1), input: all, output: f
+-! for isign = -1, approximate flop count: M*(5*log2(M) + 10)/nvp
+-! for isign = 1,  approximate flop count: M*(5*log2(M) + 8)/nvp
+-! where M = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
+-! if isign = -1, an inverse fourier transform is performed
+-! f(1:N,n,m) = (1/nx*ny)*sum(f(1:N,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
+-! if isign = 1, a forward fourier transform is performed
+-! f(1:N,j,k) = sum(f(1:N,n,m)*exp(sqrt(-1)*2pi*n*j/nx)*
+-! kstrt = starting data block number
+-! kypi = initial y index used
+-! kypp = number of y indices used
+-! nxvh = second dimension of f
+-! kypd = third dimension of f
+-! ndim = leading dimension of arrays f and g
+-! ss = scratch array
+-! mixup = array of bit reversed addresses
+-! sct = sine/cosine table
+-! nxhyd = maximum of (nx/2,ny)
+-! nxyhd = one half of maximum of (nx,ny)
+-! the real data is stored in a complex array of length nx/2, ny
+-! with the odd/even x points stored in the real/imaginary parts.
+-! in complex notation, fourier coefficients are stored as follows:
+-! f(1:N,j,k) = mode j-1,kk-1, where kk = k + kyp*(kstrt - 1)
+-! 1 <= j <= nx/2 and 1 <= kk <= ny, except for
+-! f(1:N,1,k) = mode nx/2,kk-1, where ny/2+2 <= kk <= ny, and
+-! imaginary part of f(1:N,1,1) = real part of mode nx/2,0
+-! on mode kstrt=0
+-! imaginary part of f(1:N,1,1) = real part of mode nx/2,ny/2
+-! on mode kstrt=(ny/2)/kyp
+-! written by viktor k. decyk, ucla
+-! parallel, RISC optimized version
+-      implicit none
+-      integer isign, mixup, indx, indy, kstrt, nxvh, kypi, kypp
+-      integer kypd, ndim, nxhyd, nxyhd
+-      complex f, ss, sct
+-      dimension f(ndim,nxvh,kypd), ss(ndim*nxvh,kypd)
+-      dimension mixup(nxhyd), sct(nxyhd)
+-! local data
+-      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
+-      integer nxy, nxhy, kypt, j, k, nrx
+-      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, jj, nrxb
+-      real ani
+-      complex s, t, t1
+-      indx1 = indx - 1
+-      indx1y = max0(indx1,indy)
+-      nx = 2**indx
+-      nxh = nx/2
+-      nxhh = nx/4
+-      nxh2 = nxh + 2
+-      ny = 2**indy
+-      nxy = max0(nx,ny)
+-      nxhy = 2**indx1y
+-      kypt = kypi + kypp - 1
+-      if (kstrt.gt.ny) return
+-      if (isign.gt.0) go to 110
+-! inverse fourier transform
+-      ani = 0.5/(real(nx)*real(ny))
+-      nrxb = nxhy/nxh
+-      nrx = nxy/nxh
+-! swap complex components
+-      call MPPSWAPC2N(f,ss,isign,nxh,kypi,kypt,nxvh,kypd,ndim)
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,jj,j1,j2,s,t,t1)
+-      do 100 i = kypi, kypt
+-! bit-reverse array elements in x
+-      do 20 j = 1, nxh
+-      j1 = (mixup(j) - 1)/nrxb + 1
+-      if (j.lt.j1) then
+-         do 10 jj = 1, ndim
+-         t1 = f(jj,j1,i)
+-         f(jj,j1,i) = f(jj,j,i)
+-         f(jj,j,i) = t1
+-   10    continue
+-      endif
+-   20 continue
+-! then transform in x
+-      do 60 m = 1, indx1
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nxhh/ns
+-      kmr = km*nrx
+-      do 50 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 40 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = sct(1+kmr*(j-1))
+-      do 30 jj = 1, ndim
+-      t1 = s*f(jj,j2,i)
+-      f(jj,j2,i) = f(jj,j1,i) - t1
+-      f(jj,j1,i) = f(jj,j1,i) + t1
+-   30 continue
+-   40 continue
+-   50 continue
+-   60 continue
+-! unscramble coefficients and normalize
+-      kmr = nxy/nx
+-      do 80 j = 2, nxhh
+-      t1 = cmplx(aimag(sct(1+kmr*(j-1))),-real(sct(1+kmr*(j-1))))
+-      do 70 k = 1, ndim
+-      t = conjg(f(k,nxh2-j,i))
+-      s = f(k,j,i) + t
+-      t = (f(k,j,i) - t)*t1
+-      f(k,j,i) = ani*(s + t)
+-      f(k,nxh2-j,i) = ani*conjg(s - t)
+-   70 continue
+-   80 continue
+-      do 90 k = 1, ndim
+-      f(k,1,i) = 2.0*ani*cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),        &
+-     &                         real(f(k,1,i)) - aimag(f(k,1,i)))
+-      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*ani*conjg(f(k,nxhh+1,i))
+-   90 continue
+-  100 continue
+-!$OMP END PARALLEL DO
+-      return
+-! forward fourier transform
+-  110 nrxb = nxhy/nxh
+-      nrx = nxy/nxh
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,jj,j1,j2,s,t,t1)
+-      do 210 i = kypi, kypt
+-! scramble coefficients
+-      kmr = nxy/nx
+-      do 130 j = 2, nxhh
+-      t1 = cmplx(aimag(sct(1+kmr*(j-1))),real(sct(1+kmr*(j-1))))
+-      do 120 k = 1, ndim
+-      t = conjg(f(k,nxh2-j,i))
+-      s = f(k,j,i) + t
+-      t = (f(k,j,i) - t)*t1
+-      f(k,j,i) = s + t
+-      f(k,nxh2-j,i) = conjg(s - t)
+-  120 continue
+-  130 continue
+-      do 140 k = 1, ndim
+-      f(k,1,i) = cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),                &
+-     &                 real(f(k,1,i)) -aimag(f(k,1,i)))
+-      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*conjg(f(k,nxhh+1,i))
+-  140 continue
+-! bit-reverse array elements in x
+-      do 160 j = 1, nxh
+-      j1 = (mixup(j) - 1)/nrxb + 1
+-      if (j.lt.j1) then
+-         do 150 jj = 1, ndim
+-         t1 = f(jj,j1,i)
+-         f(jj,j1,i) = f(jj,j,i)
+-         f(jj,j,i) = t1
+-  150    continue
+-      endif
+-  160 continue
+-! then transform in x
+-      do 200 m = 1, indx1
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nxhh/ns
+-      kmr = km*nrx
+-      do 190 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 180 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = conjg(sct(1+kmr*(j-1)))
+-      do 170 jj = 1, ndim
+-      t1 = s*f(jj,j2,i)
+-      f(jj,j2,i) = f(jj,j1,i) - t1
+-      f(jj,j1,i) = f(jj,j1,i) + t1
+-  170 continue
+-  180 continue
+-  190 continue
+-  200 continue
+-  210 continue
+-!$OMP END PARALLEL DO
+-! swap complex components
+-      call MPPSWAPC2N(f,ss,isign,nxh,kypi,kypt,nxvh,kypd,ndim)
+-      return
+-      end
+-!-----------------------------------------------------------------------
+-!> @brief Performs the y part of N two dimensional real to complex fast fourier
+-!> transforms and their inverses, for a subset of x, using complex arithmetic,
+-!> where N = ndim, with OpenMP, for data which is distributed in blocks
+-!>
+-!> @param[in,out] g second field array (see the routine description)
+-!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
+-!>        Fourier space to real space
+-!> @param[in] mixup array of bit reversed addresses
+-!> @param[in] sct sine/cosine table
+-!> @param[in] indx exponent which determines length in x direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] indy exponent which determines length in y direction, where
+-!>        nx=2**indx, ny=2**indy
+-!> @param[in] kstrt starting data block number
+-!> @param[in] kxpi initial x index used
+-!> @param[in] kxpp number of x indices used
+-!> @param[in] nyv second dimension of g
+-!> @param[in] kxp number of data values per block in x
+-!> @param[in] ndim leading dimension of arrays f and g
+-!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
+-!> @param[in] nxyhd one half of maximum of (nx,ny)
+-!>
+-!> @author Viktor k. decyk, ucla
+-      subroutine PPFFT2RMNXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
+-     &,nyv,kxp,ndim,nxhyd,nxyhd)
+-! this subroutine performs the y part of N two dimensional real to
+-! complex fast fourier transforms and their inverses, for a subset of x,
+-! using complex arithmetic, where N = ndim, with OpenMP,
+-! for data which is distributed in blocks
+-! for isign = (-1,1), input: all, output: g
+-! for isign = -1, approximate flop count: M*(5*log2(M) + 10)/nvp
+-! for isign = 1,  approximate flop count: M*(5*log2(M) + 8)/nvp
+-! where M = (nx/2)*ny, and nvp = number of procs
+-! indx/indy = exponent which determines length in x/y direction,
+-! where nx=2**indx, ny=2**indy
+-! if isign = -1, an inverse fourier transform is performed
+-! g(1:N,m,n) = sum(g(1:N,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
+-! if isign = 1, a forward fourier transform is performed
+-! g(1:N,k,j) = sum(g(1:N,m,n)*exp(sqrt(-1)*2pi*m*k/ny))
+-! kstrt = starting data block number
+-! kxpi = initial x index used
+-! kxpp = number of x indices used
+-! nyv = second dimension of g
+-! kxp = number of data values per block in x
+-! ndim = leading dimension of arrays f and g
+-! mixup = array of bit reversed addresses
+-! sct = sine/cosine table
+-! nxhyd = maximum of (nx/2,ny)
+-! nxyhd = one half of maximum of (nx,ny)
+-! the real data is stored in a complex array of length nx/2, ny
+-! with the odd/even x points stored in the real/imaginary parts.
+-! in complex notation, fourier coefficients are stored as follows:
+-! g(1:N,k,j) = mode jj-1,k-1, where jj = j + kxp*(kstrt - 1)
+-! 1 <= jj <= nx/2 and 1 <= k <= ny, except for
+-! g(1:N,k,1) = mode nx/2,k-1, where ny/2+2 <= k <= ny, and
+-! imaginary part of g(1:N,1,1) = real part of mode nx/2,0 and
+-! imaginary part of g(1:N,ny/2+1,1) = real part of mode nx/2,ny/2
+-! on node kstrt=0
+-! written by viktor k. decyk, ucla
+-! parallel, RISC optimized version
+-      implicit none
+-      integer isign, mixup, indx, indy, kstrt, kxpi, kxpp, nyv
+-      integer kxp, ndim, nxhyd, nxyhd
+-      complex g, sct
+-      dimension g(ndim,nyv,kxp)
+-      dimension mixup(nxhyd), sct(nxyhd)
+-! local data
+-      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
+-      integer nxy, nxhy, ks, kxpt, j, k, nry
+-      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, jj, nryb
+-      complex s, t1
+-      indx1 = indx - 1
+-      indx1y = max0(indx1,indy)
+-      nx = 2**indx
+-      nxh = nx/2
+-      ny = 2**indy
+-      nyh = ny/2
+-      ny2 = ny + 2
+-      nxy = max0(nx,ny)
+-      nxhy = 2**indx1y
+-      ks = kstrt - 1
+-      kxpt = kxpi + kxpp - 1
+-      if (kstrt.gt.nxh) return
+-      if (isign.gt.0) go to 100
+-! inverse fourier transform
+-      nryb = nxhy/ny
+-      nry = nxy/ny
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,jj,j1,j2,s,t1)
+-      do 70 i = kxpi, kxpt
+-! bit-reverse array elements in y
+-      do 20 k = 1, ny
+-      k1 = (mixup(k) - 1)/nryb + 1
+-      if (k.lt.k1) then
+-         do 10 jj = 1, ndim
+-         t1 = g(jj,k1,i)
+-         g(jj,k1,i) = g(jj,k,i)
+-         g(jj,k,i) = t1
+-   10    continue
+-      endif
+-   20 continue
+-! then transform in y
+-      do 60 m = 1, indy
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nyh/ns
+-      kmr = km*nry
+-      do 50 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 40 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = sct(1+kmr*(j-1))
+-      do 30 jj = 1, ndim
+-      t1 = s*g(jj,j2,i)
+-      g(jj,j2,i) = g(jj,j1,i) - t1
+-      g(jj,j1,i) = g(jj,j1,i) + t1
+-   30 continue
+-   40 continue
+-   50 continue
+-   60 continue
+-   70 continue
+-!$OMP END PARALLEL DO
+-! unscramble modes kx = 0, nx/2
+-      if ((ks.eq.0).and.(kxpi.eq.1)) then
+-         do 90 k = 2, nyh
+-         do 80 j = 1, ndim
+-         s = g(j,ny2-k,1)
+-         g(j,ny2-k,1) = 0.5*cmplx(aimag(g(j,k,1) + s),                  &
+-     &                            real(g(j,k,1) - s))
+-         g(j,k,1) = 0.5*cmplx(real(g(j,k,1) + s),aimag(g(j,k,1) - s))
+-   80    continue
+-   90    continue
+-      endif
+-      return
+-! forward fourier transform
+-  100 nryb = nxhy/ny
+-      nry = nxy/ny
+-! scramble modes kx = 0, nx/2
+-      if ((ks.eq.0).and.(kxpi.eq.1)) then
+-         do 120 k = 2, nyh
+-         do 110 j = 1, ndim
+-         s = cmplx(aimag(g(j,ny2-k,1)),real(g(j,ny2-k,1)))
+-         g(j,ny2-k,1) = conjg(g(j,k,1) - s)
+-         g(j,k,1) = g(j,k,1) + s
+-  110    continue
+-  120    continue
+-      endif
+-!$OMP PARALLEL DO
+-!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,jj,j1,j2,s,t1)
+-      do 190 i = kxpi, kxpt
+-! bit-reverse array elements in y
+-      do 140 k = 1, ny
+-      k1 = (mixup(k) - 1)/nryb + 1
+-      if (k.lt.k1) then
+-         do 130 jj = 1, ndim
+-         t1 = g(jj,k1,i)
+-         g(jj,k1,i) = g(jj,k,i)
+-         g(jj,k,i) = t1
+-  130    continue
+-      endif
+-  140 continue
+-! then transform in y
+-      do 180 m = 1, indy
+-      ns = 2**(m - 1)
+-      ns2 = ns + ns
+-      km = nyh/ns
+-      kmr = km*nry
+-      do 170 k = 1, km
+-      k1 = ns2*(k - 1)
+-      k2 = k1 + ns
+-      do 160 j = 1, ns
+-      j1 = j + k1
+-      j2 = j + k2
+-      s = conjg(sct(1+kmr*(j-1)))
+-      do 150 jj = 1, ndim
+-      t1 = s*g(jj,j2,i)
+-      g(jj,j2,i) = g(jj,j1,i) - t1
+-      g(jj,j1,i) = g(jj,j1,i) + t1
+-  150 continue
+-  160 continue
+-  170 continue
+-  180 continue
+-  190 continue
+-!$OMP END PARALLEL DO
+-      return
+-      end
+-!-----------------------------------------------------------------------
+-!> @brief Swaps components for multiple ffts Be careful, a trick is used here : f
+-!> is complex in the main file but real in this subroutine
+-!>
+-!> @param f input array
+-!> @param s scratch array
+-!> @param isign transform direction: -1 = real space to Fourier space, +1 =
+-!>        Fourier space to real space
+-!> @param nxh complex dimension in x direction
+-!> @param kypi initial y index used
+-!> @param kypt final y index used
+-!> @param nxvh half of the second dimension of f
+-!> @param kypd third dimension of f
+-!> @param ndim leading dimension of array f
+-      subroutine MPPSWAPC2N(f,s,isign,nxh,kypi,kypt,nxvh,kypd,ndim)
+-! this subroutine swaps components for multiple ffts
+-! Be careful, a trick is used here : f is complex in the main file
+-!                                    but real in this subroutine
+-! f = input  array
+-! s = scratch array
+-! isign = (-1,1) = swap (real-to-complex,complex-to-real)
+-! nxh = complex dimension in x direction
+-! kypi/kypt = initial/final y index used
+-! nxvh = half of the second dimension of f
+-! kypd = third dimension of f
+-! ndim = leading dimension of array f
+-      implicit none
+-      integer isign, nxh, kypi, kypt, nxvh, kypd, ndim
+-      real f, s
+-      dimension f(ndim,2*nxvh,kypd), s(2*ndim*nxvh,kypd)
+-! local data
+-      integer i, j, k, ioff
+-! swap complex components
+-! real to complex
+-      if (isign.lt.0) then
+-!$OMP PARALLEL DO PRIVATE(i,j,k,ioff)
+-         do 60 k = kypi, kypt
+-         do 20 j = 1, nxh
+-         ioff = 2*ndim*(j - 1)
+-         do 10 i = 1, ndim
+-         s(2*i+ioff-1,k) = f(i,2*j-1,k)
+-         s(2*i+ioff,k) = f(i,2*j,k)
+-   10    continue
+-   20    continue
+-         do 50 j = 1, nxh
+-         ioff = 2*ndim*(j - 1)
+-         do 30 i = 1, ndim
+-         f(i,2*j-1,k) = s(i+ioff,k)
+-   30    continue
+-         ioff = ioff + ndim
+-         do 40 i = 1, ndim
+-         f(i,2*j,k) = s(i+ioff,k)
+-   40    continue
+-   50    continue
+-   60    continue
+-!$OMP END PARALLEL DO
+-      else if (isign.gt.0) then
+-! complex to real
+-!$OMP PARALLEL DO PRIVATE(i,j,k,ioff)
+-         do 120 k = kypi, kypt
+-         do 90 j = 1, nxh
+-         ioff = 2*ndim*(j - 1)
+-         do 70 i = 1, ndim
+-         s(i+ioff,k) = f(i,2*j-1,k)
+-   70    continue
+-         ioff = ioff + ndim
+-         do 80 i = 1, ndim
+-         s(i+ioff,k) = f(i,2*j,k)
+-   80    continue
+-   90    continue
+-         do 110 j = 1, nxh
+-         ioff = 2*ndim*(j - 1)
+-         do 100 i = 1, ndim
+-         f(i,2*j-1,k) = s(2*i+ioff-1,k)
+-         f(i,2*j,k) = s(2*i+ioff,k)
+-  100    continue
+-  110    continue
+-  120    continue
+-!$OMP END PARALLEL DO
+-      endif
+-      return
+-      end
+diff --git a/source/f77/libmpfft2x.f b/source/f77/libmpfft2x.f
+new file mode 100644
+index 0000000..4777a99
+--- /dev/null
++++ b/source/f77/libmpfft2x.f
+@@ -0,0 +1,1713 @@
++!> @file libmpfft2x.f
++!> @brief Built-in 1D FFT stages of the parallel 2D real-to-complex FFT (Fortran 77).
++!> @details The x and y parts (PPFFT2RM*XX, PPFFT2RM*XY) called by the
++!> wrappers in libmpfft2.f, done with Decyk's radix-2 butterflies.  The
++!> FFTW build replaces this file with source/c/fftw2.c, which has the same
++!> routines, data layout and normalization (makefile option FFT=builtin
++!> selects this file, FFT=fftw the C one).
++
++!-----------------------------------------------------------------------
++! Fortran Library for performing Fast Fourier Transforms
++! 2D MPI/OpenMP PIC Code (moved here from libmpfft2.f):
++! PPFFT2RMXX performs x part of scalar 2d real/complex FFT
++! PPFFT2RMXY performs y part of scalar 2d real/complex FFT
++! PPFFT2RM2XX performs x part of 2 component vector 2d real/complex FFT
++! PPFFT2RM2XY performs y part of 2 component vector 2d real/complex FFT
++! PPFFT2RM3XX performs x part of 3 component vector 2d real/complex FFT
++! PPFFT2RM3XY performs y part of 3 component vector 2d real/complex FFT
++! PPFFT2RMNXX performs x part of n component vector 2d real/complex FFT
++! PPFFT2RMNXY performs y part of n component vector 2d real/complex FFT
++! MPPSWAPC2N swaps components for multiple ffts
++! written by Viktor K. Decyk, UCLA
++! copyright 2016, regents of the university of california
++! update: january 20, 2016
++!-----------------------------------------------------------------------
++!> @brief Performs the x part of a two dimensional real to complex fast fourier
++!> transform and its inverse, for a subset of y, using complex arithmetic, with
++!> OpenMP, for data which is distributed in blocks
++!>
++!> @param[in,out] f field array (see the routine description for its layout)
++!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
++!>        Fourier space to real space
++!> @param[in] mixup array of bit reversed addresses
++!> @param[in] sct sine/cosine table
++!> @param[in] indx exponent which determines length in x direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] indy exponent which determines length in y direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] kstrt starting data block number
++!> @param[in] kypi initial y index used
++!> @param[in] kypp number of y indices used
++!> @param[in] nxvh first dimension of f
++!> @param[in] kypd second dimension of f
++!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
++!> @param[in] nxyhd one half of maximum of (nx,ny)
++!>
++!> @author Viktor k. decyk, ucla
++      subroutine PPFFT2RMXX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp,&
++     &nxvh,kypd,nxhyd,nxyhd)
++! this subroutine performs the x part of a two dimensional real to
++! complex fast fourier transform and its inverse, for a subset of y,
++! using complex arithmetic, with OpenMP,
++! for data which is distributed in blocks
++! for isign = (-1,1), input: all, output: f
++! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
++! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
++! where N = (nx/2)*ny, and nvp = number of procs
++! indx/indy = exponent which determines length in x/y direction,
++! where nx=2**indx, ny=2**indy
++! if isign = -1, an inverse fourier transform is performed
++! f(n,m) = (1/nx*ny)*sum(f(j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
++! if isign = 1, a forward fourier transform is performed
++! f(j,k) = sum(f(n,m)*exp(sqrt(-1)*2pi*n*j/nx)
++! kstrt = starting data block number
++! kypi = initial y index used
++! kypp = number of y indices used
++! nxvh = first dimension of f
++! kypd = second dimension of f
++! mixup = array of bit reversed addresses
++! sct = sine/cosine table
++! nxhyd = maximum of (nx/2,ny)
++! nxyhd = one half of maximum of (nx,ny)
++! the real data is stored in a complex array of length nx/2, ny
++! with the odd/even x points stored in the real/imaginary parts.
++! in complex notation, fourier coefficients are stored as follows:
++! f(j,k) = mode j-1,kk-1, where kk = k + kyp*(kstrt - 1)
++! 1 <= j <= nx/2 and 1 <= kk <= ny, except for
++! f(1,k) = mode nx/2,kk-1, where ny/2+2 <= kk <= ny, and
++! imaginary part of f(1,1) = real part of mode nx/2,0 on mode kstrt=0
++! imaginary part of f(1,1) = real part of mode nx/2,ny/2
++! on mode kstrt=(ny/2)/kyp
++! written by viktor k. decyk, ucla
++! parallel, RISC optimized version
++      implicit none
++      integer isign, indx, indy, kstrt, nxvh, kypi, kypp, kypd
++      integer nxhyd, nxyhd, mixup
++      complex f, sct
++      dimension f(nxvh,kypd)
++      dimension mixup(nxhyd), sct(nxyhd)
++! local data
++      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
++      integer nxy, nxhy, kypt, j, k, nrx
++      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
++      real ani
++      complex s, t, t1
++      indx1 = indx - 1
++      indx1y = max0(indx1,indy)
++      nx = 2**indx
++      nxh = nx/2
++      nxhh = nx/4
++      nxh2 = nxh + 2
++      ny = 2**indy
++      nxy = max0(nx,ny)
++      nxhy = 2**indx1y
++      kypt = kypi + kypp - 1
++      if (kstrt.gt.ny) return
++      if (isign.gt.0) go to 70
++! inverse fourier transform
++      ani = 0.5/(real(nx)*real(ny))
++      nrxb = nxhy/nxh
++      nrx = nxy/nxh
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t,t1)
++      do 60 i = kypi, kypt
++! bit-reverse array elements in x
++      do 10 j = 1, nxh
++      j1 = (mixup(j) - 1)/nrxb + 1
++      if (j.lt.j1) then
++         t = f(j1,i)
++         f(j1,i) = f(j,i)
++         f(j,i) = t
++      endif
++   10 continue
++! then transform in x
++      do 40 m = 1, indx1
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nxhh/ns
++      kmr = km*nrx
++      do 30 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 20 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = sct(1+kmr*(j-1))
++      t = s*f(j2,i)
++      f(j2,i) = f(j1,i) - t
++      f(j1,i) = f(j1,i) + t
++   20 continue
++   30 continue
++   40 continue
++! unscramble coefficients and normalize
++      kmr = nxy/nx
++      do 50 j = 2, nxhh
++      t1 = cmplx(aimag(sct(1+kmr*(j-1))),-real(sct(1+kmr*(j-1))))
++      t = conjg(f(nxh2-j,i))
++      s = f(j,i) + t
++      t = (f(j,i) - t)*t1
++      f(j,i) = ani*(s + t)
++      f(nxh2-j,i) = ani*conjg(s - t)
++   50 continue
++      f(1,i) = 2.0*ani*cmplx(real(f(1,i)) + aimag(f(1,i)),              &
++     &                       real(f(1,i)) - aimag(f(1,i)))
++      if (nxhh.gt.0) f(nxhh+1,i) = 2.0*ani*conjg(f(nxhh+1,i))
++   60 continue
++!$OMP END PARALLEL DO
++      return
++! forward fourier transform
++   70 nrxb = nxhy/nxh
++      nrx = nxy/nxh
++! (was nxhy/nxh, which gave wrong sines when nx > ny; nothing in the
++! code used the scalar inverse, test_fft found it)
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t,t1)
++      do 130 i = kypi, kypt
++! scramble coefficients
++      kmr = nxy/nx
++      do 80 j = 2, nxhh
++      t1 = cmplx(aimag(sct(1+kmr*(j-1))),real(sct(1+kmr*(j-1))))
++      t = conjg(f(nxh2-j,i))
++      s = f(j,i) + t
++      t = (f(j,i) - t)*t1
++      f(j,i) = s + t
++      f(nxh2-j,i) = conjg(s - t)
++   80 continue
++      f(1,i) = cmplx(real(f(1,i)) + aimag(f(1,i)),                      &
++     &               real(f(1,i)) - aimag(f(1,i)))
++      if (nxhh.gt.0) f(nxhh+1,i) = 2.0*conjg(f(nxhh+1,i))
++! bit-reverse array elements in x
++      do 90 j = 1, nxh
++      j1 = (mixup(j) - 1)/nrxb + 1
++      if (j.lt.j1) then
++         t = f(j1,i)
++         f(j1,i) = f(j,i)
++         f(j,i) = t
++      endif
++   90 continue
++! then transform in x
++      do 120 m = 1, indx1
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nxhh/ns
++      kmr = km*nrx
++      do 110 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 100 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = conjg(sct(1+kmr*(j-1)))
++      t = s*f(j2,i)
++      f(j2,i) = f(j1,i) - t
++      f(j1,i) = f(j1,i) + t
++  100 continue
++  110 continue
++  120 continue
++  130 continue
++!$OMP END PARALLEL DO
++      return
++      end
++!-----------------------------------------------------------------------
++!> @brief Performs the y part of a two dimensional real to complex fast fourier
++!> transform and its inverse, for a subset of x, using complex arithmetic, with
++!> OpenMP, for data which is distributed in blocks
++!>
++!> @param[in,out] g second field array (see the routine description)
++!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
++!>        Fourier space to real space
++!> @param[in] mixup array of bit reversed addresses
++!> @param[in] sct sine/cosine table
++!> @param[in] indx exponent which determines length in x direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] indy exponent which determines length in y direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] kstrt starting data block number
++!> @param[in] kxpi initial x index used
++!> @param[in] kxpp number of x indices used
++!> @param[in] nyv first dimension of g
++!> @param[in] kxp number of x indices per block; number of data values per block
++!>        in x
++!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
++!> @param[in] nxyhd one half of maximum of (nx,ny)
++!>
++!> @author Viktor k. decyk, ucla
++      subroutine PPFFT2RMXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp,&
++     &nyv,kxp,nxhyd,nxyhd)
++! this subroutine performs the y part of a two dimensional real to
++! complex fast fourier transform and its inverse, for a subset of x,
++! using complex arithmetic, with OpenMP,
++! for data which is distributed in blocks
++! for isign = (-1,1), input: all, output: g
++! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
++! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
++! where N = (nx/2)*ny, and nvp = number of procs
++! indx/indy = exponent which determines length in x/y direction,
++! where nx=2**indx, ny=2**indy
++! if isign = -1, an inverse fourier transform is performed
++! g(m,n) = sum(g(k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
++! if isign = 1, a forward fourier transform is performed
++! g(k,j) = sum(g(m,n)*exp(sqrt(-1)*2pi*m*k/ny))
++! kstrt = starting data block number
++! kxp = number of x indices per block
++! kxpi = initial x index used
++! kxpp = number of x indices used
++! nyv = first dimension of g
++! kxp = number of data values per block in x
++! mixup = array of bit reversed addresses
++! sct = sine/cosine table
++! nxhyd = maximum of (nx/2,ny)
++! nxyhd = one half of maximum of (nx,ny)
++! the real data is stored in a complex array of length nx/2, ny
++! with the odd/even x points stored in the real/imaginary parts.
++! in complex notation, fourier coefficients are stored as follows:
++! g(k,j) = mode jj-1,k-1, where jj = j + kxp*(kstrt - 1)
++! 1 <= jj <= nx/2 and 1 <= k <= ny, except for
++! g(k,1) = mode nx/2,k-1, where ny/2+2 <= k <= ny, and
++! imaginary part of g(1,1) = real part of mode nx/2,0 and
++! imaginary part of g(ny/2+1,1) = real part of mode nx/2,ny/2
++! on node kstrt=0
++! written by viktor k. decyk, ucla
++! parallel, RISC optimized version
++      implicit none
++      integer isign, indx, indy, kstrt, kxpi, kxpp, nyv, kxp
++      integer nxhyd, nxyhd, mixup
++      complex g, sct
++      dimension g(nyv,kxp)
++      dimension mixup(nxhyd), sct(nxyhd)
++! local data
++      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
++      integer nxy, nxhy, ks, kxpt, j, k, nry
++      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
++      complex s, t
++      indx1 = indx - 1
++      indx1y = max0(indx1,indy)
++      nx = 2**indx
++      nxh = nx/2
++      ny = 2**indy
++      nyh = ny/2
++      ny2 = ny + 2
++      nxy = max0(nx,ny)
++      nxhy = 2**indx1y
++      ks = kstrt - 1
++      kxpt = kxpi + kxpp - 1
++      if (kstrt.gt.nxh) return
++      if (isign.gt.0) go to 70
++! inverse fourier transform
++      nryb = nxhy/ny
++      nry = nxy/ny
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t)
++      do 50 i = kxpi, kxpt
++! bit-reverse array elements in y
++      do 10 k = 1, ny
++      k1 = (mixup(k) - 1)/nryb + 1
++      if (k.lt.k1) then
++         t = g(k1,i)
++         g(k1,i) = g(k,i)
++         g(k,i) = t
++      endif
++   10 continue
++! then transform in y
++      do 40 m = 1, indy
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nyh/ns
++      kmr = km*nry
++      do 30 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 20 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = sct(1+kmr*(j-1))
++      t = s*g(j2,i)
++      g(j2,i) = g(j1,i) - t
++      g(j1,i) = g(j1,i) + t
++   20 continue
++   30 continue
++   40 continue
++   50 continue
++!$OMP END PARALLEL DO
++! unscramble modes kx = 0, nx/2
++      if ((ks.eq.0).and.(kxpi.eq.1)) then
++         do 60 k = 2, nyh
++         s = g(ny2-k,1)
++         g(ny2-k,1) = 0.5*cmplx(aimag(g(k,1) + s),real(g(k,1) - s))
++         g(k,1) = 0.5*cmplx(real(g(k,1) + s),aimag(g(k,1) - s))
++   60    continue
++      endif
++      return
++! forward fourier transform
++   70 nryb = nxhy/ny
++      nry = nxy/ny
++! scramble modes kx = 0, nx/2
++      if ((ks.eq.0).and.(kxpi.eq.1)) then
++         do 80 k = 2, nyh
++         s = cmplx(aimag(g(ny2-k,1)),real(g(ny2-k,1)))
++         g(ny2-k,1) = conjg(g(k,1) - s)
++         g(k,1) = g(k,1) + s
++   80    continue
++      endif
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t)
++      do 130 i = kxpi, kxpt
++! bit-reverse array elements in y
++      do 90 k = 1, ny
++      k1 = (mixup(k) - 1)/nryb + 1
++      if (k.lt.k1) then
++         t = g(k1,i)
++         g(k1,i) = g(k,i)
++         g(k,i) = t
++      endif
++   90 continue
++! then transform in y
++      do 120 m = 1, indy
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nyh/ns
++      kmr = km*nry
++      do 110 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 100 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = conjg(sct(1+kmr*(j-1)))
++      t = s*g(j2,i)
++      g(j2,i) = g(j1,i) - t
++      g(j1,i) = g(j1,i) + t
++  100 continue
++  110 continue
++  120 continue
++  130 continue
++!$OMP END PARALLEL DO
++      return
++      end
++!-----------------------------------------------------------------------
++!> @brief Performs the x part of 2 two dimensional real to complex fast fourier
++!> transforms and their inverses, for a subset of y, using complex arithmetic,
++!> with OpenMP, for data which is distributed in blocks
++!>
++!> @param[in,out] f field array (see the routine description for its layout)
++!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
++!>        Fourier space to real space
++!> @param[in] mixup array of bit reversed addresses
++!> @param[in] sct sine/cosine table
++!> @param[in] indx exponent which determines length in x direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] indy exponent which determines length in y direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] kstrt starting data block number
++!> @param[in] kypi initial y index used
++!> @param[in] kypp number of y indices used
++!> @param[in] nxvh first dimension of f
++!> @param[in] kypd second dimension of f
++!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
++!> @param[in] nxyhd one half of maximum of (nx,ny)
++!>
++!> @author Viktor k. decyk, ucla
++      subroutine PPFFT2RM2XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
++     &,nxvh,kypd,nxhyd,nxyhd)
++! this subroutine performs the x part of 2 two dimensional real to
++! complex fast fourier transforms and their inverses, for a subset of y,
++! using complex arithmetic, with OpenMP,
++! for data which is distributed in blocks
++! for isign = (-1,1), input: all, output: f
++! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
++! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
++! where N = (nx/2)*ny, and nvp = number of procs
++! indx/indy = exponent which determines length in x/y direction,
++! where nx=2**indx, ny=2**indy
++! if isign = -1, an inverse fourier transform is performed
++! f(1:2,n,m) = (1/nx*ny)*sum(f(1:2,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
++! if isign = 1, a forward fourier transform is performed
++! f(1:2,j,k) = sum(f(1:2,n,m)*exp(sqrt(-1)*2pi*n*j/nx)*
++! kstrt = starting data block number
++! kypi = initial y index used
++! kypp = number of y indices used
++! nxvh = first dimension of f
++! kypd = second dimension of f
++! mixup = array of bit reversed addresses
++! sct = sine/cosine table
++! nxhyd = maximum of (nx/2,ny)
++! nxyhd = one half of maximum of (nx,ny)
++! the real data is stored in a complex array of length nx/2, ny
++! with the odd/even x points stored in the real/imaginary parts.
++! in complex notation, fourier coefficients are stored as follows:
++! f(1:2,j,k) = mode j-1,kk-1, where kk = k + kyp*(kstrt - 1)
++! 1 <= j <= nx/2 and 1 <= kk <= ny, except for
++! f(1:2,1,k) = mode nx/2,kk-1, where ny/2+2 <= kk <= ny, and
++! imaginary part of f(1:2,1,1) = real part of mode nx/2,0
++! on mode kstrt=0
++! imaginary part of f(1:2,1,1) = real part of mode nx/2,ny/2
++! on mode kstrt=(ny/2)/kyp
++! written by viktor k. decyk, ucla
++! parallel, RISC optimized version
++      implicit none
++      integer isign, indx, indy, kstrt, nxvh, kypi, kypp, kypd
++      integer nxhyd, nxyhd, mixup
++      complex f, sct
++      dimension f(2,nxvh,kypd)
++      dimension mixup(nxhyd), sct(nxyhd)
++! local data
++      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
++      integer nxy, nxhy, kypt, j, k, nrx
++      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
++      real ani, at1
++      complex s, t, t1, t2
++      indx1 = indx - 1
++      indx1y = max0(indx1,indy)
++      nx = 2**indx
++      nxh = nx/2
++      nxhh = nx/4
++      nxh2 = nxh + 2
++      ny = 2**indy
++      nxy = max0(nx,ny)
++      nxhy = 2**indx1y
++      kypt = kypi + kypp - 1
++      if (kstrt.gt.ny) return
++      if (isign.gt.0) go to 100
++! inverse fourier transform
++      ani = 0.5/(real(nx)*real(ny))
++      nrxb = nxhy/nxh
++      nrx = nxy/nxh
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,at1,s,t,t1,t2)
++      do 90 i = kypi, kypt
++! swap complex components
++      do 10 j = 1, nxh
++      at1 = aimag(f(1,j,i))
++      f(1,j,i) = cmplx(real(f(1,j,i)),real(f(2,j,i)))
++      f(2,j,i) = cmplx(at1,aimag(f(2,j,i)))
++   10 continue
++! bit-reverse array elements in x
++      do 20 j = 1, nxh
++      j1 = (mixup(j) - 1)/nrxb + 1
++      if (j.lt.j1) then
++         t1 = f(1,j1,i)
++         t2 = f(2,j1,i)
++         f(1,j1,i) = f(1,j,i)
++         f(2,j1,i) = f(2,j,i)
++         f(1,j,i) = t1
++         f(2,j,i) = t2
++      endif
++   20 continue
++! then transform in x
++      do 50 m = 1, indx1
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nxhh/ns
++      kmr = km*nrx
++      do 40 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 30 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = sct(1+kmr*(j-1))
++      t1 = s*f(1,j2,i)
++      t2 = s*f(2,j2,i)
++      f(1,j2,i) = f(1,j1,i) - t1
++      f(2,j2,i) = f(2,j1,i) - t2
++      f(1,j1,i) = f(1,j1,i) + t1
++      f(2,j1,i) = f(2,j1,i) + t2
++   30 continue
++   40 continue
++   50 continue
++! unscramble coefficients and normalize
++      kmr = nxy/nx
++      do 70 j = 2, nxhh
++      t1 = cmplx(aimag(sct(1+kmr*(j-1))),-real(sct(1+kmr*(j-1))))
++      do 60 k = 1, 2
++      t = conjg(f(k,nxh2-j,i))
++      s = f(k,j,i) + t
++      t = (f(k,j,i) - t)*t1
++      f(k,j,i) = ani*(s + t)
++      f(k,nxh2-j,i) = ani*conjg(s - t)
++   60 continue
++   70 continue
++      do 80 k = 1, 2
++      f(k,1,i) = 2.0*ani*cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),        &
++     &                         real(f(k,1,i)) - aimag(f(k,1,i)))
++      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*ani*conjg(f(k,nxhh+1,i))
++   80 continue
++   90 continue
++!$OMP END PARALLEL DO
++      return
++! forward fourier transform
++  100 nrxb = nxhy/nxh
++      nrx = nxy/nxh
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,at1,s,t,t1,t2)
++      do 190 i = kypi, kypt
++! scramble coefficients
++      kmr = nxy/nx
++      do 120 j = 2, nxhh
++      t1 = cmplx(aimag(sct(1+kmr*(j-1))),real(sct(1+kmr*(j-1))))
++      do 110 k = 1, 2
++      t = conjg(f(k,nxh2-j,i))
++      s = f(k,j,i) + t
++      t = (f(k,j,i) - t)*t1
++      f(k,j,i) = s + t
++      f(k,nxh2-j,i) = conjg(s - t)
++  110 continue
++  120 continue
++      do 130 k = 1, 2
++      f(k,1,i) = cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),                &
++     &                 real(f(k,1,i)) - aimag(f(k,1,i)))
++      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*conjg(f(k,nxhh+1,i))
++  130 continue
++! bit-reverse array elements in x
++      do 140 j = 1, nxh
++      j1 = (mixup(j) - 1)/nrxb + 1
++      if (j.lt.j1) then
++         t1 = f(1,j1,i)
++         t2 = f(2,j1,i)
++         f(1,j1,i) = f(1,j,i)
++         f(2,j1,i) = f(2,j,i)
++         f(1,j,i) = t1
++         f(2,j,i) = t2
++      endif
++  140 continue
++! then transform in x
++      do 170 m = 1, indx1
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nxhh/ns
++      kmr = km*nrx
++      do 160 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 150 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = conjg(sct(1+kmr*(j-1)))
++      t1 = s*f(1,j2,i)
++      t2 = s*f(2,j2,i)
++      f(1,j2,i) = f(1,j1,i) - t1
++      f(2,j2,i) = f(2,j1,i) - t2
++      f(1,j1,i) = f(1,j1,i) + t1
++      f(2,j1,i) = f(2,j1,i) + t2
++  150 continue
++  160 continue
++  170 continue
++! swap complex components
++      do 180 j = 1, nxh
++      at1 = aimag(f(1,j,i))
++      f(1,j,i) = cmplx(real(f(1,j,i)),real(f(2,j,i)))
++      f(2,j,i) = cmplx(at1,aimag(f(2,j,i)))
++  180 continue
++  190 continue
++!$OMP END PARALLEL DO
++      return
++      end
++!-----------------------------------------------------------------------
++!> @brief Performs the y part of 2 two dimensional real to complex fast fourier
++!> transforms and their inverses, for a subset of x, using complex arithmetic,
++!> with OpenMP, for data which is distributed in blocks
++!>
++!> @param[in,out] g second field array (see the routine description)
++!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
++!>        Fourier space to real space
++!> @param[in] mixup array of bit reversed addresses
++!> @param[in] sct sine/cosine table
++!> @param[in] indx exponent which determines length in x direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] indy exponent which determines length in y direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] kstrt starting data block number
++!> @param[in] kxpi initial x index used
++!> @param[in] kxpp number of x indices used
++!> @param[in] nyv first dimension of g
++!> @param[in] kxp number of data values per block in x
++!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
++!> @param[in] nxyhd one half of maximum of (nx,ny)
++!>
++!> @author Viktor k. decyk, ucla
++      subroutine PPFFT2RM2XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
++     &,nyv,kxp,nxhyd,nxyhd)
++! this subroutine performs the y part of 2 two dimensional real to
++! complex fast fourier transforms and their inverses, for a subset of x,
++! using complex arithmetic, with OpenMP,
++! for data which is distributed in blocks
++! for isign = (-1,1), input: all, output: g
++! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
++! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
++! where N = (nx/2)*ny, and nvp = number of procs
++! indx/indy = exponent which determines length in x/y direction,
++! where nx=2**indx, ny=2**indy
++! if isign = -1, an inverse fourier transform is performed
++! g(1:2,m,n) = sum(g(1:2,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
++! if isign = 1, a forward fourier transform is performed
++! g(1:2,k,j) = sum(g(1:2,m,n)*exp(sqrt(-1)*2pi*m*k/ny))
++! kstrt = starting data block number
++! kxpi = initial x index used
++! kxpp = number of x indices used
++! nyv = first dimension of g
++! kxp = number of data values per block in x
++! mixup = array of bit reversed addresses
++! sct = sine/cosine table
++! nxhyd = maximum of (nx/2,ny)
++! nxyhd = one half of maximum of (nx,ny)
++! the real data is stored in a complex array of length nx/2, ny
++! with the odd/even x points stored in the real/imaginary parts.
++! in complex notation, fourier coefficients are stored as follows:
++! g(1:2,k,j) = mode jj-1,k-1, where jj = j + kxp*(kstrt - 1)
++! 1 <= jj <= nx/2 and 1 <= k <= ny, except for
++! g(1:2,k,1) = mode nx/2,k-1, where ny/2+2 <= k <= ny, and
++! imaginary part of g(1:2,1,1) = real part of mode nx/2,0 and
++! imaginary part of g(1:2,ny/2+1,1) = real part of mode nx/2,ny/2
++! on node kstrt=0
++! written by viktor k. decyk, ucla
++! parallel, RISC optimized version
++      implicit none
++      integer isign, indx, indy, kstrt, kxpi, kxpp, nyv, kxp
++      integer nxhyd, nxyhd, mixup
++      complex g, sct
++      dimension g(2,nyv,kxp)
++      dimension mixup(nxhyd), sct(nxyhd)
++! local data
++      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
++      integer nxy, nxhy, ks, kxpt, j, k, nry
++      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
++      complex s, t1, t2
++      indx1 = indx - 1
++      indx1y = max0(indx1,indy)
++      nx = 2**indx
++      nxh = nx/2
++      ny = 2**indy
++      nyh = ny/2
++      ny2 = ny + 2
++      nxy = max0(nx,ny)
++      nxhy = 2**indx1y
++      ks = kstrt - 1
++      kxpt = kxpi + kxpp - 1
++      if (kstrt.gt.nxh) return
++      if (isign.gt.0) go to 80
++! inverse fourier transform
++      nryb = nxhy/ny
++      nry = nxy/ny
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t1,t2)
++      do 50 i = kxpi, kxpt
++! bit-reverse array elements in y
++      do 10 k = 1, ny
++      k1 = (mixup(k) - 1)/nryb + 1
++      if (k.lt.k1) then
++         t1 = g(1,k1,i)
++         t2 = g(2,k1,i)
++         g(1,k1,i) = g(1,k,i)
++         g(2,k1,i) = g(2,k,i)
++         g(1,k,i) = t1
++         g(2,k,i) = t2
++      endif
++   10 continue
++! then transform in y
++      do 40 m = 1, indy
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nyh/ns
++      kmr = km*nry
++      do 30 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 20 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = sct(1+kmr*(j-1))
++      t1 = s*g(1,j2,i)
++      t2 = s*g(2,j2,i)
++      g(1,j2,i) = g(1,j1,i) - t1
++      g(2,j2,i) = g(2,j1,i) - t2
++      g(1,j1,i) = g(1,j1,i) + t1
++      g(2,j1,i) = g(2,j1,i) + t2
++   20 continue
++   30 continue
++   40 continue
++   50 continue
++!$OMP END PARALLEL DO
++! unscramble modes kx = 0, nx/2
++      if ((ks.eq.0).and.(kxpi.eq.1)) then
++         do 70 k = 2, nyh
++         do 60 j = 1, 2
++         s = g(j,ny2-k,1)
++         g(j,ny2-k,1) = 0.5*cmplx(aimag(g(j,k,1) + s),                  &
++     &                            real(g(j,k,1) - s))
++         g(j,k,1) = 0.5*cmplx(real(g(j,k,1) + s),aimag(g(j,k,1) - s))
++   60    continue
++   70    continue
++      endif
++      return
++! forward fourier transform
++   80 nryb = nxhy/ny
++      nry = nxy/ny
++! scramble modes kx = 0, nx/2
++      if ((ks.eq.0).and.(kxpi.eq.1)) then
++         do 100 k = 2, nyh
++         do 90 j = 1, 2
++         s = cmplx(aimag(g(j,ny2-k,1)),real(g(j,ny2-k,1)))
++         g(j,ny2-k,1) = conjg(g(j,k,1) - s)
++         g(j,k,1) = g(j,k,1) + s
++   90    continue
++  100    continue
++      endif
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t1,t2)
++      do 150 i = kxpi, kxpt
++! bit-reverse array elements in y
++      do 110 k = 1, ny
++      k1 = (mixup(k) - 1)/nryb + 1
++      if (k.lt.k1) then
++         t1 = g(1,k1,i)
++         t2 = g(2,k1,i)
++         g(1,k1,i) = g(1,k,i)
++         g(2,k1,i) = g(2,k,i)
++         g(1,k,i) = t1
++         g(2,k,i) = t2
++      endif
++  110 continue
++! then transform in y
++      do 140 m = 1, indy
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nyh/ns
++      kmr = km*nry
++      do 130 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 120 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = conjg(sct(1+kmr*(j-1)))
++      t1 = s*g(1,j2,i)
++      t2 = s*g(2,j2,i)
++      g(1,j2,i) = g(1,j1,i) - t1
++      g(2,j2,i) = g(2,j1,i) - t2
++      g(1,j1,i) = g(1,j1,i) + t1
++      g(2,j1,i) = g(2,j1,i) + t2
++  120 continue
++  130 continue
++  140 continue
++  150 continue
++!$OMP END PARALLEL DO
++      return
++      end
++!-----------------------------------------------------------------------
++!> @brief Performs the x part of 3 two dimensional real to complex fast fourier
++!> transforms and their inverses, for a subset of y, using complex arithmetic,
++!> with OpenMP, for data which is distributed in blocks
++!>
++!> @param[in,out] f field array (see the routine description for its layout)
++!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
++!>        Fourier space to real space
++!> @param[in] mixup array of bit reversed addresses
++!> @param[in] sct sine/cosine table
++!> @param[in] indx exponent which determines length in x direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] indy exponent which determines length in y direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] kstrt starting data block number
++!> @param[in] kypi initial y index used
++!> @param[in] kypp number of y indices used
++!> @param[in] nxvh first dimension of f
++!> @param[in] kypd second dimension of f
++!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
++!> @param[in] nxyhd one half of maximum of (nx,ny)
++!>
++!> @author Viktor k. decyk, ucla
++      subroutine PPFFT2RM3XX(f,isign,mixup,sct,indx,indy,kstrt,kypi,kypp&
++     &,nxvh,kypd,nxhyd,nxyhd)
++! this subroutine performs the x part of 3 two dimensional real to
++! complex fast fourier transforms and their inverses, for a subset of y,
++! using complex arithmetic, with OpenMP,
++! for data which is distributed in blocks
++! for isign = (-1,1), input: all, output: f
++! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
++! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
++! where N = (nx/2)*ny, and nvp = number of procs
++! indx/indy = exponent which determines length in x/y direction,
++! where nx=2**indx, ny=2**indy
++! if isign = -1, an inverse fourier transform is performed
++! f(1:3,n,m) = (1/nx*ny)*sum(f(1:3,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
++! if isign = 1, a forward fourier transform is performed
++! f(1:3,j,k) = sum(f(1:3,n,m)*exp(sqrt(-1)*2pi*n*j/nx)*
++! kstrt = starting data block number
++! kypi = initial y index used
++! kypp = number of y indices used
++! nxvh = first dimension of f
++! kypd = second dimension of f
++! mixup = array of bit reversed addresses
++! sct = sine/cosine table
++! nxhyd = maximum of (nx/2,ny)
++! nxyhd = one half of maximum of (nx,ny)
++! the real data is stored in a complex array of length nx/2, ny
++! with the odd/even x points stored in the real/imaginary parts.
++! in complex notation, fourier coefficients are stored as follows:
++! f(1:3,j,k) = mode j-1,kk-1, where kk = k + kyp*(kstrt - 1)
++! 1 <= j <= nx/2 and 1 <= kk <= ny, except for
++! f(1:3,1,k) = mode nx/2,kk-1, where ny/2+2 <= kk <= ny, and
++! imaginary part of f(1:3,1,1) = real part of mode nx/2,0
++! on mode kstrt=0
++! imaginary part of f(1:3,1,1) = real part of mode nx/2,ny/2
++! on mode kstrt=(ny/2)/kyp
++! written by viktor k. decyk, ucla
++! parallel, RISC optimized version
++      implicit none
++      integer isign, mixup, indx, indy, kstrt, nxvh, kypi, kypp
++      integer kypd, nxhyd, nxyhd
++      complex f, sct
++      dimension f(3,nxvh,kypd)
++      dimension mixup(nxhyd), sct(nxyhd)
++! local data
++      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
++      integer nxy, nxhy, kypt, j, k, nrx
++      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nrxb
++      real ani, at1, at2
++      complex s, t, t1, t2, t3
++      indx1 = indx - 1
++      indx1y = max0(indx1,indy)
++      nx = 2**indx
++      nxh = nx/2
++      nxhh = nx/4
++      nxh2 = nxh + 2
++      ny = 2**indy
++      nxy = max0(nx,ny)
++      nxhy = 2**indx1y
++      kypt = kypi + kypp - 1
++      if (kstrt.gt.ny) return
++      if (isign.gt.0) go to 100
++! inverse fourier transform
++      ani = 0.5/(real(nx)*real(ny))
++      nrxb = nxhy/nxh
++      nrx = nxy/nxh
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,at1,at2,s,t,t1,t2,t3)
++      do 90 i = kypi, kypt
++! swap complex components
++      do 10 j = 1, nxh
++      at1 = real(f(3,j,i))
++      f(3,j,i) = cmplx(real(f(2,j,i)),aimag(f(3,j,i)))
++      at2 = aimag(f(2,j,i))
++      f(2,j,i) = cmplx(aimag(f(1,j,i)),at1)
++      f(1,j,i) = cmplx(real(f(1,j,i)),at2)
++   10 continue
++! bit-reverse array elements in x
++      do 20 j = 1, nxh
++      j1 = (mixup(j) - 1)/nrxb + 1
++      if (j.lt.j1) then
++         t1 = f(1,j1,i)
++         t2 = f(2,j1,i)
++         t3 = f(3,j1,i)
++         f(1,j1,i) = f(1,j,i)
++         f(2,j1,i) = f(2,j,i)
++         f(3,j1,i) = f(3,j,i)
++         f(1,j,i) = t1
++         f(2,j,i) = t2
++         f(3,j,i) = t3
++      endif
++   20 continue
++! then transform in x
++      do 50 m = 1, indx1
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nxhh/ns
++      kmr = km*nrx
++      do 40 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 30 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = sct(1+kmr*(j-1))
++      t1 = s*f(1,j2,i)
++      t2 = s*f(2,j2,i)
++      t3 = s*f(3,j2,i)
++      f(1,j2,i) = f(1,j1,i) - t1
++      f(2,j2,i) = f(2,j1,i) - t2
++      f(3,j2,i) = f(3,j1,i) - t3
++      f(1,j1,i) = f(1,j1,i) + t1
++      f(2,j1,i) = f(2,j1,i) + t2
++      f(3,j1,i) = f(3,j1,i) + t3
++   30 continue
++   40 continue
++   50 continue
++! unscramble coefficients and normalize
++      kmr = nxy/nx
++      do 70 j = 2, nxhh
++      t1 = cmplx(aimag(sct(1+kmr*(j-1))),-real(sct(1+kmr*(j-1))))
++      do 60 k = 1, 3
++      t = conjg(f(k,nxh2-j,i))
++      s = f(k,j,i) + t
++      t = (f(k,j,i) - t)*t1
++      f(k,j,i) = ani*(s + t)
++      f(k,nxh2-j,i) = ani*conjg(s - t)
++   60 continue
++   70 continue
++      do 80 k = 1, 3
++      f(k,1,i) = 2.0*ani*cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),        &
++     &                         real(f(k,1,i)) - aimag(f(k,1,i)))
++      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*ani*conjg(f(k,nxhh+1,i))
++   80 continue
++   90 continue
++!$OMP END PARALLEL DO
++      return
++! forward fourier transform
++  100 nrxb = nxhy/nxh
++      nrx = nxy/nxh
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,at1,at2,s,t,t1,t2,t3)
++      do 190 i = kypi, kypt
++! scramble coefficients
++      kmr = nxy/nx
++      do 120 j = 2, nxhh
++      t1 = cmplx(aimag(sct(1+kmr*(j-1))),real(sct(1+kmr*(j-1))))
++      do 110 k = 1, 3
++      t = conjg(f(k,nxh2-j,i))
++      s = f(k,j,i) + t
++      t = (f(k,j,i) - t)*t1
++      f(k,j,i) = s + t
++      f(k,nxh2-j,i) = conjg(s - t)
++  110 continue
++  120 continue
++      do 130 k = 1, 3
++      f(k,1,i) = cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),                &
++     &                 real(f(k,1,i)) -aimag(f(k,1,i)))
++      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*conjg(f(k,nxhh+1,i))
++  130 continue
++! bit-reverse array elements in x
++      do 140 j = 1, nxh
++      j1 = (mixup(j) - 1)/nrxb + 1
++      if (j.lt.j1) then
++         t1 = f(1,j1,i)
++         t2 = f(2,j1,i)
++         t3 = f(3,j1,i)
++         f(1,j1,i) = f(1,j,i)
++         f(2,j1,i) = f(2,j,i)
++         f(3,j1,i) = f(3,j,i)
++         f(1,j,i) = t1
++         f(2,j,i) = t2
++         f(3,j,i) = t3
++      endif
++  140 continue
++! then transform in x
++      do 170 m = 1, indx1
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nxhh/ns
++      kmr = km*nrx
++      do 160 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 150 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = conjg(sct(1+kmr*(j-1)))
++      t1 = s*f(1,j2,i)
++      t2 = s*f(2,j2,i)
++      t3 = s*f(3,j2,i)
++      f(1,j2,i) = f(1,j1,i) - t1
++      f(2,j2,i) = f(2,j1,i) - t2
++      f(3,j2,i) = f(3,j1,i) - t3
++      f(1,j1,i) = f(1,j1,i) + t1
++      f(2,j1,i) = f(2,j1,i) + t2
++      f(3,j1,i) = f(3,j1,i) + t3
++  150 continue
++  160 continue
++  170 continue
++! swap complex components
++      do 180 j = 1, nxh
++      at1 = real(f(3,j,i))
++      f(3,j,i) = cmplx(aimag(f(2,j,i)),aimag(f(3,j,i)))
++      at2 = real(f(2,j,i))
++      f(2,j,i) = cmplx(at1,aimag(f(1,j,i)))
++      f(1,j,i) = cmplx(real(f(1,j,i)),at2)
++  180 continue
++  190 continue
++!$OMP END PARALLEL DO
++      return
++      end
++!-----------------------------------------------------------------------
++!> @brief Performs the y part of 3 two dimensional real to complex fast fourier
++!> transforms and their inverses, for a subset of x, using complex arithmetic,
++!> with OpenMP, for data which is distributed in blocks
++!>
++!> @param[in,out] g second field array (see the routine description)
++!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
++!>        Fourier space to real space
++!> @param[in] mixup array of bit reversed addresses
++!> @param[in] sct sine/cosine table
++!> @param[in] indx exponent which determines length in x direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] indy exponent which determines length in y direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] kstrt starting data block number
++!> @param[in] kxpi initial x index used
++!> @param[in] kxpp number of x indices used
++!> @param[in] nyv first dimension of g
++!> @param[in] kxp number of data values per block in x
++!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
++!> @param[in] nxyhd one half of maximum of (nx,ny)
++!>
++!> @author Viktor k. decyk, ucla
++      subroutine PPFFT2RM3XY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
++     &,nyv,kxp,nxhyd,nxyhd)
++! this subroutine performs the y part of 3 two dimensional real to
++! complex fast fourier transforms and their inverses, for a subset of x,
++! using complex arithmetic, with OpenMP,
++! for data which is distributed in blocks
++! for isign = (-1,1), input: all, output: g
++! for isign = -1, approximate flop count: N*(5*log2(N) + 10)/nvp
++! for isign = 1,  approximate flop count: N*(5*log2(N) + 8)/nvp
++! where N = (nx/2)*ny, and nvp = number of procs
++! indx/indy = exponent which determines length in x/y direction,
++! where nx=2**indx, ny=2**indy
++! if isign = -1, an inverse fourier transform is performed
++! g(1:3,m,n) = sum(g(1:3,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
++! if isign = 1, a forward fourier transform is performed
++! g(1:3,k,j) = sum(g(1:3,m,n)*exp(sqrt(-1)*2pi*m*k/ny))
++! kstrt = starting data block number
++! kxpi = initial x index used
++! kxpp = number of x indices used
++! nyv = first dimension of g
++! kxp = number of data values per block in x
++! mixup = array of bit reversed addresses
++! sct = sine/cosine table
++! nxhyd = maximum of (nx/2,ny)
++! nxyhd = one half of maximum of (nx,ny)
++! the real data is stored in a complex array of length nx/2, ny
++! with the odd/even x points stored in the real/imaginary parts.
++! in complex notation, fourier coefficients are stored as follows:
++! g(1:3,k,j) = mode jj-1,k-1, where jj = j + kxp*(kstrt - 1)
++! 1 <= jj <= nx/2 and 1 <= k <= ny, except for
++! g(1:3,k,1) = mode nx/2,k-1, where ny/2+2 <= k <= ny, and
++! imaginary part of g(1:3,1,1) = real part of mode nx/2,0 and
++! imaginary part of g(1:3,ny/2+1,1) = real part of mode nx/2,ny/2
++! on node kstrt=0
++! written by viktor k. decyk, ucla
++! parallel, RISC optimized version
++      implicit none
++      integer isign, mixup, indx, indy, kstrt, kxpi, kxpp, nyv
++      integer kxp, nxhyd, nxyhd
++      complex g, sct
++      dimension g(3,nyv,kxp)
++      dimension mixup(nxhyd), sct(nxyhd)
++! local data
++      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
++      integer nxy, nxhy, ks, kxpt, j, k, nry
++      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, nryb
++      complex s, t1, t2, t3
++      indx1 = indx - 1
++      indx1y = max0(indx1,indy)
++      nx = 2**indx
++      nxh = nx/2
++      ny = 2**indy
++      nyh = ny/2
++      ny2 = ny + 2
++      nxy = max0(nx,ny)
++      nxhy = 2**indx1y
++      ks = kstrt - 1
++      kxpt = kxpi + kxpp - 1
++      if (kstrt.gt.nxh) return
++      if (isign.gt.0) go to 80
++! inverse fourier transform
++      nryb = nxhy/ny
++      nry = nxy/ny
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t1,t2,t3)
++      do 50 i = kxpi, kxpt
++! bit-reverse array elements in y
++      do 10 k = 1, ny
++      k1 = (mixup(k) - 1)/nryb + 1
++      if (k.lt.k1) then
++         t1 = g(1,k1,i)
++         t2 = g(2,k1,i)
++         t3 = g(3,k1,i)
++         g(1,k1,i) = g(1,k,i)
++         g(2,k1,i) = g(2,k,i)
++         g(3,k1,i) = g(3,k,i)
++         g(1,k,i) = t1
++         g(2,k,i) = t2
++         g(3,k,i) = t3
++      endif
++   10 continue
++! then transform in y
++      do 40 m = 1, indy
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nyh/ns
++      kmr = km*nry
++      do 30 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 20 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = sct(1+kmr*(j-1))
++      t1 = s*g(1,j2,i)
++      t2 = s*g(2,j2,i)
++      t3 = s*g(3,j2,i)
++      g(1,j2,i) = g(1,j1,i) - t1
++      g(2,j2,i) = g(2,j1,i) - t2
++      g(3,j2,i) = g(3,j1,i) - t3
++      g(1,j1,i) = g(1,j1,i) + t1
++      g(2,j1,i) = g(2,j1,i) + t2
++      g(3,j1,i) = g(3,j1,i) + t3
++   20 continue
++   30 continue
++   40 continue
++   50 continue
++!$OMP END PARALLEL DO
++! unscramble modes kx = 0, nx/2
++      if ((ks.eq.0).and.(kxpi.eq.1)) then
++         do 70 k = 2, nyh
++         do 60 j = 1, 3
++         s = g(j,ny2-k,1)
++         g(j,ny2-k,1) = 0.5*cmplx(aimag(g(j,k,1) + s),                  &
++     &                            real(g(j,k,1) - s))
++         g(j,k,1) = 0.5*cmplx(real(g(j,k,1) + s),aimag(g(j,k,1) - s))
++   60    continue
++   70    continue
++      endif
++      return
++! forward fourier transform
++   80 nryb = nxhy/ny
++      nry = nxy/ny
++! scramble modes kx = 0, nx/2
++      if ((ks.eq.0).and.(kxpi.eq.1)) then
++         do 100 k = 2, nyh
++         do 90 j = 1, 3
++         s = cmplx(aimag(g(j,ny2-k,1)),real(g(j,ny2-k,1)))
++         g(j,ny2-k,1) = conjg(g(j,k,1) - s)
++         g(j,k,1) = g(j,k,1) + s
++   90    continue
++  100    continue
++      endif
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,j1,j2,s,t1,t2,t3)
++      do 150 i = kxpi, kxpt
++! bit-reverse array elements in y
++      do 110 k = 1, ny
++      k1 = (mixup(k) - 1)/nryb + 1
++      if (k.lt.k1) then
++         t1 = g(1,k1,i)
++         t2 = g(2,k1,i)
++         t3 = g(3,k1,i)
++         g(1,k1,i) = g(1,k,i)
++         g(2,k1,i) = g(2,k,i)
++         g(3,k1,i) = g(3,k,i)
++         g(1,k,i) = t1
++         g(2,k,i) = t2
++         g(3,k,i) = t3
++      endif
++  110 continue
++! then transform in y
++      do 140 m = 1, indy
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nyh/ns
++      kmr = km*nry
++      do 130 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 120 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = conjg(sct(1+kmr*(j-1)))
++      t1 = s*g(1,j2,i)
++      t2 = s*g(2,j2,i)
++      t3 = s*g(3,j2,i)
++      g(1,j2,i) = g(1,j1,i) - t1
++      g(2,j2,i) = g(2,j1,i) - t2
++      g(3,j2,i) = g(3,j1,i) - t3
++      g(1,j1,i) = g(1,j1,i) + t1
++      g(2,j1,i) = g(2,j1,i) + t2
++      g(3,j1,i) = g(3,j1,i) + t3
++  120 continue
++  130 continue
++  140 continue
++  150 continue
++!$OMP END PARALLEL DO
++      return
++      end
++!-----------------------------------------------------------------------
++!> @brief Performs the x part of N two dimensional real to complex fast fourier
++!> transforms and their inverses, for a subset of y, using complex arithmetic,
++!> where N = ndim, with OpenMP, for data which is distributed in blocks
++!>
++!> @param[in,out] f field array (see the routine description for its layout)
++!> @param[in] ss scratch array
++!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
++!>        Fourier space to real space
++!> @param[in] mixup array of bit reversed addresses
++!> @param[in] sct sine/cosine table
++!> @param[in] indx exponent which determines length in x direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] indy exponent which determines length in y direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] kstrt starting data block number
++!> @param[in] kypi initial y index used
++!> @param[in] kypp number of y indices used
++!> @param[in] nxvh second dimension of f
++!> @param[in] kypd third dimension of f
++!> @param[in] ndim leading dimension of arrays f and g
++!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
++!> @param[in] nxyhd one half of maximum of (nx,ny)
++!>
++!> @author Viktor k. decyk, ucla
++      subroutine PPFFT2RMNXX(f,ss,isign,mixup,sct,indx,indy,kstrt,kypi, &
++     &kypp,nxvh,kypd,ndim,nxhyd,nxyhd)
++! this subroutine performs the x part of N two dimensional real to
++! complex fast fourier transforms and their inverses, for a subset of y,
++! using complex arithmetic, where N = ndim, with OpenMP,
++! for data which is distributed in blocks
++! for isign = (-1,1), input: all, output: f
++! for isign = -1, approximate flop count: M*(5*log2(M) + 10)/nvp
++! for isign = 1,  approximate flop count: M*(5*log2(M) + 8)/nvp
++! where M = (nx/2)*ny, and nvp = number of procs
++! indx/indy = exponent which determines length in x/y direction,
++! where nx=2**indx, ny=2**indy
++! if isign = -1, an inverse fourier transform is performed
++! f(1:N,n,m) = (1/nx*ny)*sum(f(1:N,j,k)*exp(-sqrt(-1)*2pi*n*j/nx)
++! if isign = 1, a forward fourier transform is performed
++! f(1:N,j,k) = sum(f(1:N,n,m)*exp(sqrt(-1)*2pi*n*j/nx)*
++! kstrt = starting data block number
++! kypi = initial y index used
++! kypp = number of y indices used
++! nxvh = second dimension of f
++! kypd = third dimension of f
++! ndim = leading dimension of arrays f and g
++! ss = scratch array
++! mixup = array of bit reversed addresses
++! sct = sine/cosine table
++! nxhyd = maximum of (nx/2,ny)
++! nxyhd = one half of maximum of (nx,ny)
++! the real data is stored in a complex array of length nx/2, ny
++! with the odd/even x points stored in the real/imaginary parts.
++! in complex notation, fourier coefficients are stored as follows:
++! f(1:N,j,k) = mode j-1,kk-1, where kk = k + kyp*(kstrt - 1)
++! 1 <= j <= nx/2 and 1 <= kk <= ny, except for
++! f(1:N,1,k) = mode nx/2,kk-1, where ny/2+2 <= kk <= ny, and
++! imaginary part of f(1:N,1,1) = real part of mode nx/2,0
++! on mode kstrt=0
++! imaginary part of f(1:N,1,1) = real part of mode nx/2,ny/2
++! on mode kstrt=(ny/2)/kyp
++! written by viktor k. decyk, ucla
++! parallel, RISC optimized version
++      implicit none
++      integer isign, mixup, indx, indy, kstrt, nxvh, kypi, kypp
++      integer kypd, ndim, nxhyd, nxyhd
++      complex f, ss, sct
++      dimension f(ndim,nxvh,kypd), ss(ndim*nxvh,kypd)
++      dimension mixup(nxhyd), sct(nxyhd)
++! local data
++      integer indx1, indx1y, nx, nxh, nxhh, nxh2, ny
++      integer nxy, nxhy, kypt, j, k, nrx
++      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, jj, nrxb
++      real ani
++      complex s, t, t1
++      indx1 = indx - 1
++      indx1y = max0(indx1,indy)
++      nx = 2**indx
++      nxh = nx/2
++      nxhh = nx/4
++      nxh2 = nxh + 2
++      ny = 2**indy
++      nxy = max0(nx,ny)
++      nxhy = 2**indx1y
++      kypt = kypi + kypp - 1
++      if (kstrt.gt.ny) return
++      if (isign.gt.0) go to 110
++! inverse fourier transform
++      ani = 0.5/(real(nx)*real(ny))
++      nrxb = nxhy/nxh
++      nrx = nxy/nxh
++! swap complex components
++      call MPPSWAPC2N(f,ss,isign,nxh,kypi,kypt,nxvh,kypd,ndim)
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,jj,j1,j2,s,t,t1)
++      do 100 i = kypi, kypt
++! bit-reverse array elements in x
++      do 20 j = 1, nxh
++      j1 = (mixup(j) - 1)/nrxb + 1
++      if (j.lt.j1) then
++         do 10 jj = 1, ndim
++         t1 = f(jj,j1,i)
++         f(jj,j1,i) = f(jj,j,i)
++         f(jj,j,i) = t1
++   10    continue
++      endif
++   20 continue
++! then transform in x
++      do 60 m = 1, indx1
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nxhh/ns
++      kmr = km*nrx
++      do 50 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 40 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = sct(1+kmr*(j-1))
++      do 30 jj = 1, ndim
++      t1 = s*f(jj,j2,i)
++      f(jj,j2,i) = f(jj,j1,i) - t1
++      f(jj,j1,i) = f(jj,j1,i) + t1
++   30 continue
++   40 continue
++   50 continue
++   60 continue
++! unscramble coefficients and normalize
++      kmr = nxy/nx
++      do 80 j = 2, nxhh
++      t1 = cmplx(aimag(sct(1+kmr*(j-1))),-real(sct(1+kmr*(j-1))))
++      do 70 k = 1, ndim
++      t = conjg(f(k,nxh2-j,i))
++      s = f(k,j,i) + t
++      t = (f(k,j,i) - t)*t1
++      f(k,j,i) = ani*(s + t)
++      f(k,nxh2-j,i) = ani*conjg(s - t)
++   70 continue
++   80 continue
++      do 90 k = 1, ndim
++      f(k,1,i) = 2.0*ani*cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),        &
++     &                         real(f(k,1,i)) - aimag(f(k,1,i)))
++      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*ani*conjg(f(k,nxhh+1,i))
++   90 continue
++  100 continue
++!$OMP END PARALLEL DO
++      return
++! forward fourier transform
++  110 nrxb = nxhy/nxh
++      nrx = nxy/nxh
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,jj,j1,j2,s,t,t1)
++      do 210 i = kypi, kypt
++! scramble coefficients
++      kmr = nxy/nx
++      do 130 j = 2, nxhh
++      t1 = cmplx(aimag(sct(1+kmr*(j-1))),real(sct(1+kmr*(j-1))))
++      do 120 k = 1, ndim
++      t = conjg(f(k,nxh2-j,i))
++      s = f(k,j,i) + t
++      t = (f(k,j,i) - t)*t1
++      f(k,j,i) = s + t
++      f(k,nxh2-j,i) = conjg(s - t)
++  120 continue
++  130 continue
++      do 140 k = 1, ndim
++      f(k,1,i) = cmplx(real(f(k,1,i)) + aimag(f(k,1,i)),                &
++     &                 real(f(k,1,i)) -aimag(f(k,1,i)))
++      if (nxhh.gt.0) f(k,nxhh+1,i) = 2.0*conjg(f(k,nxhh+1,i))
++  140 continue
++! bit-reverse array elements in x
++      do 160 j = 1, nxh
++      j1 = (mixup(j) - 1)/nrxb + 1
++      if (j.lt.j1) then
++         do 150 jj = 1, ndim
++         t1 = f(jj,j1,i)
++         f(jj,j1,i) = f(jj,j,i)
++         f(jj,j,i) = t1
++  150    continue
++      endif
++  160 continue
++! then transform in x
++      do 200 m = 1, indx1
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nxhh/ns
++      kmr = km*nrx
++      do 190 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 180 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = conjg(sct(1+kmr*(j-1)))
++      do 170 jj = 1, ndim
++      t1 = s*f(jj,j2,i)
++      f(jj,j2,i) = f(jj,j1,i) - t1
++      f(jj,j1,i) = f(jj,j1,i) + t1
++  170 continue
++  180 continue
++  190 continue
++  200 continue
++  210 continue
++!$OMP END PARALLEL DO
++! swap complex components
++      call MPPSWAPC2N(f,ss,isign,nxh,kypi,kypt,nxvh,kypd,ndim)
++      return
++      end
++!-----------------------------------------------------------------------
++!> @brief Performs the y part of N two dimensional real to complex fast fourier
++!> transforms and their inverses, for a subset of x, using complex arithmetic,
++!> where N = ndim, with OpenMP, for data which is distributed in blocks
++!>
++!> @param[in,out] g second field array (see the routine description)
++!> @param[in] isign transform direction: -1 = real space to Fourier space, +1 =
++!>        Fourier space to real space
++!> @param[in] mixup array of bit reversed addresses
++!> @param[in] sct sine/cosine table
++!> @param[in] indx exponent which determines length in x direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] indy exponent which determines length in y direction, where
++!>        nx=2**indx, ny=2**indy
++!> @param[in] kstrt starting data block number
++!> @param[in] kxpi initial x index used
++!> @param[in] kxpp number of x indices used
++!> @param[in] nyv second dimension of g
++!> @param[in] kxp number of data values per block in x
++!> @param[in] ndim leading dimension of arrays f and g
++!> @param[in] nxhyd first dimension of mixup, must be \>= max(nx/2, ny)
++!> @param[in] nxyhd one half of maximum of (nx,ny)
++!>
++!> @author Viktor k. decyk, ucla
++      subroutine PPFFT2RMNXY(g,isign,mixup,sct,indx,indy,kstrt,kxpi,kxpp&
++     &,nyv,kxp,ndim,nxhyd,nxyhd)
++! this subroutine performs the y part of N two dimensional real to
++! complex fast fourier transforms and their inverses, for a subset of x,
++! using complex arithmetic, where N = ndim, with OpenMP,
++! for data which is distributed in blocks
++! for isign = (-1,1), input: all, output: g
++! for isign = -1, approximate flop count: M*(5*log2(M) + 10)/nvp
++! for isign = 1,  approximate flop count: M*(5*log2(M) + 8)/nvp
++! where M = (nx/2)*ny, and nvp = number of procs
++! indx/indy = exponent which determines length in x/y direction,
++! where nx=2**indx, ny=2**indy
++! if isign = -1, an inverse fourier transform is performed
++! g(1:N,m,n) = sum(g(1:N,k,j)*exp(-sqrt(-1)*2pi*m*k/ny))
++! if isign = 1, a forward fourier transform is performed
++! g(1:N,k,j) = sum(g(1:N,m,n)*exp(sqrt(-1)*2pi*m*k/ny))
++! kstrt = starting data block number
++! kxpi = initial x index used
++! kxpp = number of x indices used
++! nyv = second dimension of g
++! kxp = number of data values per block in x
++! ndim = leading dimension of arrays f and g
++! mixup = array of bit reversed addresses
++! sct = sine/cosine table
++! nxhyd = maximum of (nx/2,ny)
++! nxyhd = one half of maximum of (nx,ny)
++! the real data is stored in a complex array of length nx/2, ny
++! with the odd/even x points stored in the real/imaginary parts.
++! in complex notation, fourier coefficients are stored as follows:
++! g(1:N,k,j) = mode jj-1,k-1, where jj = j + kxp*(kstrt - 1)
++! 1 <= jj <= nx/2 and 1 <= k <= ny, except for
++! g(1:N,k,1) = mode nx/2,k-1, where ny/2+2 <= k <= ny, and
++! imaginary part of g(1:N,1,1) = real part of mode nx/2,0 and
++! imaginary part of g(1:N,ny/2+1,1) = real part of mode nx/2,ny/2
++! on node kstrt=0
++! written by viktor k. decyk, ucla
++! parallel, RISC optimized version
++      implicit none
++      integer isign, mixup, indx, indy, kstrt, kxpi, kxpp, nyv
++      integer kxp, ndim, nxhyd, nxyhd
++      complex g, sct
++      dimension g(ndim,nyv,kxp)
++      dimension mixup(nxhyd), sct(nxyhd)
++! local data
++      integer indx1, indx1y, nx, nxh, ny, nyh, ny2
++      integer nxy, nxhy, ks, kxpt, j, k, nry
++      integer i, m, ns, ns2, km, kmr, k1, k2, j1, j2, jj, nryb
++      complex s, t1
++      indx1 = indx - 1
++      indx1y = max0(indx1,indy)
++      nx = 2**indx
++      nxh = nx/2
++      ny = 2**indy
++      nyh = ny/2
++      ny2 = ny + 2
++      nxy = max0(nx,ny)
++      nxhy = 2**indx1y
++      ks = kstrt - 1
++      kxpt = kxpi + kxpp - 1
++      if (kstrt.gt.nxh) return
++      if (isign.gt.0) go to 100
++! inverse fourier transform
++      nryb = nxhy/ny
++      nry = nxy/ny
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,jj,j1,j2,s,t1)
++      do 70 i = kxpi, kxpt
++! bit-reverse array elements in y
++      do 20 k = 1, ny
++      k1 = (mixup(k) - 1)/nryb + 1
++      if (k.lt.k1) then
++         do 10 jj = 1, ndim
++         t1 = g(jj,k1,i)
++         g(jj,k1,i) = g(jj,k,i)
++         g(jj,k,i) = t1
++   10    continue
++      endif
++   20 continue
++! then transform in y
++      do 60 m = 1, indy
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nyh/ns
++      kmr = km*nry
++      do 50 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 40 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = sct(1+kmr*(j-1))
++      do 30 jj = 1, ndim
++      t1 = s*g(jj,j2,i)
++      g(jj,j2,i) = g(jj,j1,i) - t1
++      g(jj,j1,i) = g(jj,j1,i) + t1
++   30 continue
++   40 continue
++   50 continue
++   60 continue
++   70 continue
++!$OMP END PARALLEL DO
++! unscramble modes kx = 0, nx/2
++      if ((ks.eq.0).and.(kxpi.eq.1)) then
++         do 90 k = 2, nyh
++         do 80 j = 1, ndim
++         s = g(j,ny2-k,1)
++         g(j,ny2-k,1) = 0.5*cmplx(aimag(g(j,k,1) + s),                  &
++     &                            real(g(j,k,1) - s))
++         g(j,k,1) = 0.5*cmplx(real(g(j,k,1) + s),aimag(g(j,k,1) - s))
++   80    continue
++   90    continue
++      endif
++      return
++! forward fourier transform
++  100 nryb = nxhy/ny
++      nry = nxy/ny
++! scramble modes kx = 0, nx/2
++      if ((ks.eq.0).and.(kxpi.eq.1)) then
++         do 120 k = 2, nyh
++         do 110 j = 1, ndim
++         s = cmplx(aimag(g(j,ny2-k,1)),real(g(j,ny2-k,1)))
++         g(j,ny2-k,1) = conjg(g(j,k,1) - s)
++         g(j,k,1) = g(j,k,1) + s
++  110    continue
++  120    continue
++      endif
++!$OMP PARALLEL DO
++!$OMP& PRIVATE(i,j,k,m,ns,ns2,km,kmr,k1,k2,jj,j1,j2,s,t1)
++      do 190 i = kxpi, kxpt
++! bit-reverse array elements in y
++      do 140 k = 1, ny
++      k1 = (mixup(k) - 1)/nryb + 1
++      if (k.lt.k1) then
++         do 130 jj = 1, ndim
++         t1 = g(jj,k1,i)
++         g(jj,k1,i) = g(jj,k,i)
++         g(jj,k,i) = t1
++  130    continue
++      endif
++  140 continue
++! then transform in y
++      do 180 m = 1, indy
++      ns = 2**(m - 1)
++      ns2 = ns + ns
++      km = nyh/ns
++      kmr = km*nry
++      do 170 k = 1, km
++      k1 = ns2*(k - 1)
++      k2 = k1 + ns
++      do 160 j = 1, ns
++      j1 = j + k1
++      j2 = j + k2
++      s = conjg(sct(1+kmr*(j-1)))
++      do 150 jj = 1, ndim
++      t1 = s*g(jj,j2,i)
++      g(jj,j2,i) = g(jj,j1,i) - t1
++      g(jj,j1,i) = g(jj,j1,i) + t1
++  150 continue
++  160 continue
++  170 continue
++  180 continue
++  190 continue
++!$OMP END PARALLEL DO
++      return
++      end
++!-----------------------------------------------------------------------
++!> @brief Swaps components for multiple ffts Be careful, a trick is used here : f
++!> is complex in the main file but real in this subroutine
++!>
++!> @param f input array
++!> @param s scratch array
++!> @param isign transform direction: -1 = real space to Fourier space, +1 =
++!>        Fourier space to real space
++!> @param nxh complex dimension in x direction
++!> @param kypi initial y index used
++!> @param kypt final y index used
++!> @param nxvh half of the second dimension of f
++!> @param kypd third dimension of f
++!> @param ndim leading dimension of array f
++      subroutine MPPSWAPC2N(f,s,isign,nxh,kypi,kypt,nxvh,kypd,ndim)
++! this subroutine swaps components for multiple ffts
++! Be careful, a trick is used here : f is complex in the main file
++!                                    but real in this subroutine
++! f = input  array
++! s = scratch array
++! isign = (-1,1) = swap (real-to-complex,complex-to-real)
++! nxh = complex dimension in x direction
++! kypi/kypt = initial/final y index used
++! nxvh = half of the second dimension of f
++! kypd = third dimension of f
++! ndim = leading dimension of array f
++      implicit none
++      integer isign, nxh, kypi, kypt, nxvh, kypd, ndim
++      real f, s
++      dimension f(ndim,2*nxvh,kypd), s(2*ndim*nxvh,kypd)
++! local data
++      integer i, j, k, ioff
++! swap complex components
++! real to complex
++      if (isign.lt.0) then
++!$OMP PARALLEL DO PRIVATE(i,j,k,ioff)
++         do 60 k = kypi, kypt
++         do 20 j = 1, nxh
++         ioff = 2*ndim*(j - 1)
++         do 10 i = 1, ndim
++         s(2*i+ioff-1,k) = f(i,2*j-1,k)
++         s(2*i+ioff,k) = f(i,2*j,k)
++   10    continue
++   20    continue
++         do 50 j = 1, nxh
++         ioff = 2*ndim*(j - 1)
++         do 30 i = 1, ndim
++         f(i,2*j-1,k) = s(i+ioff,k)
++   30    continue
++         ioff = ioff + ndim
++         do 40 i = 1, ndim
++         f(i,2*j,k) = s(i+ioff,k)
++   40    continue
++   50    continue
++   60    continue
++!$OMP END PARALLEL DO
++      else if (isign.gt.0) then
++! complex to real
++!$OMP PARALLEL DO PRIVATE(i,j,k,ioff)
++         do 120 k = kypi, kypt
++         do 90 j = 1, nxh
++         ioff = 2*ndim*(j - 1)
++         do 70 i = 1, ndim
++         s(i+ioff,k) = f(i,2*j-1,k)
++   70    continue
++         ioff = ioff + ndim
++         do 80 i = 1, ndim
++         s(i+ioff,k) = f(i,2*j,k)
++   80    continue
++   90    continue
++         do 110 j = 1, nxh
++         ioff = 2*ndim*(j - 1)
++         do 100 i = 1, ndim
++         f(i,2*j-1,k) = s(2*i+ioff-1,k)
++         f(i,2*j,k) = s(2*i+ioff,k)
++  100    continue
++  110    continue
++  120    continue
++!$OMP END PARALLEL DO
++      endif
++      return
++      end
+diff --git a/source/test/compare_fft.py b/source/test/compare_fft.py
+new file mode 100644
+index 0000000..d8b31cf
+--- /dev/null
++++ b/source/test/compare_fft.py
+@@ -0,0 +1,32 @@
++#!/usr/bin/env python3
++"""Compare the Fourier-space output of test_fft for two builds.
++
++Usage: python3 compare_fft.py <label A> <label B> [tolerance]
++Reads fft_<label>_n<ndim>_<rank>.bin (complex, Fortran real kind 8)
++from the current folder and reports the largest difference relative
++to the largest mode, for each number of components and rank.
++Exits with status 1 if any difference exceeds the tolerance
++(default 1e-12).
++"""
++import glob
++import sys
++
++import numpy as np
++
++a, b = sys.argv[1], sys.argv[2]
++tol = float(sys.argv[3]) if len(sys.argv) > 3 else 1e-12
++files = sorted(glob.glob(f"fft_{a}_n*_*.bin"))
++if not files:
++    sys.exit(f"no files fft_{a}_n*_*.bin")
++worst = 0.0
++for fa in files:
++    fb = fa.replace(f"fft_{a}_", f"fft_{b}_", 1)
++    x = np.fromfile(fa, dtype=np.complex128)
++    y = np.fromfile(fb, dtype=np.complex128)
++    if x.shape != y.shape:
++        sys.exit(f"{fa} and {fb} differ in size")
++    rel = np.abs(x - y).max() / max(np.abs(x).max(), 1e-300)
++    worst = max(worst, rel)
++    print(f"{fa[len('fft_') + len(a) + 1:-4]:>8}: max |{a} - {b}| / max |{a}| = {rel:.2e}")
++print(f"worst {worst:.2e} (tolerance {tol:.0e})")
++sys.exit(0 if worst <= tol else 1)
+diff --git a/source/test/test_fft.f90 b/source/test/test_fft.f90
+new file mode 100644
+index 0000000..c27ebd3
+--- /dev/null
++++ b/source/test/test_fft.f90
+@@ -0,0 +1,126 @@
++!> @file test_fft.f90
++!> @brief Checks of the parallel 2D real-to-complex FFT (libmpfft2.f).
++!>
++!> Transforms random data of 1 to 5 components forward and back with
++!> WPPFFT2RM, WPPFFT2RM2, WPPFFT2RM3 and WPPFFT2RMN, checks that the
++!> round trip returns the input, and writes the Fourier-space result of
++!> each rank to fft_<label>_<rank>.bin.  Built twice by
++!> `make -f makefile-tp12 test-fft`, once with the built-in stages
++!> (libmpfft2x.f) and once with FFTW (source/c/fftw2.c); the make target
++!> then compares the two sets of files (source/test/compare_fft.py).
++!>
++!> Usage: mpirun -np N test_fft_<label> <label> [indx indy]
++!>        (N = 1, 2, 4, ...; grid 2**indx by 2**indy, default 7 6)
++      program test_fft
++      use mpplib2, only: PPINIT2, PPEXIT
++      implicit none
++      integer :: indx = 7, indy = 6
++      integer :: nx, ny, nxh, nxvh, nyv, kxp, kyp, kypd, nxhyd, nxyhd
++      integer :: idproc, nvp, kstrt, ndim, isign, nerr, i, j, k, kypp, ks
++      integer :: ntpose, iu
++      integer, dimension(:), allocatable :: mixup
++      complex, dimension(:), allocatable :: sct
++      real, dimension(:,:,:), allocatable :: f, f0
++      complex, dimension(:,:,:), allocatable :: g, bs, br
++      complex, dimension(:,:), allocatable :: ss
++      real :: ttp, err, emax, r
++      character(len=32) :: label, fname
++      character(len=8) :: rk
++      integer, dimension(:), allocatable :: seed
++      integer :: nseed
++!
++      call get_command_argument(1,label)
++      if (len_trim(label)==0) label = 'run'
++      call get_command_argument(2,fname)
++      if (len_trim(fname) > 0) read (fname,*) indx
++      call get_command_argument(3,fname)
++      if (len_trim(fname) > 0) read (fname,*) indy
++      call PPINIT2(idproc,nvp)
++      kstrt = idproc + 1
++      nx = 2**indx; ny = 2**indy; nxh = nx/2
++      nxvh = nxh + 1; nyv = ny + 1
++      kxp = (nxh - 1)/nvp + 1
++      kyp = (ny - 1)/nvp + 1
++      kypd = kyp
++      nxhyd = max(nxh,ny); nxyhd = max(nx,ny)/2
++      ks = kstrt - 1
++      kypp = min(kyp,max(0,ny-kyp*ks))
++      allocate(mixup(nxhyd),sct(nxyhd))
++      call WPFFT2RINIT(mixup,sct,indx,indy,nxhyd,nxyhd)
++      call random_seed(size=nseed)
++      allocate(seed(nseed)); seed = 12345 + 17*kstrt
++      call random_seed(put=seed)
++      ntpose = 1
++      nerr = 0
++      write (rk,'(i0)') idproc
++      do ndim = 1, 5
++         allocate(f(ndim,2*nxvh,kypd),f0(ndim,2*nxvh,kypd))
++         allocate(g(ndim,nyv,kxp),bs(ndim,kxp,kyp),br(ndim,kxp,kyp))
++         allocate(ss(ndim*nxvh,kypd))
++         f = 0.0; g = (0.0,0.0)
++         do k = 1, kypp
++            do j = 1, nx
++               do i = 1, ndim
++                  call random_number(r)
++                  f(i,j,k) = r - 0.5
++               enddo
++            enddo
++         enddo
++         f0 = f
++! forward: real space to Fourier space
++         isign = -1
++         ttp = 0.0
++         call fft(f,g,isign,ndim)
++         write (fname,'(a,i0,a)') 'fft_'//trim(label)//'_n', ndim,       &
++     &      '_'//trim(rk)//'.bin'
++         open(newunit=iu,file=trim(fname),access='stream',               &
++     &        form='unformatted',status='replace')
++         write (iu) g(:,1:ny,:)
++         close(iu)
++! inverse: back to real space
++         isign = 1
++         call fft(f,g,isign,ndim)
++         emax = 0.0
++         do k = 1, kypp
++            err = maxval(abs(f(:,1:nx,k) - f0(:,1:nx,k)))
++            emax = max(emax,err)
++         enddo
++         if (emax > 1.0e4*epsilon(1.0)) then
++            nerr = nerr + 1
++            write (*,'(a,i0,a,i0,a,es10.3)') ' rank ', idproc, ' ndim ', &
++     &         ndim, ': round trip error ', emax
++         else if (idproc==0) then
++            write (*,'(a,i0,a,es10.3)') ' ndim ', ndim,                  &
++     &         ': round trip ok, max error ', emax
++         endif
++         deallocate(f,f0,g,bs,br,ss)
++      enddo
++      if (idproc==0) write (*,'(a,a,a,i0,a)') ' test_fft ', trim(label), &
++     &   ' on ', nvp, ' ranks done'
++      if (nerr > 0) then
++         write (*,*) 'test_fft: FAILED on rank ', idproc
++         call exit(1)
++      endif
++      call PPEXIT()
++      contains
++!
++      subroutine fft(f,g,isign,ndim)
++      integer, intent(in) :: isign, ndim
++      real, dimension(:,:,:), intent(inout) :: f
++      complex, dimension(:,:,:), intent(inout) :: g
++      select case (ndim)
++      case (1)
++         call WPPFFT2RM(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy,  &
++     &      kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
++      case (2)
++         call WPPFFT2RM2(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy, &
++     &      kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
++      case (3)
++         call WPPFFT2RM3(f,g,bs,br,isign,ntpose,mixup,sct,ttp,indx,indy, &
++     &      kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,nxhyd,nxyhd)
++      case default
++         call WPPFFT2RMN(f,g,bs,br,ss,isign,ntpose,mixup,sct,ttp,indx,   &
++     &      indy,kstrt,nvp,nxvh,nyv,kxp,kyp,kypd,ndim,nxhyd,nxyhd)
++      end select
++      end subroutine
++      end program
+-- 
+2.43.0
+

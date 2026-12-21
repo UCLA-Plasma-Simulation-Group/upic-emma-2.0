@@ -3,7 +3,12 @@
       module test_util
       use mpi
       implicit none
-      real, parameter :: tol = 1.0e-10
+! tolerance relative to the largest value: differences come from the
+! order of floating point sums, so it scales with the precision
+! (2.2e-13 in double, 1.2e-4 in single)
+      real, parameter :: tol = 1000.0*epsilon(1.0)
+! MPI datatype of the default real
+      integer, save :: mpi_rk = MPI_DOUBLE_PRECISION
       integer, save :: nfail = 0, npass = 0, myrank = 1
 !
       contains
@@ -11,6 +16,7 @@
       subroutine test_init(kstrt)
       integer, intent(in) :: kstrt
       myrank = kstrt
+      if (kind(1.0)==4) mpi_rk = MPI_REAL
       end subroutine
 !
       subroutine random_seed_rank(kstrt)
@@ -34,7 +40,7 @@
       integer :: lok, gok, ierr
       lok = 1
       if (.not.ok) lok = 0
-      call MPI_ALLREDUCE(err,gerr,1,MPI_DOUBLE_PRECISION,MPI_MAX,       &
+      call MPI_ALLREDUCE(err,gerr,1,mpi_rk,MPI_MAX,       &
      &MPI_COMM_WORLD,ierr)
       call MPI_ALLREDUCE(lok,gok,1,MPI_INTEGER,MPI_MIN,MPI_COMM_WORLD,  &
      &ierr)
@@ -174,7 +180,7 @@
       real function global_max(a)
       real, intent(in) :: a
       integer :: ierr
-      call MPI_ALLREDUCE(a,global_max,1,MPI_DOUBLE_PRECISION,MPI_MAX,   &
+      call MPI_ALLREDUCE(a,global_max,1,mpi_rk,MPI_MAX,   &
      &MPI_COMM_WORLD,ierr)
       end function
 !

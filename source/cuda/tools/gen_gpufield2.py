@@ -19,6 +19,7 @@ import os, re, sys
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import f2cu
+import literals
 
 TOP = os.path.abspath(os.path.join(here, '..', '..', '..'))
 F77 = os.path.join(TOP, 'source', 'f77')
@@ -69,6 +70,7 @@ CU_HEAD = '''/*-----------------------------------------------------------------
 #include "gpu_compat.h"
 
 extern "C" void gpu_malloc(void **g, long nbytes, int *irc);
+extern "C" void gpu_zero(void *g, long nbytes);
 
 static double *g_wsum = 0;
 
@@ -78,11 +80,7 @@ static void wsum_zero() {
       gpu_malloc((void **) &g_wsum,8*sizeof(double),&irc);
       if (irc) { printf("gpufield2: allocation error\\n"); exit(1); }
    }
-#ifdef __CUDACC__
-   cudaMemset(g_wsum,0,8*sizeof(double));
-#else
-   memset(g_wsum,0,8*sizeof(double));
-#endif
+   gpu_zero(g_wsum,8*sizeof(double));
 }
 
 '''
@@ -96,6 +94,8 @@ F_HEAD = '''!> @file gpufield2_c.f90
 !> type(c_ptr).  Energies are returned in the same arguments.
       module gpufield2_c
       use iso_c_binding
+! gp: kind of the default real, the working precision of the GPU library
+      use gpulib2_c, only: gp
       implicit none
       interface
 '''
@@ -133,7 +133,7 @@ def main():
             t = types.get(a, 'integer' if a[0] in 'ijklmn' else 'real')
             ct = f2cu.CTYPE[t]
             if a in outs:
-                cargs.append('double *%s' % a)
+                cargs.append('real_t *%s' % a)
             elif a in dims:
                 cargs.append('%s *%s' % (ct, a)); kargs.append(a)
             else:
@@ -148,30 +148,31 @@ def main():
             cu.append('   double ws[8];')
             cu.append('   gpu_memcpy_d2h(ws,g_wsum,8*sizeof(double));')
             for o in outs:
-                cu.append('   *%s = (double) nx*(double) ny*ws[%d]%s;' % (o, omap[o][0], omap[o][1]))
+                cu.append('   *%s = (real_t) ((double) nx*(double) ny*ws[%d]%s);' % (o, omap[o][0], omap[o][1]))
         cu.append('}')
         cu.append('')
         # Fortran interface
         fl = '         subroutine c%s(%s) bind(C,name=\'c%s\')' % (kname, ','.join(args), kname)
         fi.append(wrap_f(fl))
-        fi.append('         import :: c_ptr, c_int, c_double')
+        fi.append('         import :: c_ptr, c_int, gp')
         for a in args:
             t = types.get(a, 'integer' if a[0] in 'ijklmn' else 'real')
             if a in outs:
-                fi.append('         real(c_double) :: %s' % a)
+                fi.append('         real(gp) :: %s' % a)
             elif a in dims:
                 fi.append('         type(c_ptr), value :: %s' % a)
             elif t == 'integer':
                 fi.append('         integer(c_int), value :: %s' % a)
             else:
-                fi.append('         real(c_double), value :: %s' % a)
+                fi.append('         real(gp), value :: %s' % a)
         fi.append('         end subroutine')
         fi.append('!')
     cu.append('#include "gpufield2_hand.cu"')
     fi.append(open(os.path.join(here, 'gpufield2_hand_f.inc')).read().rstrip())
     fi.append('      end interface')
     fi.append('      end module gpufield2_c')
-    open(os.path.join(TOP, 'source', 'cuda', 'gpufield2.cu'), 'w').write('\n'.join(cu) + '\n')
+    code = literals.wrap('\n'.join(cu) + '\n')
+    open(os.path.join(TOP, 'source', 'cuda', 'gpufield2.cu'), 'w').write(code)
     open(os.path.join(TOP, 'source', 'f90', 'gpufield2_c.f90'), 'w').write('\n'.join(fi) + '\n')
     print('wrote gpufield2.cu and gpufield2_c.f90 (%d kernels)' % len(ROUTINES))
 

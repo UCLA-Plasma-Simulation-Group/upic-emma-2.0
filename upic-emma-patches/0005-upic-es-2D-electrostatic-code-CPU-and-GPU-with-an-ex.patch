@@ -1,0 +1,2262 @@
+From 080366b7ff4bb6edb8f7da9f282643b47e6697b3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 14:55:18 -0800
+Subject: [PATCH] upic-es: 2D electrostatic code (CPU and GPU) with an external
+ driver field; examples/es-plasma-wave
+
+---
+ Doxyfile                                      |   2 +-
+ README.md                                     |  15 +
+ documentation/input_deck.md                   |  21 +
+ examples/es-plasma-wave/README.md             | 129 +++++
+ .../es-plasma-wave/input_deck_driven_wave     |  79 +++
+ examples/es-plasma-wave/input_deck_two_stream |  49 ++
+ examples/es-plasma-wave/plot_es.py            | 221 ++++++++
+ examples/es-plasma-wave/run.sh                |  47 ++
+ makefile-gpu                                  |  20 +-
+ makefile-tp12                                 |  13 +-
+ source/cuda/gpupush2.cu                       | 153 +++++
+ source/f90/gpulib2_c.f90                      |  20 +
+ source/f90/input.f90                          |  23 +
+ source/f90/modmpespush2.f90                   | 319 +++++++++++
+ source/f90/upic-es-gpu.f90                    | 522 ++++++++++++++++++
+ source/f90/upic-es.f90                        | 407 ++++++++++++++
+ 16 files changed, 2036 insertions(+), 4 deletions(-)
+ create mode 100644 examples/es-plasma-wave/README.md
+ create mode 100644 examples/es-plasma-wave/input_deck_driven_wave
+ create mode 100644 examples/es-plasma-wave/input_deck_two_stream
+ create mode 100644 examples/es-plasma-wave/plot_es.py
+ create mode 100755 examples/es-plasma-wave/run.sh
+ create mode 100644 source/f90/modmpespush2.f90
+ create mode 100644 source/f90/upic-es-gpu.f90
+ create mode 100644 source/f90/upic-es.f90
+
+diff --git a/Doxyfile b/Doxyfile
+index 67691ef..83f605d 100644
+--- a/Doxyfile
++++ b/Doxyfile
+@@ -744,7 +744,7 @@ WARN_LOGFILE           =
+ # spaces.
+ # Note: If this tag is empty the current directory is searched.
+ 
+-INPUT                  = documentation/mainpage.md documentation/input_deck.md examples/laser-uniform-plasma/README.md examples/relativistic-shock/README.md examples/laser-overdense-slab/README.md examples/laser-density-gradient/README.md source
++INPUT                  = documentation/mainpage.md documentation/input_deck.md examples/laser-uniform-plasma/README.md examples/relativistic-shock/README.md examples/laser-overdense-slab/README.md examples/laser-density-gradient/README.md examples/es-plasma-wave/README.md source
+ # This tag can be used to specify the character encoding of the source files
+ # that doxygen parses. Internally doxygen uses the UTF-8 encoding. Doxygen uses
+ # libiconv (or the iconv built into libc) for the transcoding. See the libiconv
+diff --git a/README.md b/README.md
+index 5c96eb9..c53583d 100644
+--- a/README.md
++++ b/README.md
+@@ -30,6 +30,21 @@ It also supports Doxygen documentation, to use it, type:
+ doxygen Doxyfile
+ 
+ 
++## Electrostatic code (upic-es)
++
++`upic-es` (CPU) and `upic-es-gpu` (GPU) are 2D electrostatic versions of the
++code. They have no Maxwell solver or magnetic field, use periodic boundaries,
++and take the time step `#dt` from the deck. Lengths are in cells along x
++(dx = 1, and dy may differ), and time is in 1/ω_pe. An external field
++E_x = e0 exp(−((y − Ly/2)/w0)²) sin(kx − ω0 t) can drive plasma waves:
++
++    make -f makefile-tp12 upic-es             # CPU
++    make -f makefile-tp12-gpu upic-es-gpu     # tp12 GPU (single precision)
++    make -f makefile-gpu upic-es-gpu          # GPU (double precision)
++
++See `examples/es-plasma-wave/README.md` for the units, the keywords, the
++examples (a driven plasma wave and the two-stream instability) and the tests.
++
+ ## FFT
+ 
+ The CPU code does the 1D stages of its parallel 2D FFT with FFTW 3
+diff --git a/documentation/input_deck.md b/documentation/input_deck.md
+index 658ffff..13b2401 100644
+--- a/documentation/input_deck.md
++++ b/documentation/input_deck.md
+@@ -88,3 +88,24 @@ The density expressions are evaluated by module m_rvm (functions such as `step`,
+ `sin`, `if(cond, a, b)`, `min`, `max`; constants `pi`, `e`).  They set only the shape: the
+ box-averaged density is always the reference density.  A slab can be written
+ `step(x1-20.0)*step(71.2-x1)` or `if((x1>20.0)&&(x1<71.2),1.0,0.0)`.
++
++## Electrostatic code (upic-es)
++
++`upic-es` and `upic-es-gpu` (see @ref example_es) read the same deck format.
++They use `nx`/`ny` (or `indx`/`indy`), `Delta_y`, `t_end`, `N_threads`,
++`NpicX`/`NpicY`, `ptx`..`pz0`, `density_x`/`density_y`, `moving_ions`,
++`atomic_weight`, `ionization_state`, `ax`/`ay`, `tile_density`,
++`Delta_t_diag` and `phase_space`/`phase_pmax`/`phase_np`, and in addition:
++
++| Keyword | Type | Meaning |
++|---|---|---|
++| `dt` | real | time step, in 1/ω<sub>pe</sub> |
++| `e0` | real | amplitude of the driver E<sub>x</sub> = e0 exp(−((y − L<sub>y</sub>/2)/w0)²) sin(kx − ω0 t), in m ω<sub>pe</sub>² dx/e; 0 = no driver |
++| `modes` | integer | driver mode number along x, k = 2π modes/nx; also the mode written to `results/es_mode.dat` |
++| `omega0` | real | driver frequency, in ω<sub>pe</sub> |
++| `w0` | real | 1/e half-width of the driver in y, in dx; 0 = uniform |
++| `counter_stream` | logical | half of the electrons drift with +(px0, py0, pz0), half with the opposite drift |
++
++In upic-es, lengths are in cells along x (dx = 1, and `Delta_x` is not read),
++`Delta_y` is dy/dx, time is in 1/ω<sub>pe</sub> and velocities are in dx ω<sub>pe</sub>
++(`ptx` = λ<sub>De</sub>/dx).
+diff --git a/examples/es-plasma-wave/README.md b/examples/es-plasma-wave/README.md
+new file mode 100644
+index 0000000..7369da1
+--- /dev/null
++++ b/examples/es-plasma-wave/README.md
+@@ -0,0 +1,129 @@
++# upic-es: electrostatic plasma waves {#example_es}
++
++`upic-es` (CPU) and `upic-es-gpu` (one GPU per MPI rank) are the 2D
++electrostatic versions of UPIC-EMMA. They use the same libraries for the
++charge deposit, the FFTs (FFTW on the CPU, cuFFT on the GPU), the Poisson
++solver, particle sorting, density profiles and openPMD output. A time step
++has no Maxwell solver, no current deposit and no magnetic field:
++
++1. deposit the charge, then add the guard cells
++2. do a forward FFT, solve Poisson's equation, do an inverse FFT, then fill the guard cells
++3. add the driver field
++4. push the particles with a leap-frog push and re-sort them into tiles
++
++## Units
++
++| quantity | unit |
++|---|---|
++| length | the cell size along x: **dx = 1**. `#Delta_y` sets dy in units of dx, and may differ from 1 |
++| time | 1/ω_pe of the box-averaged electron density |
++| velocity | dx·ω_pe, so `#ptx` = λ_De/dx |
++| electric field | m ω_pe² dx / e |
++| time step | `#dt`, in 1/ω_pe; it is not set from a Courant condition |
++
++Boundaries are periodic in x and y. Electrons have charge −1 and mass 1.
++
++With `#moving_ions .false.`, the ions are an immobile background equal to the
++initial electron charge, as if each ion stays where its electron was loaded.
++That is neutral for any `#density_x`/`#density_y` profile. With `.true.`, one
++ion species of mass `#atomic_weight`·1836.2/`#ionization_state` is loaded at
++the electron positions.
++
++## Driver
++
++```
++E_x(x, y, t) = e0 · exp(-((y - Ly/2)/w0)²) · sin(k x - omega0 t),   k = 2π·modes/nx
++```
++
++The driver is added to the self-consistent field before every push. The
++`EMF/` dumps hold only the self-consistent field.
++
++| keyword | meaning |
++|---|---|
++| `#e0` | amplitude; 0 switches the driver off |
++| `#modes` | mode number along x. This mode (kx, ky = 0) of E_x and of the charge density is written to `results/es_mode.dat` every step, with or without a driver |
++| `#omega0` | driver frequency, in ω_pe |
++| `#w0` | 1/e half-width of the transverse profile, in dx; 0 = uniform in y |
++
++Other ES keywords: `#dt` (the time step), and `#counter_stream .true.`, which
++gives half of the electrons the drift +(px0,py0,pz0) and half the opposite drift
++(two-stream set-up). `#relativistic`, `#cfl`, `#FDTD`, the laser and the PML
++keywords are not used.
++
++## Output
++
++| file | contents |
++|---|---|
++| `results/es_energy.dat` | t, field energy, electron kinetic, ion kinetic, total (every step) |
++| `results/es_mode.dat` | t, Re/Im of E_x(k), Re/Im of ρ(k), and e0·sin(−ω0 t). A field A·cos(kx+φ) has E_x(k) = (A/2)·e^{iφ} |
++| `EMF/EandB*.h5` | E1, E2 = E_x, E_y, every `#Delta_t_diag` |
++| `e-CURRENT/currents*.h5` | rho, the electron charge density (and `i-CURRENT/` for mobile ions) |
++| `results/phase_x_px_ele_*.bin` | x–v_x phase space, with `#phase_space .true.` |
++
++## Build and run
++
++```
++make -f makefile-tp12 upic-es              # CPU (FFTW)
++make -f makefile-tp12-gpu upic-es-gpu      # tp12 GPU, single precision
++make -f makefile-gpu upic-es-gpu           # GPU, double precision
++make -f makefile-gpu es-emu                # GPU code emulated on the CPU (testing)
++
++cd examples/es-plasma-wave
++./run.sh                                    # driven wave, 2 ranks, into ./run
++./run.sh --gpu                              # the same on 1 GPU
++./run.sh 2 run_ts input_deck_two_stream     # two-stream instability
++python3 plot_es.py run                      # run/es_summary.png
++python3 plot_es.py run --time 150           # snapshots at t = 150
++```
++
++The `run.sh` script must be executable; if it isn't, run `chmod +x run.sh`.
++
++## The two decks
++
++- **`input_deck_driven_wave`**: a 256 × 64 grid with 128 electrons per cell
++  (2.1 M electrons) and λ_De = 2 dx, run to t = 200 (about 1.5 minutes on 2
++  CPU cores). A driver at mode 6 (kλ_De = 0.295) with e0 = 0.01, ω0 = 1.15 and
++  w0 = 12 is close to the Langmuir resonance; kinetic theory gives
++  ω = 1.1535 − 0.0109i. The wave grows past the linear steady state, because
++  its trapping frequency soon exceeds the Landau damping rate. The phase space
++  shows trapped electrons at the phase velocity ω0/k = 7.8. For a linear
++  response, use e0 ≤ 0.0005 and more particles per cell, so that the wave
++  rises above the thermal noise.
++- **`input_deck_two_stream`**: two cold beams at ±3.12 dx ω_pe. The fastest
++  mode, k v0 = 0.612, has a cold-beam growth rate γ = 0.354.
++
++## Tests
++
++These were run while writing the code. The tests used ax = ay = 0 (no
++smoothing).
++
++- **Langmuir waves from thermal noise.** The peak of the spectrum of the mode
++  amplitude was compared with the kinetic Langmuir root:
++
++  | kλ_De | λ_De/dx | dy | measured ω | kinetic theory |
++  |---|---|---|---|---|
++  | 0.196 | 1 | 1 | 1.058 | 1.0615 |
++  | 0.295 | 2 | 1 | 1.1526 | 1.1535 |
++  | 0.295 | 2 | 2 | 1.1506 | 1.1535 |
++  | 0.295 | 1 | 1 | 1.131 | 1.1535 |
++
++  The last row is 2% low: with λ_De = dx and k·dx = 0.29, the grid modifies the
++  dispersion. Total energy changed by 0.03% over t = 400 with λ_De = 2 dx, and
++  by 0.3% with λ_De = dx (grid heating).
++- **Two-stream.** The measured growth rate was 0.33–0.37, depending on the fit
++  window, against 0.354 from theory. Energy was conserved to 0.2% through
++  saturation.
++- **Driver, cold plasma** (no noise; 2 ranks, dy = 2). The response
++  E_self/E_drive at ω0 = 0.5, 0.8, 1.3 and 2.0 matched 1/(ω0² − 1) to within
++  0.7%, after including the linear-weighting factor S(k)² = sinc⁴(k dx/2).
++  With w0 = 6, the transverse profile of the response matched linear theory
++  to 3%. In that theory each ky component of the drive is multiplied by
++  kx²/(kx² + ky²).
++- **Driver, warm plasma.** Away from resonance, the response matched kinetic
++  theory (1/ε − 1) to about 10%. Near resonance it was larger and shifted to
++  lower frequency, as expected once trapping turns off Landau damping.
++- **CPU against the GPU code.** The GPU code was run in emulation in double
++  precision, on 1 and 2 ranks, with mobile ions, dy ≠ 1 and a Gaussian driver.
++  The energies and mode histories were identical to the printed 9 digits, and
++  the field dumps and phase space were identical. The real CUDA builds compile
++  in single and double precision.
+diff --git a/examples/es-plasma-wave/input_deck_driven_wave b/examples/es-plasma-wave/input_deck_driven_wave
+new file mode 100644
+index 0000000..e3382fd
+--- /dev/null
++++ b/examples/es-plasma-wave/input_deck_driven_wave
+@@ -0,0 +1,79 @@
++#######################################################################
++##                                                                   ##
++##   upic-es EXAMPLE : PLASMA WAVE DRIVEN BY AN EXTERNAL FIELD       ##
++##                                                                   ##
++#######################################################################
++#
++# A longitudinal driver field
++#     E_x = e0 exp(-((y - Ly/2)/w0)^2) sin(k x - omega0 t),
++#     k = 2 pi modes / nx
++# drives an electron plasma (Langmuir) wave in a uniform, thermal
++# plasma with immobile ions.  The driver is tuned close to the
++# Langmuir resonance:
++#     k lambda_De = 2 pi 6/256 * 2 = 0.295
++#     kinetic theory: omega = 1.1535 - 0.0109 i  (Bohm-Gross 1.1226)
++# At this amplitude the trapping frequency of the driven wave soon
++# exceeds the Landau damping rate: the wave grows above the linear
++# steady state and electrons are trapped near the phase velocity
++# omega0/k = 7.8 (see the phase space).  For a linear response use
++# e0 <= 0.0005 and more particles per cell (thermal noise).
++#
++# Units of upic-es: length in cells along x (dx = 1), time in
++# 1/omega_pe (box-averaged density), velocity in dx*omega_pe, so
++# ptx = lambda_De/dx, field in m omega_pe^2 dx / e.
++#
++# Only lines of the form "#keyword value" are read.
++#
++#N_threads 4
++#
++# grid: nx, ny cells (even); dy = Delta_y in units of dx (dx = 1)
++#nx 256
++#ny 64
++#Delta_y 1.0
++#
++# time step and end, in 1/omega_pe
++#dt 0.1
++#t_end 200.
++#
++# particles: NpicX*NpicY electrons per cell on average
++#NpicX 16
++#NpicY 8
++#density_x 1.0
++#density_y 1.0
++#
++# Maxwellian, thermal velocity = lambda_De/dx; no drift
++#ptx 2.0
++#pty 2.0
++#ptz 2.0
++#px0 0.0
++#py0 0.0
++#pz0 0.0
++#counter_stream .false.
++#
++# immobile ions (a background equal to the initial electron charge)
++#moving_ions .false.
++#atomic_weight 1.0
++#atomic_number 1.0
++#ionization_state 1.0
++#
++# particle shape (Gaussian smoothing half-widths, cells): 0 = none
++#ax 0.0
++#ay 0.0
++#
++# driver (e0 = 0 switches it off; modes also selects the mode
++# written to results/es_mode.dat)
++#e0 0.01
++#modes 6
++#omega0 1.15
++#w0 12.0
++#
++# output every Delta_t_diag: EMF/ (E1, E2), e-CURRENT/ (rho),
++# results/phase_x_px_ele_*.bin (x-vx phase space) when phase_space
++#Delta_t_diag 10.
++#phase_space .true.
++#phase_pmax 12.
++#phase_np 200
++#
++# particle buffer per tile, as a multiple of the initial maximum
++#tile_density 1.5
++end
+diff --git a/examples/es-plasma-wave/input_deck_two_stream b/examples/es-plasma-wave/input_deck_two_stream
+new file mode 100644
+index 0000000..d23cf8b
+--- /dev/null
++++ b/examples/es-plasma-wave/input_deck_two_stream
+@@ -0,0 +1,49 @@
++#######################################################################
++##                                                                   ##
++##   upic-es EXAMPLE : ELECTRON TWO-STREAM INSTABILITY               ##
++##                                                                   ##
++#######################################################################
++#
++# Two cold electron beams of equal density drift through each other at
++# +-v0 = +-3.12 dx omega_pe (counter_stream: half of the electrons get
++# +px0, half -px0) over immobile ions.  Cold-beam theory:
++#     omega^2 = k^2 v0^2 + 1/2 - sqrt(2 k^2 v0^2 + 1/4)
++# is unstable for k v0 < 1, fastest at k v0 = sqrt(3/8) = 0.612 with
++# growth rate gamma = 1/(2 sqrt 2) = 0.354.  Mode 4 of nx = 128,
++# k = 0.196, sits at the maximum.  No driver (e0 = 0).
++#
++# Units: see input_deck_driven_wave.
++#
++#N_threads 4
++#nx 128
++#ny 32
++#Delta_y 1.0
++#dt 0.1
++#t_end 80.
++#NpicX 16
++#NpicY 4
++#density_x 1.0
++#density_y 1.0
++#ptx 0.05
++#pty 0.05
++#ptz 0.05
++#px0 3.12
++#py0 0.0
++#pz0 0.0
++#counter_stream .true.
++#moving_ions .false.
++#atomic_weight 1.0
++#atomic_number 1.0
++#ionization_state 1.0
++#ax 0.0
++#ay 0.0
++#e0 0.0
++#modes 4
++#omega0 0.0
++#w0 0.0
++#Delta_t_diag 5.
++#phase_space .true.
++#phase_pmax 8.
++#phase_np 200
++#tile_density 1.5
++end
+diff --git a/examples/es-plasma-wave/plot_es.py b/examples/es-plasma-wave/plot_es.py
+new file mode 100644
+index 0000000..b3094db
+--- /dev/null
++++ b/examples/es-plasma-wave/plot_es.py
+@@ -0,0 +1,221 @@
++#!/usr/bin/env python3
++"""Plot a upic-es run (electrostatic code): driven plasma wave or two-stream.
++
++Reads the run folder (input_deck, results/es_mode.dat, results/es_energy.dat,
++EMF/EandB*.h5, results/phase_x_px_ele_*.bin) and writes es_summary.png:
++
++  (a) amplitude of the diagnostic mode (k = 2 pi modes/nx, ky = 0) of E_x
++      against time, with linear theory:
++        driven wave (e0 > 0): steady-state response |E_self| = |1/eps - 1|
++            times the drive of that mode (e0 times the y-average of the
++            transverse profile), eps(k, omega0) the kinetic (Maxwellian)
++            dielectric function
++        two-stream (counter_stream): cold-beam growth rate
++  (b) energies: field energy, and the change of kinetic and total energy
++  (c) E_x(x, y) at the chosen dump (self-consistent field, driver excluded)
++  (d) electron phase space x-vx at the chosen dump
++
++Usage:  python3 plot_es.py [run folder] [--time T]
++        (default: current folder, last dump)
++Needs:  numpy, h5py, matplotlib; scipy for the kinetic theory of a driven
++        wave (optional)
++"""
++import argparse
++import glob
++import os
++import re
++
++import h5py
++import numpy as np
++
++
++def read_deck(path):
++    deck = {}
++    with open(path) as f:
++        for line in f:
++            m = re.match(r'#(\w+)\s+(\S.*)$', line.strip())
++            if m:
++                deck[m.group(1)] = m.group(2).strip()
++    return deck
++
++
++def flag(deck, key):
++    return deck.get(key, '.false.').lower().startswith('.t')
++
++
++def langmuir(k, vt, omega0):
++    """(Langmuir root, E_self/E_drive at omega0) from kinetic theory, or None."""
++    try:
++        from scipy.special import wofz
++        from scipy.optimize import fsolve
++    except ImportError:
++        return None
++    kl = k * vt
++
++    def eps(w):
++        z = w / (np.sqrt(2) * kl)
++        return 1 + (1 + z * 1j * np.sqrt(np.pi) * wofz(z)) / kl**2
++
++    def f(v):
++        e = eps(v[0] + 1j * v[1])
++        return [e.real, e.imag]
++
++    r = fsolve(f, [np.sqrt(1 + 3 * kl**2), -0.01])
++    return r[0] + 1j * r[1], 1 / eps(omega0) - 1
++
++
++def main():
++    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
++    ap.add_argument('run', nargs='?', default='.')
++    ap.add_argument('--time', type=float, default=None,
++                    help='time of the snapshots (c), (d); default: last dump')
++    args = ap.parse_args()
++    run = args.run
++    deck = read_deck(os.path.join(run, 'input_deck'))
++    nx = int(deck['nx']) if 'nx' in deck else 2**int(deck['indx'])
++    ny = int(deck['ny']) if 'ny' in deck else 2**int(deck['indy'])
++    dy, dt = float(deck['Delta_y']), float(deck['dt'])
++    vt, v0 = float(deck['ptx']), float(deck['px0'])
++    e0, modes = float(deck.get('e0', 0)), int(deck.get('modes', 0))
++    omega0, w0 = float(deck.get('omega0', 0)), float(deck.get('w0', 0))
++
++    mo = np.loadtxt(os.path.join(run, 'results', 'es_mode.dat'))
++    with open(os.path.join(run, 'results', 'es_mode.dat')) as f:
++        hdr = f.readline()
++    k = float(hdr.split('k =')[1])
++    m = int(hdr.split()[2].rstrip(','))
++    t = mo[:, 0]
++    ek = mo[:, 1] + 1j * mo[:, 2]
++    amp = 2 * np.abs(ek)
++    en = np.loadtxt(os.path.join(run, 'results', 'es_energy.dat'))
++    print(f'mode {m}: k = {k:.4f}, k lambda_De = {k * vt:.4f}; run to t = {t[-1]:.1f}')
++    print(f'energy: total changed by {(en[-1, 4] - en[0, 4]) / en[0, 4]:+.2%}; '
++          f'largest field energy {en[:, 1].max() / en[0, 4]:.2%} of the total')
++
++    theory = None
++    # the mode ky = 0 sees the y-average of the driver profile
++    yy = np.arange(ny) * dy
++    gbar = np.mean(np.exp(-((yy - 0.5 * ny * dy) / w0)**2)) if w0 > 0 else 1.0
++    edrv = e0 * gbar
++    if e0 != 0 and modes == m:
++        lt = langmuir(k, vt, omega0) if vt > 0 else None
++        if vt == 0:
++            r = 1 / (omega0**2 - 1)
++            print(f'cold plasma: E_self/E_drive = 1/(omega0^2 - 1) = {r:+.4f}')
++            theory = ('linear steady state (cold)', abs(r) * edrv)
++        elif lt is not None:
++            root, r = lt
++            print(f'kinetic theory: Langmuir root omega = {root.real:.4f}{root.imag:+.4f}i; '
++                  f'at omega0 = {omega0:g}: |E_self/E_drive| = {abs(r):.3f}')
++            theory = ('linear steady state (kinetic)', abs(r) * edrv)
++        # measured steady response at late times: amplitude of the omega0 part
++        late = t > 0.6 * t[-1]
++        a = np.linalg.lstsq(np.exp(-1j * omega0 * t[late])[:, None], ek[late],
++                            rcond=None)[0][0]
++        if w0 > 0:
++            print(f'w0 = {w0:g}: the mode ky = 0 sees the y-averaged drive '
++                  f'{gbar:.3f} e0 = {edrv:.4g}')
++        print(f'measured |E_k| at omega0 over t > {0.6 * t[-1]:.0f}: {2 * abs(a):.4g}, '
++              f'linear theory {theory[1]:.4g}' if theory else '')
++    growth = None
++    if flag(deck, 'counter_stream') and v0 != 0:
++        a2 = (k * v0)**2
++        u = ((2 * a2 + 1) - np.sqrt(8 * a2 + 1)) / 2
++        if u < 0:
++            growth = np.sqrt(-u)
++            noise = np.median(amp[(t > 1) & (t < 5)])
++            i1 = np.argmax(amp > 30 * noise)
++            i2 = np.argmax(amp > amp.max() / 30)
++            if i2 > i1 + 5:
++                g = np.polyfit(t[i1:i2], np.log(amp[i1:i2]), 1)[0]
++                print(f'two-stream: cold-beam theory gamma = {growth:.4f}, measured '
++                      f'{g:.4f} (fit t = {t[i1]:.0f} to {t[i2]:.0f})')
++
++    # dumps
++    files = sorted(glob.glob(os.path.join(run, 'EMF', 'EandB*.h5')))
++    if not files:
++        raise SystemExit('no EMF/EandB*.h5 dumps in ' + run)
++    its = [int(re.findall(r'(\d+)\.h5$', f)[0]) for f in files]
++    tw = args.time if args.time is not None else its[-1] * dt
++    i = int(np.argmin(np.abs(np.array(its) * dt - tw)))
++    with h5py.File(files[i]) as h:
++        it = list(h['data'])[0]
++        g = h['data'][it]
++        mesh = g['fields'] if 'fields' in g else g[list(g)[0]]
++        ex = mesh['E1'][()]
++    ts = its[i] * dt
++    ps = os.path.join(run, 'results', f'phase_x_px_ele_{its[i]:08d}.bin')
++
++    import matplotlib
++    matplotlib.use('Agg')
++    import matplotlib.pyplot as plt
++    fig, axs = plt.subplots(2, 2, figsize=(11, 7.5), constrained_layout=True)
++    ax = axs[0, 0]
++    ax.semilogy(t, amp, color='C0', lw=1, label=f'simulation, mode {m}')
++    if theory:
++        ax.axhline(theory[1], color='k', ls='--', lw=1, label=theory[0])
++        ax.axhline(abs(edrv), color='0.5', ls=':', lw=1,
++                   label='driver (mode ky = 0)')
++    if growth:
++        j = np.argmax(amp > amp.max() / 30)
++        tt = np.linspace(0, t[j] + 5, 50)
++        ax.semilogy(tt, amp[j] * np.exp(growth * (tt - t[j])), 'k--', lw=1,
++                    label=f'cold-beam growth, $\\gamma$ = {growth:.3f}')
++        ax.set_ylim(amp[t > 1].min() / 3, amp.max() * 3)
++    ax.axvline(ts, color='0.7', lw=0.8)
++    ax.set_xlabel('t  (1/$\\omega_{pe}$)')
++    ax.set_ylabel('|$E_x$| of mode  (m $\\omega_{pe}^2$ dx/e)')
++    ax.set_title(f'(a) mode k = {k:.3f} (k $\\lambda_{{De}}$ = {k * vt:.3f})', loc='left')
++    ax.legend(frameon=False, fontsize=8)
++
++    ax = axs[0, 1]
++    ax.plot(en[:, 0], en[:, 1], color='C0', label='field energy')
++    ax.plot(en[:, 0], en[:, 2] + en[:, 3] - en[0, 2] - en[0, 3], color='C3',
++            label='kinetic energy - initial')
++    ax.plot(en[:, 0], en[:, 4] - en[0, 4], color='k', lw=1, label='total - initial')
++    ax.set_xlabel('t  (1/$\\omega_{pe}$)')
++    ax.set_ylabel('energy  (code units)')
++    ax.set_title('(b) energy', loc='left')
++    ax.legend(frameon=False, fontsize=8)
++
++    ax = axs[1, 0]
++    lim = np.abs(ex).max()
++    im = ax.imshow(ex, origin='lower', extent=[0, nx, 0, ny * dy], cmap='RdBu_r',
++                   vmin=-lim, vmax=lim, aspect='auto', interpolation='nearest')
++    fig.colorbar(im, ax=ax, label='$E_x$  (m $\\omega_{pe}^2$ dx/e)')
++    ax.set_xlabel('x  (dx)')
++    ax.set_ylabel('y  (dx)')
++    ax.set_title(f'(c) self-consistent $E_x$, t = {ts:.0f}', loc='left')
++
++    ax = axs[1, 1]
++    if os.path.exists(ps):
++        with open(ps, 'rb') as f:
++            nxp, npp = np.fromfile(f, dtype=np.int32, count=2)
++            hd = np.fromfile(f, dtype=np.float64, count=5)
++            h = np.fromfile(f, dtype=np.float64).reshape(npp, nxp)
++        ax.imshow(np.log10(h + 1), origin='lower', aspect='auto', cmap='viridis',
++                  extent=[0, hd[2], hd[3], hd[4]])
++        ax.set_xlabel('x  (dx)')
++        ax.set_ylabel('$v_x$  (dx $\\omega_{pe}$)')
++        ax.set_title(f'(d) electron phase space (log10 count), t = {ts:.0f}', loc='left')
++    else:
++        ax.text(0.5, 0.5, 'no phase space at this time\n(#phase_space .true.)',
++                ha='center', va='center', transform=ax.transAxes)
++        ax.set_axis_off()
++    title = 'upic-es: '
++    if e0 != 0:
++        title += (f'driver e0 = {e0:g}, mode {modes}, $\\omega_0$ = {omega0:g}, '
++                  f'w0 = {w0:g}')
++    elif flag(deck, 'counter_stream'):
++        title += f'two-stream, beams $\\pm${v0:g}'
++    else:
++        title += 'thermal plasma'
++    title += f';  $\\lambda_{{De}}$/dx = {vt:g}, dy = {dy:g}'
++    fig.suptitle(title, x=0.01, ha='left')
++    out = os.path.join(run, 'es_summary.png')
++    fig.savefig(out, dpi=130)
++    print('wrote', out)
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/examples/es-plasma-wave/run.sh b/examples/es-plasma-wave/run.sh
+new file mode 100755
+index 0000000..089d5d9
+--- /dev/null
++++ b/examples/es-plasma-wave/run.sh
+@@ -0,0 +1,47 @@
++#!/bin/bash
++# Run an example deck of this folder in a fresh run folder.
++#   ./run.sh [--gpu] [MPI ranks] [run folder] [deck]
++#   defaults: 2 ranks, ./run, input_deck_driven_wave
++#   e.g.      ./run.sh 4
++#             ./run.sh 2 run_ts input_deck_two_stream
++#   --gpu     run on GPUs: one MPI rank per GPU, default 1 rank,
++#             executable ../../upic-es-gpu
++#   e.g.      ./run.sh --gpu
++#             ./run.sh --gpu 1 run_ts input_deck_two_stream
++# The ranks must divide ny (GPU version) and be at most ny.  The
++# executable is ../../upic-es (top of the repository) unless UPIC_ES
++# points elsewhere.
++set -e
++GPU=0
++if [ "$1" = "--gpu" ]; then GPU=1; shift; fi
++NPDEF=2
++[ "$GPU" -eq 1 ] && NPDEF=1
++NP=${1:-$NPDEF}
++RUN=${2:-run}
++HERE=$(cd "$(dirname "$0")" && pwd)
++DECK=${3:-input_deck_driven_wave}
++[ -f "$DECK" ] || DECK="$HERE/$DECK"
++DECK=$(cd "$(dirname "$DECK")" && pwd)/$(basename "$DECK")
++EXE=${UPIC_ES:-$HERE/../../upic-es}
++if [ "$GPU" -eq 1 ]; then
++   EXE=${UPIC_ES:-$HERE/../../upic-es-gpu}
++   if [ ! -x "$EXE" ]; then
++      echo "no GPU executable $EXE: build it at the top of the repository with"
++      echo "   make -f makefile-tp12-gpu upic-es-gpu   (tp12, single precision)"
++      echo "   make -f makefile-gpu upic-es-gpu        (double precision)"
++      exit 1
++   fi
++elif [ ! -x "$EXE" ]; then
++   echo "no executable $EXE: build it at the top of the repository with"
++   echo "   make -f makefile-tp12 upic-es"
++   exit 1
++fi
++mkdir -p "$RUN"
++cd "$RUN"
++# the code reads ./input_deck and does not create its output folders
++cp "$DECK" input_deck
++mkdir -p results EMF e-CURRENT i-CURRENT
++LOG=upic-es.log
++[ "$GPU" -eq 1 ] && LOG=upic-es-gpu.log
++mpirun -np "$NP" "$EXE" > $LOG
++echo "done: output in $(pwd); plot with: python3 $HERE/plot_es.py $(pwd)"
+diff --git a/makefile-gpu b/makefile-gpu
+index d5aa02a..daca170 100644
+--- a/makefile-gpu
++++ b/makefile-gpu
+@@ -146,6 +146,17 @@ upic-emma-gpu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(CUOBJS) $(OBJ_
+ 
+ emu : upic-emma-gpu-emu
+ 
++# electrostatic code: upic-es-gpu (CUDA) and upic-es-gpu-emu (CPU emulation)
++ESOBJS = $(OBJ_DIR)upic-es-gpu.o $(OBJ_DIR)modmpespush2.o $(F90OBJS) $(F77OBJS) $(OBJ_DIR)dtimer.o
++
++upic-es-gpu : $(ESOBJS) $(CUOBJS)
++	$(MPIFC) $(OPTSF90) -o upic-es-gpu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(CUDALIBS) $(HOSTFFTLIB)
++
++es-emu : upic-es-gpu-emu
++
++upic-es-gpu-emu : $(ESOBJS) $(EMUOBJS)
++	$(MPIFC) $(OPTSF90) -o upic-es-gpu-emu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(EMULIBS)
++
+ upic-emma-gpu-emu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(EMUOBJS) $(OBJ_DIR)dtimer.o
+ 	$(MPIFC) $(OPTSF90) -o upic-emma-gpu-emu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(EMULIBS)
+ 
+@@ -164,6 +175,12 @@ $(OBJ_DIR)%.o : $(SRC_PATH_F90)%.f90 | $(OBJ_DIR)
+ $(OBJ_DIR)upic-emma-gpu.o : $(SRC_PATH_F90)upic-emma-gpu.f90 $(F90OBJS)
+ 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
+ 
++$(OBJ_DIR)modmpespush2.o : $(SRC_PATH_F90)modmpespush2.f90 $(OBJ_DIR)modmpinit2.o
++	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
++
++$(OBJ_DIR)upic-es-gpu.o : $(SRC_PATH_F90)upic-es-gpu.f90 $(F90OBJS) $(OBJ_DIR)modmpespush2.o
++	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
++
+ # Fortran modules must be built in order
+ $(F90OBJS) : | $(OBJ_DIR)
+ $(OBJ_DIR)mppmod2.o : $(OBJ_DIR)mpplib2.o
+@@ -234,4 +251,5 @@ test-cuda : test_gpu
+ 	$(if $(filter fftw,$(FFT)),$(GPURUN) 2 ./test_gpu $(TESTGRID))
+ 
+ clean :
+-	rm -rf build-gpu build-gpu-single upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu
++	rm -rf build-gpu build-gpu-single upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu \
++	       upic-es-gpu upic-es-gpu-emu
+diff --git a/makefile-tp12 b/makefile-tp12
+index 7604b94..ed93fac 100644
+--- a/makefile-tp12
++++ b/makefile-tp12
+@@ -105,17 +105,24 @@ endif
+ 
+ OBJS = $(F77_OBJS) $(FFT_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o $(B)/upic-emma.o
+ 
++# electrostatic code upic-es (make -f makefile-tp12 upic-es)
++ES_OBJS = $(F77_OBJS) $(FFT_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o \
++          $(B)/modmpespush2.o $(B)/upic-es.o
++
+ #########
+ # Rules #
+ #########
+ 
+ .PHONY: all check doc extract clean clean_results test-fft
+ 
+-all: $(EXE)
++all: $(EXE) upic-es
+ 
+ $(EXE): $(OBJS)
+ 	$(MPIFC) $(FFLAGS) -o $@ $(OBJS) $(HDF5_LIBS) $(FFT_LIBS)
+ 
++upic-es: $(ES_OBJS)
++	$(MPIFC) $(FFLAGS) -o $@ $(ES_OBJS) $(HDF5_LIBS) $(FFT_LIBS)
++
+ $(B):
+ 	mkdir -p $(B)
+ 
+@@ -168,6 +175,8 @@ $(B)/ompplib2.o:      $(B)/modmpfft2.o $(B)/modmpgard2.o $(B)/modmpsort2.o \
+                       $(B)/mppmod2.o $(B)/upic-params.o
+ $(B)/modmpfieldpml2.o: $(B)/libmpfieldpml2_h.o $(B)/ompplib2.o
+ $(B)/upic-emma.o:     $(F90_OBJS) $(OPENPMD_OBJS)
++$(B)/modmpespush2.o:  $(B)/modmpinit2.o
++$(B)/upic-es.o:       $(F90_OBJS) $(OPENPMD_OBJS) $(B)/modmpespush2.o
+ 
+ ##########
+ # Extras #
+@@ -213,7 +222,7 @@ extract:
+ 	python3 $(SRC_PY)/extract.py
+ 
+ clean:
+-	rm -rf $(B) $(EXE)
++	rm -rf $(B) $(EXE) upic-es
+ 
+ clean_results:
+ 	rm -rf results EMF e-CURRENT i-CURRENT
+diff --git a/source/cuda/gpupush2.cu b/source/cuda/gpupush2.cu
+index b69b70d..913b023 100644
+--- a/source/cuda/gpupush2.cu
++++ b/source/cuda/gpupush2.cu
+@@ -22,6 +22,8 @@
+   gpu2ppdeposit2l<DEP_RMJ>     PPGRMJPPOST2L  (mpgrmjpost2)
+   gpupppfnd2l + gpupppmov2l + nciscan2 + gpupppbuf2l   PPPORDER2LA
+   gpupppord2l                  PPPORDER2LB
++  gpuppgppush2l                mpespushf2 (upic-es, electrostatic push)
++  gpu_es_driver                es_driver_add (upic-es driver field)
+ ---------------------------------------------------------------------*/
+ #include "gpu_compat.h"
+ 
+@@ -1072,6 +1074,120 @@ __global__ void gpupppord2l(real_t ppart[], real_t ppbuff[],
+    return;
+ }
+ 
++/*--------------------------------------------------------------------*/
++__global__ void gpuppgppush2l(real_t ppart[], const real_t fxy[],
++                              const int kpic[], int noff, int nyp,
++                              real_t qbm, real_t dt, real_t ek[],
++                              int idimp, int nppmx, int nx, int ny,
++                              int mx, int my, int nxv, int nypmx,
++                              int mx1, int mxyp1, real_t dlx,
++                              real_t dly) {
++/* electrostatic leap-frog push of one tile per block (upic-es),     */
++/* linear interpolation of fxy(1:2); vz is not changed.  Energy of    */
++/* tile k is returned in ek[k]:                                       */
++/* sum(0.125*((vx+vx')**2 + (vy+vy')**2) + 0.5*vz**2).                */
++/* Particles leaving the tile are moved by gpupppfnd2l and friends.   */
++   int noffp, moffp, npoff, nppp, mxv, i, j, k, ii, nn, mm, mnoff;
++   real_t qtm, dxp, dyp, amx, amy, fx, fy, vx, vy, vz, xx, yy;
++   double sum1;
++   real_t *sfxy;
++   double *sred;
++   SHMEM_DECL(double,shm);
++   mxv = mx + 1;
++/* shared memory: blockDim.x doubles for the energy sum, then E_x, E_y */
++   sred = shm;
++   sfxy = (real_t *) &shm[blockDim.x];
++   qtm = qbm*dt;
++   sum1 = 0.0;
++   k = blockIdx.x + gridDim.x*blockIdx.y;
++   if (k < mxyp1) {
++      noffp = k/mx1;
++      moffp = my*noffp;
++      noffp = mx*(k - mx1*noffp);
++      nppp = kpic[k];
++      mnoff = moffp + noff;
++      npoff = idimp*nppmx*k;
++      nn = (mx < nx-noffp ? mx : nx-noffp) + 1;
++      mm = (my < nyp-moffp ? my : nyp-moffp) + 1;
++      ii = threadIdx.x;
++      while (ii < mxv*(my+1)) {
++         j = ii/mxv;
++         i = ii - mxv*j;
++         if ((i < nn) && (j < mm)) {
++            sfxy[2*ii]   = fxy[3*(i+noffp+nxv*(j+moffp))];
++            sfxy[1+2*ii] = fxy[1+3*(i+noffp+nxv*(j+moffp))];
++         }
++         ii += blockDim.x;
++      }
++   }
++   __syncthreads();
++   if (k < mxyp1) {
++      j = threadIdx.x;
++      while (j < nppp) {
++         xx = ppart[j+npoff];
++         yy = ppart[j+nppmx+npoff];
++         nn = 1 + (int) floor(xx/dlx);
++         mm = 1 + (int) floor(yy/dly);
++         dxp = (xx - (real_t) (nn-1)*dlx)/dlx;
++         dyp = (yy - (real_t) (mm-1)*dly)/dly;
++         nn = nn - 1 - noffp;
++         mm = mm - 1 - mnoff;
++         amx = RL(1.0) - dxp;
++         amy = RL(1.0) - dyp;
++         ii = 2*(nn + mxv*mm);
++         fx = amy*(amx*sfxy[ii] + dxp*sfxy[ii+2])
++            + dyp*(amx*sfxy[ii+2*mxv] + dxp*sfxy[ii+2*mxv+2]);
++         fy = amy*(amx*sfxy[ii+1] + dxp*sfxy[ii+3])
++            + dyp*(amx*sfxy[ii+2*mxv+1] + dxp*sfxy[ii+2*mxv+3]);
++         vx = ppart[j+2*nppmx+npoff];
++         vy = ppart[j+3*nppmx+npoff];
++         vz = ppart[j+4*nppmx+npoff];
++         fx = vx + qtm*fx;
++         fy = vy + qtm*fy;
++         sum1 += 0.25*((double) (vx + fx)*(double) (vx + fx)
++                     + (double) (vy + fy)*(double) (vy + fy))
++                 + (double) vz*(double) vz;
++         ppart[j+2*nppmx+npoff] = fx;
++         ppart[j+3*nppmx+npoff] = fy;
++         ppart[j+npoff] = xx + fx*dt;
++         ppart[j+nppmx+npoff] = yy + fy*dt;
++         j += blockDim.x;
++      }
++   }
++   sum1 = block_sum(sum1,sred);
++   if ((k < mxyp1) && (threadIdx.x==0)) {
++      ek[k] = RL(0.5)*sum1;
++   }
++   return;
++}
++
++/*--------------------------------------------------------------------*/
++__global__ void gpu_es_driver(real_t fxy[], int nx, int nyp, int noff,
++                              int nxv, real_t dlx, real_t dly, real_t e0,
++                              real_t ak, real_t cwt, real_t swt,
++                              real_t yc, real_t w0) {
++/* adds e0*g(y)*sin(k x - omega0 t) to E_x at the grid points          */
++/* i = 0..nx, j = 0..nyp (guard cells included), g = exp(-((y-yc)/w0)**2) */
++/* (1 if w0 <= 0); cwt, swt = cos and sin of omega0 t                 */
++   int n, i, j, ntot;
++   real_t g, ph, y;
++   ntot = (nx + 1)*(nyp + 1);
++   n = threadIdx.x + blockDim.x*(blockIdx.x + gridDim.x*blockIdx.y);
++   while (n < ntot) {
++      j = n/(nx + 1);
++      i = n - (nx + 1)*j;
++      g = RL(1.0);
++      if (w0 > RL(0.0)) {
++         y = ((real_t) (noff + j)*dly - yc)/w0;
++         g = exp(-y*y);
++      }
++      ph = ak*(real_t) i*dlx;
++      fxy[3*(i + nxv*j)] += e0*g*(sin(ph)*cwt - cos(ph)*swt);
++      n += blockDim.x*gridDim.x*gridDim.y;
++   }
++   return;
++}
++
+ /*====================================================================*/
+ /* host functions, called from Fortran through iso_c_binding          */
+ /*====================================================================*/
+@@ -1249,3 +1365,40 @@ extern "C" void gpu_ppart_copyout(real_t *ppart, const real_t *g_ppart,
+    }
+    free(t);
+ }
++
++/*--------------------------------------------------------------------*/
++extern "C" void cgpuppgppush2l(real_t *ppart, real_t *fxy, int *kpic,
++                               int noff, int nyp, real_t qbm, real_t dt,
++                               real_t *ek, int idimp, int nppmx, int nx,
++                               int ny, int mx, int my, int nxv,
++                               int nypmx, int mx1, int mxyp1,
++                               real_t dlx, real_t dly) {
++/* electrostatic push of upic-es; ek(mxyp1) receives the kinetic      */
++/* energy of each tile                                                */
++   dim3 dimBlock(nblock_size);
++   dim3 dimGrid;
++   size_t ns;
++   tile_grid(mxyp1,&dimGrid);
++   ns = 2*(mx+1)*(my+1)*sizeof(real_t) + nblock_size*sizeof(double);
++   GPU_LAUNCH(gpuppgppush2l,dimGrid,dimBlock,ns)(ppart,fxy,kpic,noff,
++              nyp,qbm,dt,ek,idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,
++              mxyp1,dlx,dly);
++   GPU_CHECK("gpuppgppush2l");
++   return;
++}
++
++/*--------------------------------------------------------------------*/
++extern "C" void cgpu_es_driver(real_t *fxy, int nx, int nyp, int noff,
++                               int nxv, real_t dlx, real_t dly,
++                               real_t e0, real_t ak, real_t cwt,
++                               real_t swt, real_t yc, real_t w0) {
++/* driver field of upic-es, added to E_x on the device                */
++   dim3 dimBlock(nblock_size);
++   int nb = ((nx + 1)*(nyp + 1) - 1)/nblock_size + 1;
++   if (nb > maxgsx) nb = maxgsx;
++   dim3 dimGrid(nb);
++   GPU_LAUNCH(gpu_es_driver,dimGrid,dimBlock,0)(fxy,nx,nyp,noff,nxv,
++              dlx,dly,e0,ak,cwt,swt,yc,w0);
++   GPU_CHECK("gpu_es_driver");
++   return;
++}
+diff --git a/source/f90/gpulib2_c.f90 b/source/f90/gpulib2_c.f90
+index bcc085f..4d23a0d 100644
+--- a/source/f90/gpulib2_c.f90
++++ b/source/f90/gpulib2_c.f90
+@@ -154,6 +154,26 @@
+          integer(c_int), value :: relativity
+          real(gp), value :: qbm, dt, dtc, ci, dlx, dly
+          end subroutine
++!
++         subroutine cgpuppgppush2l(ppart,fxy,kpic,noff,nyp,qbm,dt,ek,   &
++     &idimp,nppmx,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,dlx,dly)               &
++     &bind(C,name='cgpuppgppush2l')
++! electrostatic push of upic-es
++         import :: c_ptr, c_int, gp
++         type(c_ptr), value :: ppart, fxy, kpic, ek
++         integer(c_int), value :: noff, nyp, idimp, nppmx, nx, ny, mx
++         integer(c_int), value :: my, nxv, nypmx, mx1, mxyp1
++         real(gp), value :: qbm, dt, dlx, dly
++         end subroutine
++!
++         subroutine cgpu_es_driver(fxy,nx,nyp,noff,nxv,dlx,dly,e0,ak,cwt,&
++     &swt,yc,w0) bind(C,name='cgpu_es_driver')
++! driver field of upic-es added to E_x
++         import :: c_ptr, c_int, gp
++         type(c_ptr), value :: fxy
++         integer(c_int), value :: nx, nyp, noff, nxv
++         real(gp), value :: dlx, dly, e0, ak, cwt, swt, yc, w0
++         end subroutine
+ !
+          subroutine cgpu2ppdeposit2l(ppart,cu,kpic,noff,qm,dt,ci,nppmx, &
+      &idimp,nx,ny,mx,my,nxv,nypmx,mx1,mxyp1,dlx,dly,ipbc,mode)          &
+diff --git a/source/f90/input.f90 b/source/f90/input.f90
+index 6a30739..e6a2f28 100644
+--- a/source/f90/input.f90
++++ b/source/f90/input.f90
+@@ -138,6 +138,19 @@ module input
+         !> and the like (every Ndiag-th particle slot of each tile); 0 (default) =
+         !> nx*nx - 1, which keeps about one particle per tile.
+         integer, public          :: Ndiag_in = 0
++! electrostatic code (upic-es) only
++        !> \#dt: time step of upic-es, in 1/omega_pe (the EM code sets dt from cfl).
++        real, public             :: dt_in = 0.
++        !> \#e0: amplitude of the upic-es driver field E_x, in m omega_pe^2 dx / e.
++        real, public             :: e0 = 0.
++        !> \#modes: mode number of the upic-es driver along x, k = 2 pi modes / nx;
++        !> also the mode written to results/es_mode.dat.
++        integer, public          :: modes = 0
++        !> \#w0: transverse 1/e half-width of the upic-es driver in dx (0 = uniform in y).
++        real, public             :: w0 = 0.
++        !> \#counter_stream: upic-es loads half of the electrons with drift +(px0,py0,pz0)
++        !> and half with the opposite drift (two-stream set-up).
++        logical, public          :: counter_stream = .false.
+ ! test charge
+         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
+         real, public 			:: q_test,x1_test,x2_test
+@@ -300,6 +313,16 @@ module input
+ 				phase_np = get_integer(str(istr+1:))
+ 			case ('#Ndiag')
+ 				Ndiag_in = get_integer(str(istr+1:))
++			case ('#dt')
++				dt_in = get_real(str(istr+1:))
++			case ('#e0')
++				e0 = get_real(str(istr+1:))
++			case ('#modes')
++				modes = get_integer(str(istr+1:))
++			case ('#w0')
++				w0 = get_real(str(istr+1:))
++			case ('#counter_stream')
++				counter_stream = get_logical(str(istr+1:))
+ 
+ ! Test charge (Jan. 2019):
+ 			case ('#q_test')
+diff --git a/source/f90/modmpespush2.f90 b/source/f90/modmpespush2.f90
+new file mode 100644
+index 0000000..99221fb
+--- /dev/null
++++ b/source/f90/modmpespush2.f90
+@@ -0,0 +1,319 @@
++!> @file modmpespush2.f90
++!> @brief Electrostatic pieces of upic-es: particle loader, leap-frog push,
++!> external driver field and the mode diagnostic.
++
++!-----------------------------------------------------------------------
++!> @brief Electrostatic (ES) routines used by the upic-es programs.
++!>
++!> @details Units of upic-es: length in grid cells along x (dx = 1, the
++!> cell size in y, dy, may differ from 1), time in 1/omega_pe of the
++!> box-averaged electron density, velocity in dx*omega_pe, electric field
++!> in m*omega_pe**2*dx/e.  Electrons have charge -1 and mass 1.
++!>
++!> Particle layout as in the rest of UPIC-EMMA:
++!> ppart(1:5,n,k) = x, y, vx, vy, vz of particle n in tile k, positions in
++!> the units above.  Field arrays fxy(3,nxe,nypmx) hold E_x, E_y, E_z on
++!> the grid (E_z is not used by the ES push).
++      module modmpespush2
++      use libmpinit2_h
++      use libprofile_h
++      implicit none
++      private
++      public :: es_distr, mpespushf2, es_driver_add, es_mode
++!
++      contains
++!
++!-----------------------------------------------------------------------
++      !> @brief Loads particles with the density profiles of the deck and a
++      !> Maxwellian velocity distribution with drift (non-relativistic).
++      !>
++      !> @details Positions: npx positions along x from getdensity1d(densx)
++      !> times npy positions along y from getdensity1d(densy) (a quiet,
++      !> tensor-product start, as the EM loader).  Velocities: vt*ranorm()
++      !> per component; the mean thermal velocity of the whole set is removed
++      !> and the drift (vdx,vdy,vdz) is added.  With cstream = .true. the
++      !> drift alternates sign on a checkerboard of the npx*npy positions,
++      !> so that half of the particles drift with +vd and half with -vd.
++      !> Random numbers are drawn for every particle on every rank, so the
++      !> load does not depend on the number of MPI ranks.
++      !>
++      !> @param[in,out] part particle array part(5,npmax); filled from npp+1
++      !> @param[in] edges edges(1:2) = lower and upper y boundary of this
++      !>        partition
++      !> @param[in,out] npp number of particles in part (updated)
++      !> @param[in] vtx,vty,vtz thermal velocities
++      !> @param[in] vdx,vdy,vdz drift velocities
++      !> @param[in] npx,npy number of particles along x and y in the box
++      !> @param[in] nx,ny number of cells
++      !> @param[in] dx,dy cell sizes
++      !> @param[in] densx,densy density expressions in x1 and x2
++      !> @param[in] cstream counter-streaming drift (see details)
++      !> @param[out] ierr number of particles that did not fit in part
++      subroutine es_distr(part,edges,npp,vtx,vty,vtz,vdx,vdy,vdz,npx,npy,&
++     &nx,ny,dx,dy,densx,densy,cstream,ierr)
++      real, dimension(:,:), intent(inout) :: part
++      real, dimension(:), intent(in) :: edges
++      integer, intent(inout) :: npp
++      real, intent(in) :: vtx, vty, vtz, vdx, vdy, vdz, dx, dy
++      integer, intent(in) :: npx, npy, nx, ny
++      character(len=*), intent(in) :: densx, densy
++      logical, intent(in) :: cstream
++      integer, intent(out) :: ierr
++! local data
++      integer :: j, k, nps, npt, npmax
++      real :: xt, yt, vxt, vyt, vzt, sg
++      double precision, dimension(:), allocatable :: xpd, ypd
++      logical, dimension(:), allocatable :: flip
++      double precision, dimension(4) :: sum4, work4
++      ierr = 0
++      npmax = size(part,2)
++      nps = npp + 1
++      allocate(xpd(npx),ypd(npy),flip(npmax))
++      call getdensity1d(densx,'x1',0.0d0,dble(dx),nx,npx,32,xpd)
++      call getdensity1d(densy,'x2',0.0d0,dble(dy),ny,npy,32,ypd)
++      do k = 1, npy
++         yt = real(ypd(k))
++         do j = 1, npx
++            xt = real(xpd(j))
++            vxt = vtx*ranorm()
++            vyt = vty*ranorm()
++            vzt = vtz*ranorm()
++            if ((yt >= edges(1)) .and. (yt < edges(2))) then
++               npt = npp + 1
++               if (npt <= npmax) then
++                  part(1,npt) = xt
++                  part(2,npt) = yt
++                  part(3,npt) = vxt
++                  part(4,npt) = vyt
++                  part(5,npt) = vzt
++                  flip(npt) = cstream .and. (mod(j+k,2) /= 0)
++                  npp = npt
++               else
++                  ierr = ierr + 1
++               endif
++            endif
++         enddo
++      enddo
++      deallocate(xpd,ypd)
++! remove the mean thermal velocity of the whole set
++      sum4 = 0.0d0
++      do j = nps, npp
++         sum4(1) = sum4(1) + part(3,j)
++         sum4(2) = sum4(2) + part(4,j)
++         sum4(3) = sum4(3) + part(5,j)
++      enddo
++      sum4(4) = dble(npp - nps + 1)
++      call PPDSUM(sum4,work4,4)
++      if (sum4(4) > 0.0d0) sum4(1:3) = sum4(1:3)/sum4(4)
++! add the drift, with the opposite sign on the flipped half
++      do j = nps, npp
++         sg = 1.0
++         if (flip(j)) sg = -1.0
++         part(3,j) = part(3,j) - real(sum4(1)) + sg*vdx
++         part(4,j) = part(4,j) - real(sum4(2)) + sg*vdy
++         part(5,j) = part(5,j) - real(sum4(3)) + sg*vdz
++      enddo
++      deallocate(flip)
++      end subroutine es_distr
++!
++!-----------------------------------------------------------------------
++      !> @brief Electrostatic leap-frog push with periodic boundaries; also
++      !> lists the particles that leave their tile (for ompmove2).
++      !>
++      !> @details vx(t+dt/2) = vx(t-dt/2) + qbm*Ex(x(t),y(t))*dt, the same for
++      !> vy; vz is not changed (no force along z).  x(t+dt) = x(t) +
++      !> vx(t+dt/2)*dt, y likewise.  Fields are interpolated linearly from
++      !> fxy(1:2,:,:).  The kinetic energy (mass factored out) at time t is
++      !> ek = sum(0.125*((vx(t+dt/2)+vx(t-dt/2))**2 + (vy(t+dt/2)+vy(t-dt/2))**2)
++      !>    + 0.5*vz**2), added to ek.
++      !> Leaving particles are recorded as in PPGBPPUSHF23L: ncl(i,k) counts
++      !> the particles of tile k going in direction i, ihole the locations and
++      !> directions; irc > 0 on return if ihole overflowed.
++      subroutine mpespushf2(ppart,fxy,kpic,ncl,ihole,noff,nyp,qbm,dt,ek, &
++     &tpush,nx,ny,mx,my,mx1,x,y,delta,irc)
++      integer, intent(in) :: noff, nyp, nx, ny, mx, my, mx1
++      real, intent(in) :: qbm, dt
++      real, intent(inout) :: ek, tpush
++      real, dimension(:,:,:), intent(inout) :: ppart
++      real, dimension(:,:,:), intent(in) :: fxy
++      integer, dimension(:), intent(in) :: kpic
++      integer, dimension(:,:), intent(inout) :: ncl
++      integer, dimension(:,:,:), intent(inout) :: ihole
++      real, dimension(:), intent(in) :: x, y, delta
++      integer, intent(inout) :: irc
++! local data
++      integer :: mxyp1, ntmax, k, j, nppp, noffp, moffp, mnoff, nn, mm
++      integer :: ih, nh
++      real :: qtm, dxp, dyp, amx, amy, fx, fy, vx, vy, xx, yy
++      real :: anx, any, edgelx, edgerx, edgely, edgery, ddx, ddy
++      double precision :: sum1, sum2
++      integer, dimension(4) :: itime
++      double precision :: dtime
++      call dtimer(dtime,itime,-1)
++      mxyp1 = size(kpic,1); ntmax = size(ihole,2) - 1
++      qtm = qbm*dt
++      ddx = delta(1); ddy = delta(2)
++      anx = x(nx+1); any = y(ny+1)
++      sum2 = 0.0d0
++!$OMP PARALLEL DO                                                       &
++!$OMP& PRIVATE(k,j,nppp,noffp,moffp,mnoff,nn,mm,ih,nh,dxp,dyp,amx,amy,&
++!$OMP& fx,fy,vx,vy,xx,yy,edgelx,edgerx,edgely,edgery,sum1)              &
++!$OMP& REDUCTION(+:sum2)
++      do k = 1, mxyp1
++         noffp = (k - 1)/mx1
++         moffp = my*noffp
++         noffp = mx*(k - mx1*noffp - 1)
++         nppp = kpic(k)
++         nn = min(mx,nx-noffp)
++         mm = min(my,nyp-moffp)
++         edgelx = x(noffp+1)
++         edgerx = x(noffp+nn+1)
++         edgely = y(noff+moffp+1)
++         edgery = y(noff+moffp+mm+1)
++         ih = 0
++         nh = 0
++         mnoff = moffp + noff
++         ncl(:,k) = 0
++         sum1 = 0.0d0
++         do j = 1, nppp
++            xx = ppart(1,j,k)
++            yy = ppart(2,j,k)
++! global grid point to the left/below (1-based) and weights
++            nn = 1 + floor(xx/ddx)
++            mm = 1 + floor(yy/ddy)
++            dxp = (xx - x(nn))/ddx
++            dyp = (yy - y(mm))/ddy
++            mm = mm - noff
++            amx = 1.0 - dxp
++            amy = 1.0 - dyp
++            fx = amy*(amx*fxy(1,nn,mm) + dxp*fxy(1,nn+1,mm))             &
++     &         + dyp*(amx*fxy(1,nn,mm+1) + dxp*fxy(1,nn+1,mm+1))
++            fy = amy*(amx*fxy(2,nn,mm) + dxp*fxy(2,nn+1,mm))             &
++     &         + dyp*(amx*fxy(2,nn,mm+1) + dxp*fxy(2,nn+1,mm+1))
++! new velocity
++            vx = ppart(3,j,k) + qtm*fx
++            vy = ppart(4,j,k) + qtm*fy
++! time-centred kinetic energy
++            sum1 = sum1 + 0.25d0*(dble(vx + ppart(3,j,k))**2             &
++     &           + dble(vy + ppart(4,j,k))**2) + dble(ppart(5,j,k))**2
++            ppart(3,j,k) = vx
++            ppart(4,j,k) = vy
++! new position
++            xx = xx + vx*dt
++            yy = yy + vy*dt
++! particles leaving the tile, periodic boundaries (as PPGBPPUSHF23L)
++            mm = 0
++            if (xx >= edgerx) then
++               if (xx >= anx) xx = xx - anx
++               mm = 2
++            else if (xx < edgelx) then
++               if (xx < 0.0) then
++                  xx = xx + anx
++                  if (xx < anx) then
++                     mm = 1
++                  else
++                     xx = 0.0
++                  endif
++               else
++                  mm = 1
++               endif
++            endif
++            if (yy >= edgery) then
++               if (yy >= any) yy = yy - any
++               mm = mm + 6
++            else if (yy < edgely) then
++               if (yy < 0.0) then
++                  yy = yy + any
++                  if (yy < any) then
++                     mm = mm + 3
++                  else
++                     yy = 0.0
++                  endif
++               else
++                  mm = mm + 3
++               endif
++            endif
++            ppart(1,j,k) = xx
++            ppart(2,j,k) = yy
++            if (mm > 0) then
++               ncl(mm,k) = ncl(mm,k) + 1
++               ih = ih + 1
++               if (ih <= ntmax) then
++                  ihole(1,ih+1,k) = j
++                  ihole(2,ih+1,k) = mm
++               else
++                  nh = 1
++               endif
++            endif
++         enddo
++         sum2 = sum2 + sum1
++         if (nh > 0) then
++!$OMP CRITICAL
++            irc = max(irc,ih)
++!$OMP END CRITICAL
++            ih = -ih
++         endif
++         ihole(1,1,k) = ih
++      enddo
++!$OMP END PARALLEL DO
++      ek = ek + real(0.5d0*sum2)
++      call dtimer(dtime,itime,1)
++      tpush = tpush + real(dtime)
++      end subroutine mpespushf2
++!
++!-----------------------------------------------------------------------
++      !> @brief Adds the driver field to E_x on the grid, guard cells
++      !> included:
++      !> E_x += e0*g(y)*sin(k*x - omega0*t), g(y) = exp(-((y - yc)/w0)**2)
++      !> (g = 1 when w0 <= 0).
++      !>
++      !> @details cwt = cos(omega0*t) and swt = sin(omega0*t) are given (worked
++      !> out in double precision by the caller), so that the phase keeps its
++      !> accuracy at late times in single precision:
++      !> sin(k x - omega0 t) = sin(k x)*cwt - cos(k x)*swt.
++      !> @param[in,out] fxy field fxy(3,nxe,nypmx)
++      !> @param[in] nx number of cells in x
++      !> @param[in] nyp number of rows in this partition
++      !> @param[in] noff global index of the first row of this partition (0-based)
++      !> @param[in] delta cell sizes
++      !> @param[in] e0 amplitude
++      !> @param[in] ak wavenumber 2 pi modes/(nx dx)
++      !> @param[in] cwt,swt cos and sin of omega0*t
++      !> @param[in] yc,w0 centre and 1/e half-width of the transverse profile
++      subroutine es_driver_add(fxy,nx,nyp,noff,delta,e0,ak,cwt,swt,yc,w0)
++      real, dimension(:,:,:), intent(inout) :: fxy
++      integer, intent(in) :: nx, nyp, noff
++      real, dimension(2), intent(in) :: delta
++      real, intent(in) :: e0, ak, cwt, swt, yc, w0
++      integer :: i, j
++      real :: g, ph
++!$OMP PARALLEL DO PRIVATE(i,j,g,ph)
++      do j = 1, nyp + 1
++         g = 1.0
++         if (w0 > 0.0) g = exp(-((real(noff+j-1)*delta(2) - yc)/w0)**2)
++         do i = 1, nx + 1
++            ph = ak*real(i-1)*delta(1)
++            fxy(1,i,j) = fxy(1,i,j) + e0*g*(sin(ph)*cwt - cos(ph)*swt)
++         enddo
++      enddo
++!$OMP END PARALLEL DO
++      end subroutine es_driver_add
++!
++!-----------------------------------------------------------------------
++      !> @brief Fourier coefficient of mode (kx = 2 pi m/(nx dx), ky = 0) of a
++      !> field in Fourier space, or 0 on ranks that do not hold it.
++      !>
++      !> @details f(nye,kxp) is the field after the forward FFT (scaled by
++      !> 1/(nx ny)); a real field A*cos(k x + phi) has coefficient
++      !> (A/2)*exp(i phi).  Valid for 0 < m < nx/2.
++      function es_mode(f,m,kxp,kstrt)
++      complex, dimension(:,:), intent(in) :: f
++      integer, intent(in) :: m, kxp, kstrt
++      complex :: es_mode
++      integer :: j
++      es_mode = (0.0,0.0)
++      j = m - kxp*(kstrt - 1) + 1
++      if ((m > 0) .and. (j >= 1) .and. (j <= kxp)) es_mode = f(1,j)
++      end function es_mode
++!
++      end module modmpespush2
+diff --git a/source/f90/upic-es-gpu.f90 b/source/f90/upic-es-gpu.f90
+new file mode 100644
+index 0000000..c5a4db6
+--- /dev/null
++++ b/source/f90/upic-es-gpu.f90
+@@ -0,0 +1,522 @@
++!> @file upic-es-gpu.f90
++!> @brief GPU version of upic-es (one GPU per MPI rank): the 2D electrostatic
++!> PIC code of UPIC-EMMA with an external driver field for plasma waves.
++
++!-----------------------------------------------------------------------
++      !> @brief upic-es-gpu: GPU version of upic-es (see upic-es.f90 for the
++      !> units, the deck keywords and the time step).  Particles, fields and the
++      !> FFTs (cuFFT) stay on the GPU; fields and particles are copied to the
++      !> host only for output.  ny must be divisible by the number of ranks.
++      !>
++      !> @details Shares the libraries of UPIC-EMMA (deposit, FFT, Poisson
++      !> solver, particle sorting, density profiles, openPMD output); the time
++      !> step has no Maxwell solver, no current deposit and no magnetic field.
++      !>
++      !> Units: length in cells along x (dx = 1; \#Delta_y sets dy, which may
++      !> differ from 1), time in 1/omega_pe of the box-averaged electron
++      !> density, velocity in dx*omega_pe (so \#ptx = lambda_De/dx), field in
++      !> m*omega_pe**2*dx/e.  The time step \#dt is given in the deck.
++      !> Boundaries are periodic in x and y.
++      !>
++      !> Ions: with \#moving_ions .false. the ions are an immobile background
++      !> equal to the initial electron charge density (ions frozen where the
++      !> electrons were loaded, which is neutral for any density profile);
++      !> with .true. one ion species (\#atomic_weight, \#ionization_state) is
++      !> loaded at the electron positions.
++      !>
++      !> Driver: E_x(x,y,t) = e0*exp(-((y - Ly/2)/w0)**2)*sin(k x - omega0 t),
++      !> k = 2 pi modes/(nx dx), added to the self-consistent field before
++      !> each push (\#e0, \#modes, \#omega0, \#w0; w0 <= 0 gives a uniform
++      !> profile in y).
++      !>
++      !> Time step (n = 1 .. nloop, t = (n-1)*dt):
++      !>  1. deposit the charge (mppost2), add guard cells
++      !>  2. forward FFT of the total charge, Poisson solve (mppois2), inverse
++      !>     FFT of the field, guard cells
++      !>  3. output (when due): E1, E2 (self-consistent field, EMF/), electron
++      !>     charge density (e-CURRENT/), phase space x-vx (results/)
++      !>  4. add the driver at time t; push (mpespushf2) and sort (ompmove2)
++      !>  5. energies (results/es_energy.dat) and the Fourier mode
++      !>     kx = 2 pi modes/nx, ky = 0 of E_x and of the charge density
++      !>     (results/es_mode.dat), every step.
++      program upic_es_gpu
++      use upic_m_parameters
++      use modmpinit2
++      use modmpbpush2
++      use modmpfield2
++      use mppmod2
++      use omplib
++      use ompplib2
++      use diag, only: DIAG_PHASE_BIN, DIAG_PHASE_WRITE
++      use input
++      use modmpespush2
++      use iso_c_binding
++      use gpulib2_c
++      use gpplib2
++      use gpufield2_c
++      use parallel_class
++      use hdf5io_class
++      use mpi
++      implicit none
++! ndim = field components (E_z is kept, and zero, so that the
++! library layouts of the EM code are used unchanged)
++      integer, parameter :: ndim = 3, idimp = 5, idps = 2
++      integer :: mx = 16, my = 16
++      real :: xtras = 0.5
++      real, dimension(2) :: delta
++      integer :: nx, ny, nxh, nyh, nxe, nye, nxeh, nxyh, nxhy, mx1
++      integer :: npx, npy, nloop, ntime, n, isign, ierr, irc, ierr_grid
++      integer :: nvp, idproc, kstrt, npmax, kxp, kyp, nypmx, nypmn
++      integer :: nyp, noff, npp, nppi, myp1, mxyp1, nterf, moff, nvpp
++      integer :: nppmx, nppmx0, ntmaxp, npbmx, nbmaxp
++      integer :: nppmxi, nppmx0i, ntmaxpi, npbmxi, nbmaxpi
++      integer :: ndstep, ix, iy, imode
++      double precision :: np
++      real :: dt, tend, affp, volume, phtime, ak, yc
++      real :: qme, qbme, qmi, qbmi, mi_real, mi
++      real :: vtx, vty, vtz, vtxi, vtyi, vtzi
++      real :: we = 0., wke = 0., wki = 0.
++      real :: pmax_ps
++      double precision :: wt8
++      double precision, dimension(8) :: wtot, work
++      complex :: ek, rk
++      logical :: movion, store_cond
++      character(len=8) :: cps
++! arrays
++      real, dimension(:,:), allocatable :: part, parti
++      real, dimension(:,:,:), allocatable :: ppart, pparti
++      integer, dimension(:), allocatable :: kpic, kpici
++      integer, dimension(:,:), allocatable :: ncl, ncli
++      integer, dimension(:,:,:), allocatable :: ihole, iholei
++      real, dimension(:,:), allocatable :: qe, qi, qtot, qbg
++      real, dimension(:,:,:), allocatable :: fxyze
++      complex, dimension(:,:), allocatable :: qt, ffc
++      complex, dimension(:,:,:), allocatable :: fxyt
++      integer, dimension(:), allocatable :: mixup
++      complex, dimension(:), allocatable :: sct
++      real, dimension(:), allocatable :: x, y, kx, ky, yp, kpx, edges
++      double precision, dimension(:,:), allocatable :: hps, wps
++! timing
++      integer, dimension(4) :: itime, ltime
++      double precision :: dtime
++      real :: tinit = 0., tloop = 0., tdpost = 0., tguard = 0.
++      real :: tfield = 0., tpush = 0., tsort = 0., tmov = 0., tfmov = 0.
++      real :: tdiag = 0.
++      real, dimension(2) :: tfft = 0.
++! output
++      real*4, allocatable :: sfield(:,:)
++      type(parallel), target :: p
++      class(parallel), pointer :: pp => null()
++      type(hdf5file) :: file
++      integer :: uen = 21, umo = 22
++! GPU data
++      integer :: ndev, idev, nxh_
++      integer :: nblock_gpu = 128
++      type(c_ptr) :: g_ppart, g_kpic, g_ek, g_pparti, g_kpici, g_eki
++      type(c_ptr) :: g_qe, g_qi, g_qbg, g_qtot, g_fxyze, g_qt, g_fxyt
++      type(c_ptr) :: g_ffc, g_kx, g_ky
++      complex, dimension(1) :: cbuf
++      integer(c_long) :: off
++!
++      call dtimer(dtime,itime,-1)
++      call read_input_deck()
++      call grid_cells(nx,ny,ierr_grid)
++      call PPINIT2(idproc,nvp)
++      kstrt = idproc + 1
++      call gpu_init(idproc,ndev,idev,irc)
++      if (irc /= 0) then
++         write (*,*) kstrt, 'GPU initialization failed'
++         call PPEXIT(); stop
++      endif
++      if (gpu_is_emulated()==1) then
++         call gpu_setgbsize(32)
++      else
++         call gpu_setgbsize(nblock_gpu)
++      endif
++      if (ierr_grid /= 0) then
++         if (kstrt==1) write (*,*) 'nx and ny must be even numbers of ', &
++     &'at least 2: nx, ny = ', nx, ny
++         call PPEXIT(); stop
++      endif
++      if (nvp > ny) then
++         if (kstrt==1) write (*,*) 'Too many processors: ny, nvp = ',ny,nvp
++         call PPEXIT(); stop
++      endif
++      dt = dt_in
++      if (dt <= 0.) then
++         if (kstrt==1) write (*,*) 'upic-es needs #dt > 0 in the deck'
++         call PPEXIT(); stop
++      endif
++      delta(1) = 1.0
++      delta(2) = delta_y
++      tend = t_end
++      movion = moving_ions
++      npx = int(NpicX*nx); npy = int(NpicY*ny)
++      np = dble(npx)*dble(npy)
++      nxh = nx/2; nyh = max(1,ny/2)
++      nxe = nx + 2; nye = ny + 2; nxeh = nxe/2
++      nxyh = max(nx,ny)/2; nxhy = max(nxh,ny)
++      mx1 = (nx - 1)/mx + 1
++      volume = delta(1)*delta(2)
++! omega_pe = 1 for the box-averaged density: affp = cell area per particle
++      affp = real(dble(nx)*dble(ny)/np)*volume
++      qme = -1.0; qbme = -1.0
++      vtx = ptx; vty = pty; vtz = ptz
++      mi_real = atomic_weight*1836.2
++      mi = mi_real/ionization_state
++      qmi = 1.0; qbmi = qmi/mi
++      vtxi = vtx/sqrt(mi_real); vtyi = vty/sqrt(mi_real)
++      vtzi = vtz/sqrt(mi_real)
++      nloop = int(tend/dt + .0001)
++      ndstep = max(1,nint(min(Delta_t_diag/dt,1.0e9)))
++      ak = 6.2831853071795864*real(modes)/(real(nx)*delta(1))
++      yc = 0.5*real(ny)*delta(2)
++      imode = modes
++      if (imode <= 0) imode = 1
++      if (imode >= nxh) imode = nxh - 1
++!
++      nvpp = N_threads
++      call INIT_OMP(kstrt,nvp,nvpp)
++      allocate(edges(idps))
++      call mpdcomp2(edges,nyp,noff,nypmx,nypmn,ny,kstrt,nvp,delta)
++      if ((mod(ny,nvp) /= 0) .or. (nyp /= ny/nvp)) then
++         if (kstrt==1) write (*,*) 'GPU version: ny must be divisible ', &
++     &'by the number of MPI ranks: ny, nvp = ', ny, nvp
++         call PPEXIT(); stop
++      endif
++      kxp = (nxh - 1)/nvp + 1
++      kyp = (ny - 1)/nvp + 1
++      npmax = int((np/nvp)*part_factor) + 100
++      myp1 = (nyp - 1)/my + 1; mxyp1 = mx1*myp1
++      nterf = 0
++      if (kstrt==1) then
++         write (*,*) 'upic-es-gpu: 2D electrostatic PIC on GPUs'
++         write (*,'(a,2i7,a,f8.4)') '  nx, ny = ', nx, ny, ',  dy = ',   &
++     &delta(2)
++         write (*,'(a,es12.4,a,i9,a,f10.3)') '  dt = ', dt, ',  steps = ',&
++     &nloop, ',  t_end = ', nloop*dt
++         write (*,'(a,f10.2,a,f8.4)') '  electrons per cell = ',         &
++     &np/(dble(nx)*dble(ny)), ',  lambda_De/dx = vtx = ', vtx
++         if (e0 /= 0.) write (*,'(a,es11.3,a,i5,a,f9.5,a,f9.5,a,f9.3)')  &
++     &'  driver: e0 = ', e0, ', modes = ', modes, ', k = ', ak,           &
++     &', omega0 = ', omega0, ', w0 = ', w0
++         write (*,'(a,i5,a,f9.5,a,f9.5)') '  diagnostic mode ', imode,   &
++     &': k = ', 6.2831853*imode/nx, ', k lambda_De = ',                   &
++     &6.2831853*imode/nx*vtx
++         write (*,'(a,i4,a,i4)') '  MPI ranks ', nvp, ', OpenMP threads ',&
++     &GETNTHSIZE()
++         if (dt > 0.5) write (*,*)                                       &
++     &'  warning: omega_pe*dt > 0.5, the leap-frog push is inaccurate'
++      endif
++!
++      allocate(part(idimp,npmax))
++      allocate(qe(nxe,nypmx),qtot(nxe,nypmx),fxyze(ndim,nxe,nypmx))
++      allocate(qt(nye,kxp),fxyt(ndim,nye,kxp))
++      allocate(ffc(nyh,kxp),mixup(nxhy),sct(nxyh))
++      allocate(kpic(mxyp1),sfield(nx,nyp))
++      allocate(x(nxe),y(nye),kx(nxe),ky(nye),yp(nypmx),kpx(kxp))
++      moff = kxp*(kstrt - 1)
++      call GRID(x,y,kx,ky,yp,kpx,nxe,nye,nypmx,kxp,noff,moff,nx,ny,delta)
++      call p%new()
++      pp => p
++      call SETNTHSIZE(GETNTHSIZE())
++      call mpfft2_init(mixup,sct,nx,ny)
++      call mppois2_init(ffc,ax,ay,affp,nx,ny,kstrt,kx,ky)
++!
++! load particles
++      npp = 0
++      call es_distr(part,edges,npp,vtx,vty,vtz,px0,py0,pz0,npx,npy,nx, &
++     &ny,delta(1),delta(2),density_x,density_y,counter_stream,ierr)
++      if (ierr /= 0) then
++         write (*,*) kstrt, 'electron load: part array too small, ierr = ',&
++     &ierr
++         call PPABORT(); stop
++      endif
++      irc = 0
++      call mpdblkp2(part,kpic,npp,noff,nppmx,mx,my,mx1,delta,irc)
++      nppmx0 = int(max(1.0 + xtras, tile_density)*nppmx) + 10
++      ntmaxp = int(xtras*nppmx); npbmx = int(xtras*nppmx)
++      nbmaxp = int(0.25*mx1*npbmx)
++      allocate(ppart(idimp,nppmx0,mxyp1))
++      allocate(ncl(8,mxyp1),ihole(2,ntmaxp+1,mxyp1))
++      call mpmovin2(part,ppart,kpic,npp,noff,mx,my,mx1,delta,irc)
++      call mpcheck2(ppart,kpic,noff,nyp,nx,mx,my,mx1,nypmx,x,yp,irc)
++      if (irc /= 0) then
++         write (*,*) kstrt, 'electron tiles: irc = ', irc
++         call PPABORT(); stop
++      endif
++      deallocate(part)
++      if (movion) then
++         allocate(parti(idimp,npmax),qi(nxe,nypmx),kpici(mxyp1))
++         nppi = 0
++         call es_distr(parti,edges,nppi,vtxi,vtyi,vtzi,0.,0.,0.,npx,npy,&
++     &nx,ny,delta(1),delta(2),density_x,density_y,.false.,ierr)
++         call mpdblkp2(parti,kpici,nppi,noff,nppmxi,mx,my,mx1,delta,irc)
++         nppmx0i = int(max(1.0 + xtras, tile_density)*nppmxi) + 10
++         ntmaxpi = int(xtras*nppmxi); npbmxi = int(xtras*nppmxi)
++         nbmaxpi = int(0.25*mx1*npbmxi)
++         allocate(pparti(idimp,nppmx0i,mxyp1))
++         allocate(ncli(8,mxyp1),iholei(2,ntmaxpi+1,mxyp1))
++         call mpmovin2(parti,pparti,kpici,nppi,noff,mx,my,mx1,delta,irc)
++         call mpcheck2(pparti,kpici,noff,nyp,nx,mx,my,mx1,nypmx,x,yp,irc)
++         if (irc /= 0) then
++            write (*,*) kstrt, 'ion tiles: irc = ', irc
++            call PPABORT(); stop
++         endif
++         deallocate(parti)
++      else
++         allocate(qbg(nxe,nypmx))
++      endif
++      if (kstrt==1) then
++         open(uen,file='results/es_energy.dat',status='replace')
++         write (uen,'(a)') '# t  field_energy  electron_kinetic  '//       &
++     &'ion_kinetic  total'
++         open(umo,file='results/es_mode.dat',status='replace')
++         write (umo,'(a,i6,a,es14.6)') '# mode ', imode, ', k = ',        &
++     &6.2831853071795864*imode/(nx*delta(1))
++         write (umo,'(a)') '# t  Re(Ex_k)  Im(Ex_k)  Re(rho_k)  '//        &
++     &'Im(rho_k)  e0*sin(-omega0 t)   [Ex = 2 Re(Ex_k exp(i k x))]'
++      endif
++!
++! move the simulation to the GPU
++      nxh_ = nx/2
++      call dalloc(g_ppart,nbr(idimp*nppmx0*mxyp1))
++      call dalloc(g_kpic,nbi(mxyp1))
++      call dalloc(g_ek,nbr(mxyp1))
++      call gpu_ppart_copyin(ppart,g_ppart,idimp,nppmx0,mxyp1)
++      call gpu_copyin(g_kpic,kpic,nbi(mxyp1))
++      call GPU_PORDER2L_INIT(idimp,nppmx0,mx1,mxyp1,npbmx,ntmaxp,nbmaxp)
++      if (movion) then
++         call dalloc(g_pparti,nbr(idimp*nppmx0i*mxyp1))
++         call dalloc(g_kpici,nbi(mxyp1))
++         call dalloc(g_eki,nbr(mxyp1))
++         call gpu_ppart_copyin(pparti,g_pparti,idimp,nppmx0i,mxyp1)
++         call gpu_copyin(g_kpici,kpici,nbi(mxyp1))
++         call dalloc(g_qi,nbr(nxe*nypmx))
++         call GPU_PORDER2L_INIT(idimp,nppmx0i,mx1,mxyp1,npbmxi,ntmaxpi,  &
++     &nbmaxpi)
++      else
++         call dalloc(g_qbg,nbr(nxe*nypmx))
++      endif
++      call dalloc(g_qe,nbr(nxe*nypmx))
++      call dalloc(g_qtot,nbr(nxe*nypmx))
++      call dalloc(g_fxyze,nbr(ndim*nxe*nypmx))
++      call dalloc(g_qt,nbc(nye*kxp))
++      call dalloc(g_fxyt,nbc(ndim*nye*kxp))
++      call dalloc(g_ffc,nbc(nyh*kxp))
++      call dalloc(g_kx,nbr(nxe))
++      call dalloc(g_ky,nbr(nye))
++      call gpu_copyin(g_kx,kx,nbr(nxe))
++      call gpu_copyin(g_ky,ky,nbr(nye))
++      call gpu_copyin(g_ffc,ffc,nbc(nyh*kxp))
++      call gpufft2_init(nx,ny,kstrt,nvp,kxp,kyp,nxeh,nye,ndim,irc)
++      if (irc /= 0) then
++         write (*,*) kstrt, 'cuFFT initialization failed: irc = ', irc
++         call PPABORT(); stop
++      endif
++      call gpu_sync()
++      call dtimer(dtime,itime,1)
++      tinit = real(dtime)
++!
++! main loop
++      call dtimer(dtime,ltime,-1)
++      phtime = 0.
++      do n = 1, nloop
++      ntime = n - 1
++      store_cond = (mod(ntime,ndstep) == 0) .or. (ntime == nloop - 1)
++!
++! charge density
++      call dtimer(dtime,itime,-1)
++      call gpu_zero(g_qe,nbr(nxe*nypmx))
++      call cgpu2ppdeposit2l(g_ppart,g_qe,g_kpic,noff,qme,0.0,1.0,nppmx0,&
++     &idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),1,0)
++      if (movion) then
++         call gpu_zero(g_qi,nbr(nxe*nypmx))
++         call cgpu2ppdeposit2l(g_pparti,g_qi,g_kpici,noff,qmi,0.0,1.0,   &
++     &nppmx0i,idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),1,0)
++      endif
++      call gpu_sync()
++      call dtimer(dtime,itime,1)
++      tdpost = tdpost + real(dtime)
++      call GPU_WNACGUARD2(g_qe,nyp,nx,1,nxe,kstrt,nvp,tguard)
++      call gpu_copy_d2d(g_qtot,g_qe,nbr(nxe*nypmx))
++      if (movion) then
++         call GPU_WNACGUARD2(g_qi,nyp,nx,1,nxe,kstrt,nvp,tguard)
++         call gpu_daxpy(g_qtot,g_qi,1.0,int(nxe*nypmx,c_long))
++      else
++         if (ntime==0) then
++            call gpu_zero(g_qbg,nbr(nxe*nypmx))
++            call gpu_daxpy(g_qbg,g_qe,-1.0,int(nxe*nypmx,c_long))
++         endif
++         call gpu_daxpy(g_qtot,g_qbg,1.0,int(nxe*nypmx,c_long))
++      endif
++!
++! field: forward FFT, Poisson equation, inverse FFT
++      isign = -1
++      call GPU_WFFT2RN(g_qtot,g_qt,isign,1,nxe,nxh_,ny,nye,kxp,kyp,kstrt,&
++     &nvp,tfft)
++      call dtimer(dtime,itime,-1)
++      call cgpu_mppois23(g_qt,g_fxyt,-1,g_ffc,ax,ay,affp,we,nx,ny,kstrt, &
++     &nye,kxp,nyh,g_kx,g_ky)
++      call gpu_sync()
++      call dtimer(dtime,itime,1)
++      tfield = tfield + real(dtime)
++      we = we*volume
++! mode kx = imode, ky = 0 of the charge and of E_x, on the rank that has it
++      rk = (0.0,0.0); ek = (0.0,0.0)
++      ix = imode - kxp*(kstrt - 1)
++      if ((ix >= 0) .and. (ix < kxp)) then
++         off = nbc(nye*ix)
++         call gpu_copyout_off(cbuf,g_qt,off,nbc(1))
++         rk = cbuf(1)
++         off = nbc(ndim*nye*ix)
++         call gpu_copyout_off(cbuf,g_fxyt,off,nbc(1))
++         ek = cbuf(1)
++      endif
++      isign = 1
++      call GPU_WFFT2RN(g_fxyze,g_fxyt,isign,ndim,nxe,nxh_,ny,nye,kxp,kyp,&
++     &kstrt,nvp,tfft)
++      call GPU_WNCGUARD2(g_fxyze,nyp,nx,ndim,nxe,kstrt,nvp,tguard)
++!
++! output
++      if (store_cond) then
++         call dtimer(dtime,itime,-1)
++         if (kstrt==1) write (*,'(a,f12.4,a,i9)') ' t = ', phtime,        &
++     &',  step ', ntime
++         call gpu_copyout(fxyze,g_fxyze,nbr(ndim*nxe*nypmx))
++         call gpu_copyout(qe,g_qe,nbr(nxe*nypmx))
++         call wfield(fxyze,ndim,1,'E1','EandB','EMF/')
++         call wfield(fxyze,ndim,2,'E2','EandB','EMF/')
++         call wfield1(qe,'rho','currents','e-CURRENT/')
++         if (movion) then
++            call gpu_copyout(qi,g_qi,nbr(nxe*nypmx))
++            call wfield1(qi,'rho','currents','i-CURRENT/')
++         endif
++         if (phase_space) then
++            call gpu_ppart_copyout(ppart,g_ppart,idimp,nppmx0,mxyp1)
++            call gpu_copyout(kpic,g_kpic,nbi(mxyp1))
++            pmax_ps = phase_pmax
++            if (pmax_ps <= 0.) pmax_ps = 1.5*max(abs(px0)+4.*vtx,1.)
++            allocate(hps(nx,phase_np),wps(nx,phase_np))
++            write (cps,'(i8.8)') ntime
++            hps = 0.d0
++            call DIAG_PHASE_BIN(hps,ppart,kpic,idimp,nppmx0,mxyp1,nx,     &
++     &phase_np,delta(1),pmax_ps,tdiag)
++            call PPDSUM(hps,wps,nx*phase_np)
++            if (kstrt==1) call DIAG_PHASE_WRITE('results/phase_x_px_ele_'&
++     &//cps//'.bin',hps,nx,phase_np,phtime,nx*delta(1),pmax_ps)
++            deallocate(hps,wps)
++         endif
++         call dtimer(dtime,itime,1)
++         tdiag = tdiag + real(dtime)
++      endif
++!
++! driver, then push and sort
++      if (e0 /= 0.) then
++         call cgpu_es_driver(g_fxyze,nx,nyp,noff,nxe,delta(1),delta(2),  &
++     &e0,ak,real(cos(dble(omega0)*dble(ntime)*dble(dt))),                 &
++     &real(sin(dble(omega0)*dble(ntime)*dble(dt))),yc,w0)
++      endif
++      call dtimer(dtime,itime,-1)
++      call cgpuppgppush2l(g_ppart,g_fxyze,g_kpic,noff,nyp,qbme,dt,g_ek,  &
++     &idimp,nppmx0,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2))
++      wke = real(gpu_dsum(g_ek,int(mxyp1,c_long)))
++      wki = 0.
++      if (movion) then
++         call cgpuppgppush2l(g_pparti,g_fxyze,g_kpici,noff,nyp,qbmi,dt,  &
++     &g_eki,idimp,nppmx0i,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),      &
++     &delta(2))
++         wki = mi*real(gpu_dsum(g_eki,int(mxyp1,c_long)))
++      endif
++      call gpu_sync()
++      call dtimer(dtime,itime,1)
++      tpush = tpush + real(dtime)
++      call GPU_PORDER2L(g_ppart,g_kpic,noff,nyp,kstrt,nvp,idimp,nppmx0,  &
++     &nx,ny,mx,my,mx1,myp1,npbmx,ntmaxp,nbmaxp,delta,tsort,tmov)
++      if (movion) call GPU_PORDER2L(g_pparti,g_kpici,noff,nyp,kstrt,nvp, &
++     &idimp,nppmx0i,nx,ny,mx,my,mx1,myp1,npbmxi,ntmaxpi,nbmaxpi,delta,    &
++     &tsort,tmov)
++!
++! energies and mode history, every step
++      wtot = 0.d0
++      wtot(1) = we; wtot(2) = wke; wtot(3) = wki
++      wtot(4) = real(ek); wtot(5) = aimag(ek)
++      wtot(6) = real(rk); wtot(7) = aimag(rk)
++      call PPDSUM(wtot,work,8)
++      if (kstrt==1) then
++         wt8 = wtot(1) + wtot(2) + wtot(3)
++         write (uen,'(5es16.8)') phtime, wtot(1), wtot(2), wtot(3), wt8
++         write (umo,'(6es16.8)') phtime, wtot(4), wtot(5), wtot(6),       &
++     &wtot(7), e0*sin(-dble(omega0)*dble(ntime)*dble(dt))
++      endif
++      phtime = phtime + dt
++      enddo
++      ntime = ntime + 1
++      call dtimer(dtime,ltime,1)
++      tloop = real(dtime)
++!
++      if (kstrt==1) then
++         close(uen); close(umo)
++         write (*,*)
++         write (*,'(a,3es14.6)') ' final field, kinetic, total energy: ',&
++     &wtot(1), wtot(2)+wtot(3), wt8
++         write (*,*) 'initialization time = ', tinit
++         write (*,*) 'deposit time = ', tdpost
++         write (*,*) 'guard time = ', tguard
++         write (*,*) 'solver time = ', tfield
++         write (*,*) 'fft and transpose time = ', tfft(1), tfft(2)
++         write (*,*) 'push time = ', tpush
++         write (*,*) 'particle move time = ', tmov
++         write (*,*) 'sort time = ', tsort
++         write (*,*) 'diagnostic time = ', tdiag
++         write (*,*) 'total loop time = ', tloop
++         wt8 = 1.0d9/(dble(nloop)*np)
++         write (*,*) 'Push Time (nsec/particle/step) = ', tpush*wt8
++         write (*,*) 'Deposit Time (nsec/particle/step) = ', tdpost*wt8
++         write (*,*) 'Sort Time (nsec/particle/step) = ',                 &
++     &(tsort+tmov)*wt8
++      endif
++      call PPEXIT()
++!
++      contains
++!
++      subroutine dalloc(g,nbytes)
++! allocates zeroed GPU memory, stops on failure
++      type(c_ptr), intent(inout) :: g
++      integer(c_long), intent(in) :: nbytes
++      integer :: ierr1
++      ierr1 = 0
++      call gpu_malloc(g,nbytes,ierr1)
++      if (ierr1 /= 0) then
++         write (*,*) kstrt, 'GPU memory allocation failed: ', nbytes,    &
++     &'bytes'
++         call PPABORT()
++         stop
++      endif
++      end subroutine
++!
++      subroutine wfield(f,nc,ic,rec,fbase,fpath)
++! writes component ic of f(nc,nxe,nypmx) as an openPMD record
++      integer, intent(in) :: nc, ic
++      real, dimension(nc,nxe,nypmx), intent(in) :: f
++      character(len=*), intent(in) :: rec, fbase, fpath
++      do ix = 1, nx
++         do iy = 1, nyp
++            sfield(ix,iy) = f(ic,ix,iy)
++         end do
++      end do
++      call file%new(iter=ntime, basePath='MS', axisLabels=(/'x','y'/), &
++     &   gridSpacing = real(delta,4), position=(/ 0.0_4, 0.0_4 /),     &
++     &   gridGlobalOffset=(/ 0.0d0, 0.0d0 /) , records=rec,            &
++     &   filenamebase = fbase, filepath=fpath )
++      call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
++      end subroutine
++!
++      subroutine wfield1(f,rec,fbase,fpath)
++! writes the scalar f(nxe,nypmx) as an openPMD record
++      real, dimension(nxe,nypmx), intent(in) :: f
++      character(len=*), intent(in) :: rec, fbase, fpath
++      call wfield(f,1,1,rec,fbase,fpath)
++      end subroutine
++!
++      end program upic_es_gpu
+diff --git a/source/f90/upic-es.f90 b/source/f90/upic-es.f90
+new file mode 100644
+index 0000000..a6ddd89
+--- /dev/null
++++ b/source/f90/upic-es.f90
+@@ -0,0 +1,407 @@
++!> @file upic-es.f90
++!> @brief Main program of upic-es, the 2D electrostatic MPI/OpenMP PIC code of
++!> UPIC-EMMA, with an external driver field for plasma waves.
++
++!-----------------------------------------------------------------------
++      !> @brief upic-es: 2D (2-1/2 velocity) electrostatic, non-relativistic
++      !> MPI/OpenMP particle-in-cell code.
++      !>
++      !> @details Shares the libraries of UPIC-EMMA (deposit, FFT, Poisson
++      !> solver, particle sorting, density profiles, openPMD output); the time
++      !> step has no Maxwell solver, no current deposit and no magnetic field.
++      !>
++      !> Units: length in cells along x (dx = 1; \#Delta_y sets dy, which may
++      !> differ from 1), time in 1/omega_pe of the box-averaged electron
++      !> density, velocity in dx*omega_pe (so \#ptx = lambda_De/dx), field in
++      !> m*omega_pe**2*dx/e.  The time step \#dt is given in the deck.
++      !> Boundaries are periodic in x and y.
++      !>
++      !> Ions: with \#moving_ions .false. the ions are an immobile background
++      !> equal to the initial electron charge density (ions frozen where the
++      !> electrons were loaded, which is neutral for any density profile);
++      !> with .true. one ion species (\#atomic_weight, \#ionization_state) is
++      !> loaded at the electron positions.
++      !>
++      !> Driver: E_x(x,y,t) = e0*exp(-((y - Ly/2)/w0)**2)*sin(k x - omega0 t),
++      !> k = 2 pi modes/(nx dx), added to the self-consistent field before
++      !> each push (\#e0, \#modes, \#omega0, \#w0; w0 <= 0 gives a uniform
++      !> profile in y).
++      !>
++      !> Time step (n = 1 .. nloop, t = (n-1)*dt):
++      !>  1. deposit the charge (mppost2), add guard cells
++      !>  2. forward FFT of the total charge, Poisson solve (mppois2), inverse
++      !>     FFT of the field, guard cells
++      !>  3. output (when due): E1, E2 (self-consistent field, EMF/), electron
++      !>     charge density (e-CURRENT/), phase space x-vx (results/)
++      !>  4. add the driver at time t; push (mpespushf2) and sort (ompmove2)
++      !>  5. energies (results/es_energy.dat) and the Fourier mode
++      !>     kx = 2 pi modes/nx, ky = 0 of E_x and of the charge density
++      !>     (results/es_mode.dat), every step.
++      program upic_es
++      use upic_m_parameters
++      use modmpinit2
++      use modmpbpush2
++      use modmpfield2
++      use mppmod2
++      use omplib
++      use ompplib2
++      use diag, only: DIAG_PHASE_BIN, DIAG_PHASE_WRITE
++      use input
++      use modmpespush2
++      use parallel_class
++      use hdf5io_class
++      use mpi
++      implicit none
++! ndim = field components (E_z is kept, and zero, so that the
++! library layouts of the EM code are used unchanged)
++      integer, parameter :: ndim = 3, idimp = 5, idps = 2
++      integer :: mx = 16, my = 16
++      real :: xtras = 0.5
++      real, dimension(2) :: delta
++      integer :: nx, ny, nxh, nyh, nxe, nye, nxeh, nxyh, nxhy, mx1
++      integer :: npx, npy, nloop, ntime, n, isign, ierr, irc, ierr_grid
++      integer :: nvp, idproc, kstrt, npmax, kxp, kyp, nypmx, nypmn
++      integer :: nyp, noff, npp, nppi, myp1, mxyp1, nterf, moff, nvpp
++      integer :: nppmx, nppmx0, ntmaxp, npbmx, nbmaxp
++      integer :: nppmxi, nppmx0i, ntmaxpi, npbmxi, nbmaxpi
++      integer :: ndstep, ix, iy, imode
++      double precision :: np
++      real :: dt, tend, affp, volume, phtime, ak, yc
++      real :: qme, qbme, qmi, qbmi, mi_real, mi
++      real :: vtx, vty, vtz, vtxi, vtyi, vtzi
++      real :: we = 0., wke = 0., wki = 0.
++      real :: pmax_ps
++      double precision :: wt8
++      double precision, dimension(8) :: wtot, work
++      complex :: ek, rk
++      logical :: movion, store_cond
++      character(len=8) :: cps
++! arrays
++      real, dimension(:,:), allocatable :: part, parti
++      real, dimension(:,:,:), allocatable :: ppart, pparti
++      integer, dimension(:), allocatable :: kpic, kpici
++      integer, dimension(:,:), allocatable :: ncl, ncli
++      integer, dimension(:,:,:), allocatable :: ihole, iholei
++      real, dimension(:,:), allocatable :: qe, qi, qtot, qbg
++      real, dimension(:,:,:), allocatable :: fxyze
++      complex, dimension(:,:), allocatable :: qt, ffc
++      complex, dimension(:,:,:), allocatable :: fxyt
++      integer, dimension(:), allocatable :: mixup
++      complex, dimension(:), allocatable :: sct
++      real, dimension(:), allocatable :: x, y, kx, ky, yp, kpx, edges
++      double precision, dimension(:,:), allocatable :: hps, wps
++! timing
++      integer, dimension(4) :: itime, ltime
++      double precision :: dtime
++      real :: tinit = 0., tloop = 0., tdpost = 0., tguard = 0.
++      real :: tfield = 0., tpush = 0., tsort = 0., tmov = 0., tfmov = 0.
++      real :: tdiag = 0.
++      real, dimension(2) :: tfft = 0.
++! output
++      real*4, allocatable :: sfield(:,:)
++      type(parallel), target :: p
++      class(parallel), pointer :: pp => null()
++      type(hdf5file) :: file
++      integer :: uen = 21, umo = 22
++!
++      call dtimer(dtime,itime,-1)
++      call read_input_deck()
++      call grid_cells(nx,ny,ierr_grid)
++      call PPINIT2(idproc,nvp)
++      kstrt = idproc + 1
++      if (ierr_grid /= 0) then
++         if (kstrt==1) write (*,*) 'nx and ny must be even numbers of ', &
++     &'at least 2: nx, ny = ', nx, ny
++         call PPEXIT(); stop
++      endif
++      if (nvp > ny) then
++         if (kstrt==1) write (*,*) 'Too many processors: ny, nvp = ',ny,nvp
++         call PPEXIT(); stop
++      endif
++      dt = dt_in
++      if (dt <= 0.) then
++         if (kstrt==1) write (*,*) 'upic-es needs #dt > 0 in the deck'
++         call PPEXIT(); stop
++      endif
++      delta(1) = 1.0
++      delta(2) = delta_y
++      tend = t_end
++      movion = moving_ions
++      npx = int(NpicX*nx); npy = int(NpicY*ny)
++      np = dble(npx)*dble(npy)
++      nxh = nx/2; nyh = max(1,ny/2)
++      nxe = nx + 2; nye = ny + 2; nxeh = nxe/2
++      nxyh = max(nx,ny)/2; nxhy = max(nxh,ny)
++      mx1 = (nx - 1)/mx + 1
++      volume = delta(1)*delta(2)
++! omega_pe = 1 for the box-averaged density: affp = cell area per particle
++      affp = real(dble(nx)*dble(ny)/np)*volume
++      qme = -1.0; qbme = -1.0
++      vtx = ptx; vty = pty; vtz = ptz
++      mi_real = atomic_weight*1836.2
++      mi = mi_real/ionization_state
++      qmi = 1.0; qbmi = qmi/mi
++      vtxi = vtx/sqrt(mi_real); vtyi = vty/sqrt(mi_real)
++      vtzi = vtz/sqrt(mi_real)
++      nloop = int(tend/dt + .0001)
++      ndstep = max(1,nint(min(Delta_t_diag/dt,1.0e9)))
++      ak = 6.2831853071795864*real(modes)/(real(nx)*delta(1))
++      yc = 0.5*real(ny)*delta(2)
++      imode = modes
++      if (imode <= 0) imode = 1
++      if (imode >= nxh) imode = nxh - 1
++!
++      nvpp = N_threads
++      call INIT_OMP(kstrt,nvp,nvpp)
++      allocate(edges(idps))
++      call mpdcomp2(edges,nyp,noff,nypmx,nypmn,ny,kstrt,nvp,delta)
++      kxp = (nxh - 1)/nvp + 1
++      kyp = (ny - 1)/nvp + 1
++      npmax = int((np/nvp)*part_factor) + 100
++      myp1 = (nyp - 1)/my + 1; mxyp1 = mx1*myp1
++      nterf = 0
++      if (kstrt==1) then
++         write (*,*) 'upic-es: 2D electrostatic PIC'
++         write (*,'(a,2i7,a,f8.4)') '  nx, ny = ', nx, ny, ',  dy = ',   &
++     &delta(2)
++         write (*,'(a,es12.4,a,i9,a,f10.3)') '  dt = ', dt, ',  steps = ',&
++     &nloop, ',  t_end = ', nloop*dt
++         write (*,'(a,f10.2,a,f8.4)') '  electrons per cell = ',         &
++     &np/(dble(nx)*dble(ny)), ',  lambda_De/dx = vtx = ', vtx
++         if (e0 /= 0.) write (*,'(a,es11.3,a,i5,a,f9.5,a,f9.5,a,f9.3)')  &
++     &'  driver: e0 = ', e0, ', modes = ', modes, ', k = ', ak,           &
++     &', omega0 = ', omega0, ', w0 = ', w0
++         write (*,'(a,i5,a,f9.5,a,f9.5)') '  diagnostic mode ', imode,   &
++     &': k = ', 6.2831853*imode/nx, ', k lambda_De = ',                   &
++     &6.2831853*imode/nx*vtx
++         write (*,'(a,i4,a,i4)') '  MPI ranks ', nvp, ', OpenMP threads ',&
++     &GETNTHSIZE()
++         if (dt > 0.5) write (*,*)                                       &
++     &'  warning: omega_pe*dt > 0.5, the leap-frog push is inaccurate'
++      endif
++!
++      allocate(part(idimp,npmax))
++      allocate(qe(nxe,nypmx),qtot(nxe,nypmx),fxyze(ndim,nxe,nypmx))
++      allocate(qt(nye,kxp),fxyt(ndim,nye,kxp))
++      allocate(ffc(nyh,kxp),mixup(nxhy),sct(nxyh))
++      allocate(kpic(mxyp1),sfield(nx,nyp))
++      allocate(x(nxe),y(nye),kx(nxe),ky(nye),yp(nypmx),kpx(kxp))
++      moff = kxp*(kstrt - 1)
++      call GRID(x,y,kx,ky,yp,kpx,nxe,nye,nypmx,kxp,noff,moff,nx,ny,delta)
++      call p%new()
++      pp => p
++      call SETNTHSIZE(GETNTHSIZE())
++      call mpfft2_init(mixup,sct,nx,ny)
++      call mppois2_init(ffc,ax,ay,affp,nx,ny,kstrt,kx,ky)
++!
++! load particles
++      npp = 0
++      call es_distr(part,edges,npp,vtx,vty,vtz,px0,py0,pz0,npx,npy,nx, &
++     &ny,delta(1),delta(2),density_x,density_y,counter_stream,ierr)
++      if (ierr /= 0) then
++         write (*,*) kstrt, 'electron load: part array too small, ierr = ',&
++     &ierr
++         call PPABORT(); stop
++      endif
++      irc = 0
++      call mpdblkp2(part,kpic,npp,noff,nppmx,mx,my,mx1,delta,irc)
++      nppmx0 = int(max(1.0 + xtras, tile_density)*nppmx) + 10
++      ntmaxp = int(xtras*nppmx); npbmx = int(xtras*nppmx)
++      nbmaxp = int(0.25*mx1*npbmx)
++      allocate(ppart(idimp,nppmx0,mxyp1))
++      allocate(ncl(8,mxyp1),ihole(2,ntmaxp+1,mxyp1))
++      call mpmovin2(part,ppart,kpic,npp,noff,mx,my,mx1,delta,irc)
++      call mpcheck2(ppart,kpic,noff,nyp,nx,mx,my,mx1,nypmx,x,yp,irc)
++      if (irc /= 0) then
++         write (*,*) kstrt, 'electron tiles: irc = ', irc
++         call PPABORT(); stop
++      endif
++      deallocate(part)
++      if (movion) then
++         allocate(parti(idimp,npmax),qi(nxe,nypmx),kpici(mxyp1))
++         nppi = 0
++         call es_distr(parti,edges,nppi,vtxi,vtyi,vtzi,0.,0.,0.,npx,npy,&
++     &nx,ny,delta(1),delta(2),density_x,density_y,.false.,ierr)
++         call mpdblkp2(parti,kpici,nppi,noff,nppmxi,mx,my,mx1,delta,irc)
++         nppmx0i = int(max(1.0 + xtras, tile_density)*nppmxi) + 10
++         ntmaxpi = int(xtras*nppmxi); npbmxi = int(xtras*nppmxi)
++         nbmaxpi = int(0.25*mx1*npbmxi)
++         allocate(pparti(idimp,nppmx0i,mxyp1))
++         allocate(ncli(8,mxyp1),iholei(2,ntmaxpi+1,mxyp1))
++         call mpmovin2(parti,pparti,kpici,nppi,noff,mx,my,mx1,delta,irc)
++         call mpcheck2(pparti,kpici,noff,nyp,nx,mx,my,mx1,nypmx,x,yp,irc)
++         if (irc /= 0) then
++            write (*,*) kstrt, 'ion tiles: irc = ', irc
++            call PPABORT(); stop
++         endif
++         deallocate(parti)
++      else
++         allocate(qbg(nxe,nypmx))
++      endif
++      if (kstrt==1) then
++         open(uen,file='results/es_energy.dat',status='replace')
++         write (uen,'(a)') '# t  field_energy  electron_kinetic  '//       &
++     &'ion_kinetic  total'
++         open(umo,file='results/es_mode.dat',status='replace')
++         write (umo,'(a,i6,a,es14.6)') '# mode ', imode, ', k = ',        &
++     &6.2831853071795864*imode/(nx*delta(1))
++         write (umo,'(a)') '# t  Re(Ex_k)  Im(Ex_k)  Re(rho_k)  '//        &
++     &'Im(rho_k)  e0*sin(-omega0 t)   [Ex = 2 Re(Ex_k exp(i k x))]'
++      endif
++      call dtimer(dtime,itime,1)
++      tinit = real(dtime)
++!
++! main loop
++      call dtimer(dtime,ltime,-1)
++      phtime = 0.
++      do n = 1, nloop
++      ntime = n - 1
++      store_cond = (mod(ntime,ndstep) == 0) .or. (ntime == nloop - 1)
++!
++! charge density
++      qe = 0.
++      call mppost2(ppart,qe,kpic,noff,qme,tdpost,mx,my,mx1,x,yp,delta)
++      call wmpaguard2(qe,nyp,tguard,nx,kstrt,nvp)
++      if (movion) then
++         qi = 0.
++         call mppost2(pparti,qi,kpici,noff,qmi,tdpost,mx,my,mx1,x,yp,    &
++     &delta)
++         call wmpaguard2(qi,nyp,tguard,nx,kstrt,nvp)
++         qtot = qe + qi
++      else
++         if (ntime==0) qbg = -qe
++         qtot = qe + qbg
++      endif
++!
++! field: forward FFT, Poisson equation, inverse FFT
++      isign = -1
++      call wmpfft2r(qtot,qt,noff,nyp,isign,mixup,sct,tfft,tfmov,nx,ny,  &
++     &kstrt,nvp,kyp,nterf,ierr)
++      call mppois2(qt,fxyt,ffc,we,tfield,nx,ny,kstrt,kx,ky)
++      we = we*volume
++      rk = es_mode(qt,imode,kxp,kstrt)
++      ek = es_mode(fxyt(1,:,:),imode,kxp,kstrt)
++      isign = 1
++      call wmpfft2rn(fxyze,fxyt,noff,nyp,isign,mixup,sct,tfft,tfmov,nx, &
++     &ny,kstrt,nvp,kyp,nterf,ierr)
++      call wmpncguard2(fxyze,nyp,tguard,nx,kstrt,nvp)
++!
++! output
++      if (store_cond) then
++         call dtimer(dtime,itime,-1)
++         if (kstrt==1) write (*,'(a,f12.4,a,i9)') ' t = ', phtime,        &
++     &',  step ', ntime
++         call wfield(fxyze,ndim,1,'E1','EandB','EMF/')
++         call wfield(fxyze,ndim,2,'E2','EandB','EMF/')
++         call wfield1(qe,'rho','currents','e-CURRENT/')
++         if (movion) call wfield1(qi,'rho','currents','i-CURRENT/')
++         if (phase_space) then
++            pmax_ps = phase_pmax
++            if (pmax_ps <= 0.) pmax_ps = 1.5*max(abs(px0)+4.*vtx,1.)
++            allocate(hps(nx,phase_np),wps(nx,phase_np))
++            write (cps,'(i8.8)') ntime
++            hps = 0.d0
++            call DIAG_PHASE_BIN(hps,ppart,kpic,idimp,nppmx0,mxyp1,nx,     &
++     &phase_np,delta(1),pmax_ps,tdiag)
++            call PPDSUM(hps,wps,nx*phase_np)
++            if (kstrt==1) call DIAG_PHASE_WRITE('results/phase_x_px_ele_'&
++     &//cps//'.bin',hps,nx,phase_np,phtime,nx*delta(1),pmax_ps)
++            deallocate(hps,wps)
++         endif
++         call dtimer(dtime,itime,1)
++         tdiag = tdiag + real(dtime)
++      endif
++!
++! driver, then push and sort
++      if (e0 /= 0.) then
++         call es_driver_add(fxyze,nx,nyp,noff,delta,e0,ak,               &
++     &real(cos(dble(omega0)*dble(ntime)*dble(dt))),                       &
++     &real(sin(dble(omega0)*dble(ntime)*dble(dt))),yc,w0)
++      endif
++      wke = 0.
++      call mpespushf2(ppart,fxyze,kpic,ncl,ihole,noff,nyp,qbme,dt,wke,   &
++     &tpush,nx,ny,mx,my,mx1,x,y,delta,irc)
++      call ompmove2(ppart,kpic,ncl,ihole,noff,nyp,tsort,tmov,kstrt,nvp,  &
++     &nx,ny,mx,my,npbmx,nbmaxp,mx1,.true.,x,y,irc)
++      wki = 0.
++      if (movion) then
++         call mpespushf2(pparti,fxyze,kpici,ncli,iholei,noff,nyp,qbmi,dt,&
++     &wki,tpush,nx,ny,mx,my,mx1,x,y,delta,irc)
++         call ompmove2(pparti,kpici,ncli,iholei,noff,nyp,tsort,tmov,     &
++     &kstrt,nvp,nx,ny,mx,my,npbmxi,nbmaxpi,mx1,.true.,x,y,irc)
++         wki = mi*wki
++      endif
++      if (irc /= 0) then
++         write (*,*) kstrt, 'particle buffer overflow at step ', ntime,   &
++     &': irc = ', irc, ' (increase tile_density)'
++         call PPABORT(); stop
++      endif
++!
++! energies and mode history, every step
++      wtot = 0.d0
++      wtot(1) = we; wtot(2) = wke; wtot(3) = wki
++      wtot(4) = real(ek); wtot(5) = aimag(ek)
++      wtot(6) = real(rk); wtot(7) = aimag(rk)
++      call PPDSUM(wtot,work,8)
++      if (kstrt==1) then
++         wt8 = wtot(1) + wtot(2) + wtot(3)
++         write (uen,'(5es16.8)') phtime, wtot(1), wtot(2), wtot(3), wt8
++         write (umo,'(6es16.8)') phtime, wtot(4), wtot(5), wtot(6),       &
++     &wtot(7), e0*sin(-dble(omega0)*dble(ntime)*dble(dt))
++      endif
++      phtime = phtime + dt
++      enddo
++      ntime = ntime + 1
++      call dtimer(dtime,ltime,1)
++      tloop = real(dtime)
++!
++      if (kstrt==1) then
++         close(uen); close(umo)
++         write (*,*)
++         write (*,'(a,3es14.6)') ' final field, kinetic, total energy: ',&
++     &wtot(1), wtot(2)+wtot(3), wt8
++         write (*,*) 'initialization time = ', tinit
++         write (*,*) 'deposit time = ', tdpost
++         write (*,*) 'guard time = ', tguard
++         write (*,*) 'solver time = ', tfield
++         write (*,*) 'fft and transpose time = ', tfft(1), tfft(2)
++         write (*,*) 'push time = ', tpush
++         write (*,*) 'particle move time = ', tmov
++         write (*,*) 'sort time = ', tsort
++         write (*,*) 'diagnostic time = ', tdiag
++         write (*,*) 'total loop time = ', tloop
++         wt8 = 1.0d9/(dble(nloop)*np)
++         write (*,*) 'Push Time (nsec/particle/step) = ', tpush*wt8
++         write (*,*) 'Deposit Time (nsec/particle/step) = ', tdpost*wt8
++         write (*,*) 'Sort Time (nsec/particle/step) = ',                 &
++     &(tsort+tmov)*wt8
++      endif
++      call PPEXIT()
++!
++      contains
++!
++      subroutine wfield(f,nc,ic,rec,fbase,fpath)
++! writes component ic of f(nc,nxe,nypmx) as an openPMD record
++      integer, intent(in) :: nc, ic
++      real, dimension(nc,nxe,nypmx), intent(in) :: f
++      character(len=*), intent(in) :: rec, fbase, fpath
++      do ix = 1, nx
++         do iy = 1, nyp
++            sfield(ix,iy) = f(ic,ix,iy)
++         end do
++      end do
++      call file%new(iter=ntime, basePath='MS', axisLabels=(/'x','y'/), &
++     &   gridSpacing = real(delta,4), position=(/ 0.0_4, 0.0_4 /),     &
++     &   gridGlobalOffset=(/ 0.0d0, 0.0d0 /) , records=rec,            &
++     &   filenamebase = fbase, filepath=fpath )
++      call pwfield(pp,file,sfield,(/nx,ny/),(/nx,nyp/),(/0,noff/),ierr)
++      end subroutine
++!
++      subroutine wfield1(f,rec,fbase,fpath)
++! writes the scalar f(nxe,nypmx) as an openPMD record
++      real, dimension(nxe,nypmx), intent(in) :: f
++      character(len=*), intent(in) :: rec, fbase, fpath
++      call wfield(f,1,1,rec,fbase,fpath)
++      end subroutine
++!
++      end program upic_es
+-- 
+2.43.0
+
