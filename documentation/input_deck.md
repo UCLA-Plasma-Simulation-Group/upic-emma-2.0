@@ -104,6 +104,8 @@ They use `nx`/`ny` (or `indx`/`indy`), `Delta_y`, `t_end`, `N_threads`,
 | `modes` | integer | driver mode number along x, k = 2π modes/nx; also the mode written to `results/es_mode.dat` |
 | `omega0` | real | driver frequency, in ω<sub>pe</sub> |
 | `w0` | real | 1/e half-width of the driver in y, in dx; 0 = uniform |
+| `Ti_Te` | real | ion to electron temperature ratio (default 1) |
+| `adiabatic_electrons` | logical | Boltzmann electrons with T<sub>e</sub> = ptx², kinetic ions; see @ref example_es_ion_acoustic |
 | `counter_stream` | logical | half of the electrons drift with +(px0, py0, pz0), half with the opposite drift |
 
 In upic-es, lengths are in cells along x (dx = 1, and `Delta_x` is not read),

@@ -41,7 +41,8 @@ E_x = e0 exp(−((y − Ly/2)/w0)²) sin(kx − ω0 t) can drive plasma waves.
 See `examples/es-plasma-wave/README.md` for the units, the keywords and the
 tests. The examples are `examples/es-plasma-wave` (driven plasma waves),
 `examples/es-two-stream` (two-stream instability) and
-`examples/es-landau-damping` (linear Landau damping).
+`examples/es-landau-damping` (linear Landau damping) and
+`examples/es-ion-acoustic` (kinetic ions with adiabatic electrons).
 
 ### Compiling the electrostatic code
 

@@ -1154,6 +1154,8 @@
 ! calculate longitudinal force/charge in fourier space with OpenMP:
 ! updates fxyt, we
       call mppois2(qt,fxyt,ffc,we,tfield,nx,ny,kstrt,kx,ky)
+! quasi-neutral adiabatic electrons: field from the Boltzmann potential
+      if (adiabatic_electrons) call ae_efield(fxyt,tfft,tfmov)
 ! DEBUG
 !      if((fxyt(1,1,1)) .ne. fxyt(1,1,1)) write(*,*) 'FXYT NAN alert, TIME=',n, we
 ! DEBUG

@@ -1125,6 +1125,8 @@
       call dtimer(dtime,itime,-1)
       call cgpu_mppois23(g_qt,g_fxyt,-1,g_ffc,ax,ay,affp,we,nx,ny,kstrt, &
      &nye,kxp,nyh,g_kx,g_ky)
+! quasi-neutral adiabatic electrons: field from the Boltzmann potential
+      if (adiabatic_electrons) call GPU_AE_EFIELD(g_fxyt,tfft)
       if (FDTD == 0) then
          call cgpu_mppemfield2(g_fxyt,g_exyz,g_ffc,1,nx,ny,kstrt,nye,kxp,&
      &nyh)

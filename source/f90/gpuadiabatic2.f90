@@ -23,6 +23,7 @@
       implicit none
       private
       public :: GPU_AE_INIT, GPU_AE_STEP, g_ae_phi
+      public :: GPU_AE_ES_STEP, GPU_AE_EFIELD
       public :: GPU_ONEWAY_SETUP, GPU_ONEWAY_APPLY
 !
       interface
@@ -120,6 +121,21 @@
          real(c_double) :: cgpu_ae_reduce
          end function
 !
+         subroutine cgpu_ae_esdrive(ub2,e0,ak,cwt,swt,yc,w0,dlx,dly,noff,&
+     &nx,nyp,nxe) bind(C,name='cgpu_ae_esdrive')
+         import :: c_ptr, c_int, gp
+         type(c_ptr), value :: ub2
+         real(gp), value :: e0, ak, cwt, swt, yc, w0, dlx, dly
+         integer(c_int), value :: noff, nx, nyp, nxe
+         end subroutine
+!
+         subroutine cgpu_ae_gradk(fxyt,ft,kx,ky,nx,ny,nye,kxp,joff)      &
+     &bind(C,name='cgpu_ae_gradk')
+         import :: c_ptr, c_int
+         type(c_ptr), value :: fxyt, ft, kx, ky
+         integer(c_int), value :: nx, ny, nye, kxp, joff
+         end subroutine
+!
          subroutine cgpu_oneway(er,br,owx,ci,nx,nyp,nxe)                 &
      &bind(C,name='cgpu_oneway')
          import :: c_ptr, c_int, gp
@@ -136,6 +152,8 @@
       logical, save :: qneut = .false., first = .true.
       integer, save :: nx0, ny0, nxe0, nye0, kxp0, kyp0, kstrt0, nvp0
       integer, save :: nyp0, joff0
+! as in modadiabatic2: n_e/<n_e> = exp((phi-U)/Te - wlog)
+      real, save :: wlog = 0.0
 !> potential phi on the GPU, kept between steps as the starting guess
       type(c_ptr), save :: g_ae_phi
       type(c_ptr), save :: g_kx0, g_ky0, g_ub1, g_ub2, g_gam, g_qis
@@ -167,13 +185,18 @@
       !> @brief Stores the grid and the model parameters, allocates the GPU
       !> arrays.  Arguments as ae_init; g_kx, g_ky = wavenumbers on the GPU.
       subroutine GPU_AE_INIT(te_in,tau_in,w0_in,qn_in,tol_in,affp,ax,ay, &
-     &g_kx,g_ky,nx,ny,nxe,nye,kxp,kyp,kstrt,nvp,nyp,nypmx)
+     &g_kx,g_ky,nx,ny,nxe,nye,kxp,kyp,kstrt,nvp,nyp,nypmx,es)
       real, intent(in) :: te_in, tau_in, w0_in, tol_in, affp, ax, ay
       logical, intent(in) :: qn_in
       type(c_ptr), intent(in) :: g_kx, g_ky
       integer, intent(in) :: nx, ny, nxe, nye, kxp, kyp, kstrt, nvp
       integer, intent(in) :: nyp, nypmx
+!> .true. for upic-es: no vector potential, no current
+      logical, intent(in), optional :: es
       integer(c_long) :: nr
+      logical :: les
+      les = .false.
+      if (present(es)) les = es
       te = te_in; tau = tau_in; qneut = qn_in; tol = tol_in; w0l = w0_in
       if (kind(1.0) == kind(1.0_4)) tol = max(tol,100.0*epsilon(1.0))
       if (tau < 0.0) then
@@ -198,12 +221,14 @@
       call aalloc(g_wc,nr); call aalloc(g_w1,nr)
       call aalloc(g_w2,nr); call aalloc(g_wu,nr)
       call aalloc(g_wv,nr)
-      call aalloc(g_avec,nbr(3*nxe*nypmx))
-      call aalloc(g_evec,nbr(3*nxe*nypmx))
       call aalloc(g_ft,nbc(nye*kxp))
-      call aalloc(g_akt,nbc(3*nye*kxp))
-      call aalloc(g_aprev,nbc(3*nye*kxp))
-      call aalloc(g_eprev,nbc(3*nye*kxp))
+      if (.not. les) then
+         call aalloc(g_avec,nbr(3*nxe*nypmx))
+         call aalloc(g_evec,nbr(3*nxe*nypmx))
+         call aalloc(g_akt,nbc(3*nye*kxp))
+         call aalloc(g_aprev,nbc(3*nye*kxp))
+         call aalloc(g_eprev,nbc(3*nye*kxp))
+      endif
       first = .true.
       end subroutine GPU_AE_INIT
 !
@@ -253,6 +278,54 @@
       call dtimer(dtime,itime,1)
       tfield = tfield + real(dtime) - (tfft(1) - t0)
       end subroutine GPU_AE_STEP
+!
+!-----------------------------------------------------------------------
+      !> @brief Electrostatic version for upic-es, see ae_es_step: electron
+      !> density in g_qe from the ion density and the driver potential.
+      subroutine GPU_AE_ES_STEP(g_qi,g_qe,e0,ak,cwt,swt,yc,w0,delta,noff,&
+     &tfft,tfield,niter,wfree)
+      type(c_ptr), intent(in) :: g_qi, g_qe
+      real, intent(in) :: e0, ak, cwt, swt, yc, w0
+      real, dimension(2), intent(in) :: delta
+      integer, intent(in) :: noff
+      real, dimension(2), intent(inout) :: tfft
+      real, intent(inout) :: tfield
+      integer, dimension(2), intent(out) :: niter
+      real, intent(out) :: wfree
+      integer, dimension(4) :: itime
+      double precision :: dtime, s1, s2
+      real :: t0
+      call dtimer(dtime,itime,-1)
+      t0 = tfft(1)
+      call cgpu_ae_esdrive(g_ub2,e0,ak,cwt,swt,yc,w0,delta(1),delta(2),  &
+     &noff,nx0,nyp0,nxe0)
+      call density(g_qi,tfft,niter)
+      first = .false.
+      call axpby(g_qe,0.0,g_wd,1.0)
+! free energy Te*sum(n ln(n/<n>)) = -sum(rho_e*(phi - U - Te*wlog))
+      call axpby(g_wu,0.0,g_ae_phi,1.0)
+      call axpby(g_wu,1.0,g_ub2,-1.0)
+      s1 = cgpu_ae_reduce(g_wd,g_wu,1,nx0,nyp0,nxe0)
+      s2 = cgpu_ae_reduce(g_wd,g_wd,0,nx0,nyp0,nxe0)
+      wfree = real(dble(te)*dble(wlog)*s2 - s1)
+      call gpu_sync()
+      call dtimer(dtime,itime,1)
+      tfield = tfield + real(dtime) - (tfft(1) - t0)
+      end subroutine GPU_AE_ES_STEP
+!
+!-----------------------------------------------------------------------
+      !> @brief Longitudinal field from the Boltzmann potential for
+      !> \#quasineutral, see ae_efield; does nothing otherwise.
+      subroutine GPU_AE_EFIELD(g_fxyt,tfft)
+      type(c_ptr), intent(in) :: g_fxyt
+      real, dimension(2), intent(inout) :: tfft
+      if (.not. qneut) return
+      call GPU_WFFT2RN(g_ae_phi,g_ft,-1,1,nxe0,nx0/2,ny0,nye0,kxp0,kyp0, &
+     &kstrt0,nvp0,tfft)
+      call cgpu_ae_kmul(g_ft,3,0.0,ax0,ay0,g_kx0,g_ky0,nx0,ny0,nye0,kxp0,&
+     &joff0)
+      call cgpu_ae_gradk(g_fxyt,g_ft,g_kx0,g_ky0,nx0,ny0,nye0,kxp0,joff0)
+      end subroutine GPU_AE_EFIELD
 !
 !-----------------------------------------------------------------------
       !> @brief g_out = f(k^2) applied to g_v (interior): kapply, modes of
@@ -325,6 +398,7 @@
       wmax = reduce(g_wd,g_wd,3)
       call cgpu_ae_exp(g_wd,wmax,nx0,nyp0,nxe0)
       wsum = reduce(g_wd,g_wd,0)
+      wlog = wmax + log(wsum/(real(nx0)*real(ny0)))
       call axpby(g_wd,0.0,g_wd,-si/wsum)
       end subroutine boltz
 !
@@ -347,6 +421,7 @@
       if (qneut) then
          call cgpu_ae_phi0(g_ae_phi,g_wd,g_ub2,g_qis,1,te,qmean,nx0,nyp0,&
      &nxe0)
+         wlog = 0.0
          return
       endif
       maxnewt = 8

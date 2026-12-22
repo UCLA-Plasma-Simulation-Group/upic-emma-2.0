@@ -15,6 +15,8 @@
   gpu_ae_axpby                 z = a*z + b*x*y, the vector operations of
                                density and precond
   gpu_ae_reduce                gdot, gsum, gmax
+  gpu_ae_esdrive               ae_es_step: driver potential of upic-es
+  gpu_ae_gradk                 ae_efield
   gpu_oneway                   oneway_apply   (modmpfieldpml2.f90)
 
   The iterations are in source/f90/gpuadiabatic2.f90.  Real arrays are
@@ -546,6 +548,93 @@ extern "C" double cgpu_ae_reduce(real_t *a, real_t *b, int mode, int nx,
       else if (hred[k] > s) s = hred[k];
    }
    return s;
+}
+
+/*--------------------------------------------------------------------*/
+KOKKOS_INLINE_FUNCTION void gpu_ae_esdrive(const kk_team &team, char *kk_shm,
+   real_t ub2[], real_t e0, real_t ak,
+                               real_t cwt, real_t swt, real_t yc,
+                               real_t w0, real_t dlx, real_t dly,
+                               int noff, int nx, int nyp, int nxe) {
+/* ponderomotive potential of the upic-es driver:                       */
+/* ub2 = -(e0/k)*g(y)*cos(k x - omega0 t); 0 when e0 = 0 or k = 0        */
+   long n, m, ntot;
+   int i, j;
+   real_t g, y, ph;
+   ntot = (long) nx*nyp;
+   n = team.team_rank() + (long) team.team_size()*team.league_rank();
+   while (n < ntot) {
+      j = (int) (n/nx);
+      i = (int) (n - (long) nx*j);
+      m = i + (long) nxe*j;
+      g = RL(0.0);
+      if ((e0 != RL(0.0)) && (ak > RL(0.0))) {
+         g = -e0/ak;
+         if (w0 > RL(0.0)) {
+            y = ((real_t) (noff + j)*dly - yc)/w0;
+            g = g*exp(-y*y);
+         }
+      }
+      ph = ak*(real_t) i*dlx;
+      ub2[m] = g*(cos(ph)*cwt + sin(ph)*swt);
+      n += (long) team.team_size()*team.league_size();
+   }
+}
+
+extern "C" void cgpu_ae_esdrive(real_t *ub2, real_t e0, real_t ak,
+                                real_t cwt, real_t swt, real_t yc,
+                                real_t w0, real_t dlx, real_t dly,
+                                int noff, int nx, int nyp, int nxe) {
+   dim3 dimBlock(nblock_size);
+   dim3 dimGrid = ae_grid((long) nx*nyp);
+   kk_launch("gpu_ae_esdrive",dimGrid,dimBlock,0,
+      KOKKOS_LAMBDA(const kk_team &team, char *kk_shm) {
+      gpu_ae_esdrive(team,kk_shm,ub2,e0,ak,cwt,swt,yc,w0,dlx,dly,noff,nx,nyp,nxe);
+   });
+}
+
+/*--------------------------------------------------------------------*/
+KOKKOS_INLINE_FUNCTION void gpu_ae_gradk(const kk_team &team, char *kk_shm,
+   cplx fxyt[], const cplx ft[],
+                             const real_t kx[], const real_t ky[], int nx,
+                             int ny, int nye, int kxp, int joff) {
+/* fxyt(1:3) = (-i kx ft, -i ky ft, 0), zero for the Nyquist modes       */
+   long n, ntot;
+   int j, k, jj, nyh;
+   real_t dkx, dky;
+   cplx z;
+   nyh = ny/2 > 1 ? ny/2 : 1;
+   ntot = (long) nye*kxp;
+   n = team.team_rank() + (long) team.team_size()*team.league_rank();
+   while (n < ntot) {
+      j = (int) (n/nye);
+      k = (int) (n - (long) nye*j);
+      jj = j + joff;
+      dkx = RL(0.0);
+      dky = RL(0.0);
+      z = cmplx(RL(0.0),RL(0.0));
+      if ((jj < nx/2) && (k < ny) && (k != nyh)
+          && ((jj > 0) || ((k > 0) && (k < nyh)))) {
+         if (jj > 0) dkx = kx[jj];
+         if ((k > 0) && (k < nyh)) dky = ky[k];
+         if (k > nyh) dky = -ky[ny-k];
+         z = -imul(ft[n]);
+      }
+      fxyt[3*n] = dkx*z;
+      fxyt[3*n+1] = dky*z;
+      fxyt[3*n+2] = cmplx(RL(0.0),RL(0.0));
+      n += (long) team.team_size()*team.league_size();
+   }
+}
+
+extern "C" void cgpu_ae_gradk(cplx *fxyt, cplx *ft, real_t *kx, real_t *ky,
+                              int nx, int ny, int nye, int kxp, int joff) {
+   dim3 dimBlock(nblock_size);
+   dim3 dimGrid = ae_grid((long) nye*kxp);
+   kk_launch("gpu_ae_gradk",dimGrid,dimBlock,0,
+      KOKKOS_LAMBDA(const kk_team &team, char *kk_shm) {
+      gpu_ae_gradk(team,kk_shm,fxyt,ft,kx,ky,nx,ny,nye,kxp,joff);
+   });
 }
 
 /*--------------------------------------------------------------------*/

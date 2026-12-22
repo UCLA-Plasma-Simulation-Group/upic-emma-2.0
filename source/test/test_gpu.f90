@@ -25,7 +25,7 @@
       use diag, only: UPDATE_POYNTING
       use antenna, only: LaunchLaser
       use modmpespush2, only: mpespushf2, es_driver_add
-      use modadiabatic2, only: ae_init, ae_step, ae_phi
+      use modadiabatic2, only: ae_init, ae_step, ae_phi, ae_es_step
       use gpuadiabatic2
       implicit none
       integer, parameter :: ndim = 3, idimp = 5, idps = 2
@@ -707,6 +707,18 @@
       if (kstrt==1) write (*,*) '   Newton, CG iterations: CPU ', aeit,   &
      &', GPU ', aeit2
       enddo
+! electrostatic version (upic-es) with its driver potential
+      call gpu_copyin(g_f,q,nbr(nxe*nypmx))
+      call ae_es_step(q,q2,0.01,6.2831853*2.0/(nx*delta(1)),cos(0.7),    &
+     &sin(0.7),0.5*ny*delta(2),0.2*ny*delta(2),delta,tfft,tfmov,aeit,wf)
+      call GPU_AE_ES_STEP(g_f,g_fb,0.01,6.2831853*2.0/(nx*delta(1)),     &
+     &cos(0.7),sin(0.7),0.5*ny*delta(2),0.2*ny*delta(2),delta,noff,tfft, &
+     &tt,aeit2,wf2)
+      call gpu_copyout(cu2(1,:,:),g_fb,nbr(nxe*nypmx))
+      call check_tol('ES adiabatic electron density',q2(1:nx,1:nyp),     &
+     &cu2(1,1:nx,1:nyp),aetol,.false.)
+      call report('ES electron free energy',abs(wf2-wf)/(1.0+abs(wf)),   &
+     &abs(wf2-wf) <= 100.0*aetol*(1.0+abs(wf)))
 ! one-way boundary, spectral and FDTD transverse projection
       call oneway_setup(owx,x,dt,0.9,8.0*delta(1),nx,delta)
       call GPU_ONEWAY_SETUP(owx,nx,nxe,nye,nypmx,kxp)

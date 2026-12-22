@@ -32,7 +32,7 @@
       use ompplib2
       implicit none
       private
-      public :: ae_init, ae_step, ae_phi
+      public :: ae_init, ae_step, ae_phi, ae_es_step, ae_efield
 !
       real, save :: te = 1.0, tau = 0.0, tol = 1.0e-6, affp0 = 1.0
       real, save :: ax0 = 0.0, ay0 = 0.0, w0l = 0.0
@@ -41,6 +41,8 @@
       integer, save :: nx0, ny0, nxe0, nye0, kxp0, kyp0, kstrt0, nvp0
       integer, save :: noff0, nyp0, nypmx0, nterf0 = 0
       integer, save :: nnewt = 0, ncg = 0
+! ln(W) + shift of the last call of boltz: n_e/<n_e> = exp((phi-U)/Te - wlog)
+      real, save :: wlog = 0.0
       integer, dimension(:), allocatable, save :: mixup0
       complex, dimension(:), allocatable, save :: sct0
       real, dimension(:), allocatable, save :: kx0, ky0
@@ -68,7 +70,7 @@
       !> @param[in] qn_in .true.: quasi-neutral (no Poisson solve)
       !> @param[in] tol_in convergence of phi, relative to Te
       subroutine ae_init(te_in,tau_in,w0_in,qn_in,tol_in,affp,ax,ay,     &
-     &mixup,sct,kx,ky,nx,ny,nxe,nye,kxp,kyp,kstrt,nvp,noff,nyp,nypmx)
+     &mixup,sct,kx,ky,nx,ny,nxe,nye,kxp,kyp,kstrt,nvp,noff,nyp,nypmx,es)
       real, intent(in) :: te_in, tau_in, w0_in, tol_in, affp, ax, ay
       logical, intent(in) :: qn_in
       integer, dimension(:), intent(in) :: mixup
@@ -76,6 +78,11 @@
       real, dimension(:), intent(in) :: kx, ky
       integer, intent(in) :: nx, ny, nxe, nye, kxp, kyp, kstrt, nvp
       integer, intent(in) :: noff, nyp, nypmx
+!> .true. for upic-es: no vector potential, no current
+      logical, intent(in), optional :: es
+      logical :: les
+      les = .false.
+      if (present(es)) les = es
       te = te_in; tau = tau_in; qneut = qn_in; tol = tol_in; w0l = w0_in
 ! ponderomotive potential: 1 = cycle average from A and E (tau < 0 and
 ! omega0 > 0), 2 = filtered gamma - 1 (tau > 0), 3 = instantaneous
@@ -99,8 +106,11 @@
       allocate(wr(nxe,nypmx),wz(nxe,nypmx),wp(nxe,nypmx),wq(nxe,nypmx))
       allocate(wd(nxe,nypmx),wc(nxe,nypmx),wt(nxe,nypmx))
       allocate(w1(nxe,nypmx),w2(nxe,nypmx),wu(nxe,nypmx),wv(nxe,nypmx))
-      allocate(avec(3,nxe,nypmx),evec(3,nxe,nypmx),ft(nye,kxp),akt(3,nye,kxp))
-      allocate(aprev(3,nye,kxp),eprev(3,nye,kxp))
+      allocate(ft(nye,kxp))
+      if (.not. les) then
+         allocate(avec(3,nxe,nypmx),evec(3,nxe,nypmx),akt(3,nye,kxp))
+         allocate(aprev(3,nye,kxp),eprev(3,nye,kxp))
+      endif
       ae_phi = 0.0; ub1 = 0.0; ub2 = 0.0; gam = 1.0
       first = .true.
       end subroutine ae_init
@@ -194,6 +204,109 @@
          enddo
       enddo
       end subroutine ae_step
+!
+!-----------------------------------------------------------------------
+      !> @brief Electrostatic version (upic-es): electron density from the ion
+      !> density and a prescribed ponderomotive potential.
+      !>
+      !> @details The driver is U = -(e0/k) g(y) cos(k x - omega0 t),
+      !> g = exp(-((y - yc)/w0)^2) (1 if w0 <= 0), whose force along x on the
+      !> electrons, -dU/dx = -e0 g sin(k x - omega0 t), is that of the driver
+      !> field of upic-es with particle electrons.  It acts on the electrons
+      !> only; the ions feel the potential that it sets up.
+      !> @param[in] qi ion charge density, guard cells added
+      !> @param[out] qe electron charge density (interior points)
+      !> @param[in] e0,ak driver amplitude (0 = off) and wavenumber
+      !> @param[in] cwt,swt cos and sin of omega0*t
+      !> @param[in] yc,w0 centre and 1/e half-width of the driver in y
+      !> @param[in] delta cell sizes
+      !> @param[out] niter Newton and conjugate-gradient iterations used
+      !> @param[out] wfree free energy of the electrons on this rank,
+      !>        Te*sum(n ln(n/<n>)), n = electrons per cell in the units of qe
+      subroutine ae_es_step(qi,qe,e0,ak,cwt,swt,yc,w0,delta,tfft,tfmov,  &
+     &niter,wfree)
+      real, dimension(:,:), intent(in) :: qi
+      real, dimension(:,:), intent(inout) :: qe
+      real, intent(in) :: e0, ak, cwt, swt, yc, w0
+      real, dimension(2), intent(in) :: delta
+      real, dimension(2), intent(inout) :: tfft
+      real, intent(inout) :: tfmov
+      integer, dimension(2), intent(out) :: niter
+      real, intent(out) :: wfree
+      integer :: i, j
+      real :: g, ph
+      double precision :: s
+      do j = 1, nyp0
+         g = 0.0
+         if ((e0 /= 0.0) .and. (ak > 0.0)) then
+            g = -e0/ak
+            if (w0 > 0.0) g = g*exp(-((real(noff0+j-1)*delta(2) - yc)/w0)**2)
+         endif
+         do i = 1, nx0
+            ph = ak*real(i-1)*delta(1)
+            ub2(i,j) = g*(cos(ph)*cwt + sin(ph)*swt)
+         enddo
+      enddo
+      call density(qi,tfft,tfmov,niter)
+      first = .false.
+      s = 0.0d0
+      do j = 1, nyp0
+         do i = 1, nx0
+            qe(i,j) = wd(i,j)
+            s = s - dble(wd(i,j))*(dble(ae_phi(i,j) - ub2(i,j))          &
+     &                             - dble(te)*dble(wlog))
+         enddo
+      enddo
+      wfree = real(s)
+      end subroutine ae_es_step
+!
+!-----------------------------------------------------------------------
+      !> @brief Longitudinal field for \#quasineutral: fxyt = -i k s(k) phi.
+      !>
+      !> @details rho_e = -rho_i leaves no charge for the Poisson equation of
+      !> the main loop, so the field that the ions feel has to come from the
+      !> Boltzmann potential.  Replaces fxyt after mppois2; does nothing when
+      !> the nonlinear Poisson equation is solved.
+      subroutine ae_efield(fxyt,tfft,tfmov)
+      complex, dimension(:,:,:), intent(inout) :: fxyt
+      real, dimension(2), intent(inout) :: tfft
+      real, intent(inout) :: tfmov
+      integer :: nxh, nyh, joff, kxps, j, k, jj, ierr
+      real :: dkx, dky
+      complex :: z
+      if (.not. qneut) return
+      ierr = 0
+      wt = 0.0
+      wt(1:nx0,1:nyp0) = ae_phi(1:nx0,1:nyp0)
+      call wmpfft2r(wt,ft,noff0,nyp0,-1,mixup0,sct0,tfft,tfmov,nx0,ny0, &
+     &kstrt0,nvp0,kyp0,nterf0,ierr)
+      call kmul(ft,3,0.0)
+      fxyt = cmplx(0.0,0.0)
+      nxh = nx0/2; nyh = max(1,ny0/2)
+      joff = kxp0*(kstrt0 - 1)
+      kxps = min(kxp0,max(0,nxh-joff))
+! the Nyquist modes stay at zero, as in mppois2; rows above nyh of the
+! kx = 0 column hold kx = nx/2
+      do j = 1, kxps
+         jj = j + joff - 1
+         do k = 1, ny0
+            if (k == nyh + 1) cycle
+            if ((jj == 0) .and. ((k == 1) .or. (k > nyh))) cycle
+            dkx = 0.0
+            if (jj > 0) dkx = kx0(jj+1)
+            if (k == 1) then
+               dky = 0.0
+            else if (k <= nyh) then
+               dky = ky0(k)
+            else
+               dky = -ky0(ny0+2-k)
+            endif
+            z = cmplx(aimag(ft(k,j)),-real(ft(k,j)))
+            fxyt(1,k,j) = dkx*z
+            fxyt(2,k,j) = dky*z
+         enddo
+      enddo
+      end subroutine ae_efield
 !
 !-----------------------------------------------------------------------
       !> @brief akt = A at t + dth from E, B at t in Fourier space (Coulomb
@@ -408,6 +521,7 @@
          enddo
       enddo
       wsum = gsum(wd)
+      wlog = wmax + log(wsum/(real(nx0)*real(ny0)))
       wd(1:nx0,1:nyp0) = -si*wd(1:nx0,1:nyp0)/wsum
       end subroutine boltz
 !
@@ -436,7 +550,7 @@
       niter = 0
       if (qneut) then
 ! rho_e = -rho_i (smoothed), with a floor of 1e-4 of the mean; phi from
-! the Boltzmann relation (for output only)
+! the Boltzmann relation; ae_efield takes the field from it
          qmean = si/(real(nx0)*real(ny0))
          do j = 1, nyp0
             do i = 1, nx0
@@ -444,6 +558,7 @@
                ae_phi(i,j) = ub2(i,j) + te*log(-wd(i,j)/qmean)
             enddo
          enddo
+         wlog = 0.0
          return
       endif
       maxnewt = 8

@@ -34,6 +34,12 @@ Code units are c/ω_p and 1/ω_p of the **box-averaged** density, which is
 ω0 (3.18768), the cell sizes, the PML (a whole number of cells), the focus
 and the times, and prints the conversions in the deck header.
 
+**Quasi-neutral electrons.** Until 21 December 2026 the ions felt no
+electrostatic force with `#quasineutral .true.`, so runs made before then with
+the default decks show no ponderomotive density response and have to be redone.
+Without smoothing, ion noise heats the ions by about 5 % per ps at these
+parameters (16 ions per cell), against 1 % with `--poisson`.
+
 ## Cost
 
 These figures are extrapolated from a scaled-down run (w0 = 4 λ0) on this

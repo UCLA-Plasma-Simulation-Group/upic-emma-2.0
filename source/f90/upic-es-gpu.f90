@@ -54,6 +54,7 @@
       use gpulib2_c
       use gpplib2
       use gpufield2_c
+      use gpuadiabatic2
       use parallel_class
       use hdf5io_class
       use mpi
@@ -75,7 +76,8 @@
       real :: dt, tend, affp, volume, phtime, ak, yc
       real :: qme, qbme, qmi, qbmi, mi_real, mi
       real :: vtx, vty, vtz, vtxi, vtyi, vtzi
-      real :: we = 0., wke = 0., wki = 0.
+      real :: we = 0., wke = 0., wki = 0., wfree = 0., edr
+      integer, dimension(2) :: ae_iter = 0, ae_itmax = 0
       real :: pmax_ps
       double precision :: wt8, drv
       double precision, dimension(8) :: wtot, work
@@ -165,8 +167,14 @@
       mi_real = atomic_weight*1836.2
       mi = mi_real/ionization_state
       qmi = 1.0; qbmi = qmi/mi
-      vtxi = vtx/sqrt(mi_real); vtyi = vty/sqrt(mi_real)
-      vtzi = vtz/sqrt(mi_real)
+      vtxi = vtx*sqrt(Ti_Te/mi_real); vtyi = vty*sqrt(Ti_Te/mi_real)
+      vtzi = vtz*sqrt(Ti_Te/mi_real)
+! adiabatic electrons: Boltzmann fluid with Te = vtx**2 (m dx^2 omega_pe^2)
+      if (adiabatic_electrons .and. ((.not. movion) .or. (vtx <= 0.))) then
+         if (kstrt==1) write (*,*) '#adiabatic_electrons needs ',         &
+     &'#moving_ions .true. and #ptx > 0'
+         call PPEXIT(); stop
+      endif
       nloop = int(tend/dt + .0001)
       ndstep = max(1,nint(min(Delta_t_diag/dt,1.0e9)))
       ak = 6.2831853071795864*real(modes)/(real(nx)*delta(1))
@@ -207,8 +215,19 @@
      &6.2831853*imode/nx*vtx
          write (*,'(a,i4,a,i4)') '  MPI ranks ', nvp, ', OpenMP threads ',&
      &GETNTHSIZE()
-         if (dt > 0.5) write (*,*)                                       &
+         if (adiabatic_electrons) then
+            write (*,'(a,l2,a,f8.4,a,es10.3)') '  adiabatic electrons: '&
+     &//'quasineutral =', quasineutral, ',  Ti/Te = ', Ti_Te,             &
+     &',  ion sound speed = ', vtx*sqrt(qbmi)
+            if (quasineutral .and. (ax*ax + ay*ay < 0.5)) write (*,*)     &
+     &'  warning: quasineutral without smoothing: ion noise can heat ',   &
+     &'the plasma; use #ax and #ay of about 1'
+            if (dt*sqrt(qbmi) > 0.5) write (*,*)                          &
+     &'  warning: omega_pi*dt > 0.5, the leap-frog push is inaccurate'
+         else if (dt > 0.5) then
+            write (*,*)                                                   &
      &'  warning: omega_pe*dt > 0.5, the leap-frog push is inaccurate'
+         endif
       endif
 !
       allocate(part(idimp,npmax))
@@ -227,7 +246,9 @@
 !
 ! load particles
       npp = 0
-      call es_distr(part,edges,npp,vtx,vty,vtz,px0,py0,pz0,npx,npy,nx, &
+      ierr = 0
+      if (.not. adiabatic_electrons)                                     &
+     &call es_distr(part,edges,npp,vtx,vty,vtz,px0,py0,pz0,npx,npy,nx, &
      &ny,delta(1),delta(2),density_x,density_y,counter_stream,ierr)
       if (ierr /= 0) then
          write (*,*) kstrt, 'electron load: part array too small, ierr = ',&
@@ -237,8 +258,8 @@
       irc = 0
       call mpdblkp2(part,kpic,npp,noff,nppmx,mx,my,mx1,delta,irc)
       nppmx0 = int(max(1.0 + xtras, tile_density)*nppmx) + 10
-      ntmaxp = int(xtras*nppmx); npbmx = int(xtras*nppmx)
-      nbmaxp = int(0.25*mx1*npbmx)
+      ntmaxp = max(1,int(xtras*nppmx)); npbmx = max(1,int(xtras*nppmx))
+      nbmaxp = max(1,int(0.25*mx1*npbmx))
       allocate(ppart(idimp,nppmx0,mxyp1))
       allocate(ncl(8,mxyp1),ihole(2,ntmaxp+1,mxyp1))
       call mpmovin2(part,ppart,kpic,npp,noff,mx,my,mx1,delta,irc)
@@ -251,8 +272,15 @@
       if (movion) then
          allocate(parti(idimp,npmax),qi(nxe,nypmx),kpici(mxyp1))
          nppi = 0
-         call es_distr(parti,edges,nppi,vtxi,vtyi,vtzi,0.,0.,0.,npx,npy,&
-     &nx,ny,delta(1),delta(2),density_x,density_y,.false.,ierr)
+! with adiabatic electrons the drift and #counter_stream are the ions'
+         if (adiabatic_electrons) then
+            call es_distr(parti,edges,nppi,vtxi,vtyi,vtzi,px0,py0,pz0,   &
+     &npx,npy,nx,ny,delta(1),delta(2),density_x,density_y,counter_stream,&
+     &ierr)
+         else
+            call es_distr(parti,edges,nppi,vtxi,vtyi,vtzi,0.,0.,0.,npx,  &
+     &npy,nx,ny,delta(1),delta(2),density_x,density_y,.false.,ierr)
+         endif
          call mpdblkp2(parti,kpici,nppi,noff,nppmxi,mx,my,mx1,delta,irc)
          nppmx0i = int(max(1.0 + xtras, tile_density)*nppmxi) + 10
          ntmaxpi = int(xtras*nppmxi); npbmxi = int(xtras*nppmxi)
@@ -271,8 +299,13 @@
       endif
       if (kstrt==1) then
          open(uen,file='results/es_energy.dat',status='replace')
-         write (uen,'(a)') '# t  field_energy  electron_kinetic  '//       &
+         if (adiabatic_electrons) then
+            write (uen,'(a)') '# t  field_energy  electron_free_energy'//&
+     &'  ion_kinetic  total'
+         else
+            write (uen,'(a)') '# t  field_energy  electron_kinetic  '//    &
      &'ion_kinetic  total'
+         endif
          open(umo,file='results/es_mode.dat',status='replace')
          write (umo,'(a,i6,a,es14.6)') '# mode ', imode, ', k = ',        &
      &6.2831853071795864*imode/(nx*delta(1))
@@ -287,7 +320,8 @@
       call dalloc(g_ek,nbr(mxyp1))
       call gpu_ppart_copyin(ppart,g_ppart,idimp,nppmx0,mxyp1)
       call gpu_copyin(g_kpic,kpic,nbi(mxyp1))
-      call GPU_PORDER2L_INIT(idimp,nppmx0,mx1,mxyp1,npbmx,ntmaxp,nbmaxp)
+      if (.not. adiabatic_electrons)                                     &
+     &call GPU_PORDER2L_INIT(idimp,nppmx0,mx1,mxyp1,npbmx,ntmaxp,nbmaxp)
       if (movion) then
          call dalloc(g_pparti,nbr(idimp*nppmx0i*mxyp1))
          call dalloc(g_kpici,nbi(mxyp1))
@@ -316,6 +350,9 @@
          write (*,*) kstrt, 'cuFFT initialization failed: irc = ', irc
          call PPABORT(); stop
       endif
+      if (adiabatic_electrons) call GPU_AE_INIT(vtx**2,0.,0.,             &
+     &quasineutral,ae_tol,affp,ax,ay,g_kx,g_ky,nx,ny,nxe,nye,kxp,kyp,     &
+     &kstrt,nvp,nyp,nypmx,es=.true.)
       call gpu_sync()
       call dtimer(dtime,itime,1)
       tinit = real(dtime)
@@ -330,7 +367,8 @@
 ! charge density
       call dtimer(dtime,itime,-1)
       call gpu_zero(g_qe,nbr(nxe*nypmx))
-      call cgpu2ppdeposit2l(g_ppart,g_qe,g_kpic,noff,qme,0.0,1.0,nppmx0,&
+      if (.not. adiabatic_electrons)                                     &
+     &call cgpu2ppdeposit2l(g_ppart,g_qe,g_kpic,noff,qme,0.0,1.0,nppmx0,&
      &idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),1,0)
       if (movion) then
          call gpu_zero(g_qi,nbr(nxe*nypmx))
@@ -340,10 +378,26 @@
       call gpu_sync()
       call dtimer(dtime,itime,1)
       tdpost = tdpost + real(dtime)
+      if (movion) call GPU_WNACGUARD2(g_qi,nyp,nx,1,nxe,kstrt,nvp,tguard)
       call GPU_WNACGUARD2(g_qe,nyp,nx,1,nxe,kstrt,nvp,tguard)
+! adiabatic electrons: density from the ions and the driver potential
+      if (adiabatic_electrons) then
+         edr = 0.
+         if ((t_drive <= 0.) .or. (real(ntime)*dt < t_drive)) edr = e0
+         call GPU_AE_ES_STEP(g_qi,g_qe,edr,ak,                           &
+     &real(cos(dble(omega0)*dble(ntime)*dble(dt))),                       &
+     &real(sin(dble(omega0)*dble(ntime)*dble(dt))),yc,w0,delta,noff,tfft,  &
+     &tfield,ae_iter,wfree)
+         wfree = wfree*volume
+         ae_itmax = max(ae_itmax,ae_iter)
+         if (store_cond .and. (kstrt==1)) then
+            write (*,'(a,2i6)') ' adiabatic electrons: max Newton and '//&
+     &'CG iterations since the last output: ', ae_itmax
+            ae_itmax = 0
+         endif
+      endif
       call gpu_copy_d2d(g_qtot,g_qe,nbr(nxe*nypmx))
       if (movion) then
-         call GPU_WNACGUARD2(g_qi,nyp,nx,1,nxe,kstrt,nvp,tguard)
          call gpu_daxpy(g_qtot,g_qi,1.0,int(nxe*nypmx,c_long))
       else
          if (ntime==0) then
@@ -364,6 +418,7 @@
       call dtimer(dtime,itime,1)
       tfield = tfield + real(dtime)
       we = we*volume
+      if (adiabatic_electrons) call GPU_AE_EFIELD(g_fxyt,tfft)
 ! mode kx = imode, ky = 0 of the charge and of E_x, on the rank that has it
       rk = (0.0,0.0); ek = (0.0,0.0)
       ix = imode - kxp*(kstrt - 1)
@@ -390,11 +445,17 @@
          call wfield(fxyze,ndim,1,'E1','EandB','EMF/')
          call wfield(fxyze,ndim,2,'E2','EandB','EMF/')
          call wfield1(qe,'rho','currents','e-CURRENT/')
+         if (adiabatic_electrons) then
+            call gpu_copyout(qtot,g_ae_phi,nbr(nxe*nypmx))
+            call wfield1(qtot,'phi','currents','e-CURRENT/')
+         endif
          if (movion) then
             call gpu_copyout(qi,g_qi,nbr(nxe*nypmx))
             call wfield1(qi,'rho','currents','i-CURRENT/')
          endif
-         if (phase_space) then
+         if (phase_space .and. adiabatic_electrons) then
+            call ion_phase()
+         else if (phase_space) then
             call gpu_ppart_copyout(ppart,g_ppart,idimp,nppmx0,mxyp1)
             call gpu_copyout(kpic,g_kpic,nbi(mxyp1))
             pmax_ps = phase_pmax
@@ -414,16 +475,19 @@
       endif
 !
 ! driver, then push and sort
-      if ((e0 /= 0.) .and. ((t_drive <= 0.) .or.                         &
+      if ((.not. adiabatic_electrons) .and. (e0 /= 0.) .and.             &
+     &    ((t_drive <= 0.) .or.                         &
      &    (real(ntime)*dt < t_drive))) then
          call cgpu_es_driver(g_fxyze,nx,nyp,noff,nxe,delta(1),delta(2),  &
      &e0,ak,real(cos(dble(omega0)*dble(ntime)*dble(dt))),                 &
      &real(sin(dble(omega0)*dble(ntime)*dble(dt))),yc,w0)
       endif
       call dtimer(dtime,itime,-1)
-      call cgpuppgppush2l(g_ppart,g_fxyze,g_kpic,noff,nyp,qbme,dt,g_ek,  &
+      if (.not. adiabatic_electrons)                                     &
+     &call cgpuppgppush2l(g_ppart,g_fxyze,g_kpic,noff,nyp,qbme,dt,g_ek,  &
      &idimp,nppmx0,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2))
       wke = real(gpu_dsum(g_ek,int(mxyp1,c_long)))
+      if (adiabatic_electrons) wke = wfree
       wki = 0.
       if (movion) then
          call cgpuppgppush2l(g_pparti,g_fxyze,g_kpici,noff,nyp,qbmi,dt,  &
@@ -434,7 +498,8 @@
       call gpu_sync()
       call dtimer(dtime,itime,1)
       tpush = tpush + real(dtime)
-      call GPU_PORDER2L(g_ppart,g_kpic,noff,nyp,kstrt,nvp,idimp,nppmx0,  &
+      if (.not. adiabatic_electrons)                                     &
+     &call GPU_PORDER2L(g_ppart,g_kpic,noff,nyp,kstrt,nvp,idimp,nppmx0,  &
      &nx,ny,mx,my,mx1,myp1,npbmx,ntmaxp,nbmaxp,delta,tsort,tmov)
       if (movion) call GPU_PORDER2L(g_pparti,g_kpici,noff,nyp,kstrt,nvp, &
      &idimp,nppmx0i,nx,ny,mx,my,mx1,myp1,npbmxi,ntmaxpi,nbmaxpi,delta,    &
@@ -485,6 +550,23 @@
       call PPEXIT()
 !
       contains
+!
+      subroutine ion_phase()
+! x-vx phase space of the ions, velocity range +-phase_pmax or automatic
+      pmax_ps = phase_pmax
+      if (pmax_ps <= 0.) pmax_ps = abs(px0) + 5.*vtxi + 2.*vtx*sqrt(qbmi)
+      call gpu_ppart_copyout(pparti,g_pparti,idimp,nppmx0i,mxyp1)
+      call gpu_copyout(kpici,g_kpici,nbi(mxyp1))
+      allocate(hps(nx,phase_np),wps(nx,phase_np))
+      write (cps,'(i8.8)') ntime
+      hps = 0.d0
+      call DIAG_PHASE_BIN(hps,pparti,kpici,idimp,nppmx0i,mxyp1,nx,       &
+     &phase_np,delta(1),pmax_ps,tdiag)
+      call PPDSUM(hps,wps,nx*phase_np)
+      if (kstrt==1) call DIAG_PHASE_WRITE('results/phase_x_px_ion_'//    &
+     &cps//'.bin',hps,nx,phase_np,phtime,nx*delta(1),pmax_ps)
+      deallocate(hps,wps)
+      end subroutine
 !
       subroutine dalloc(g,nbytes)
 ! allocates zeroed GPU memory, stops on failure

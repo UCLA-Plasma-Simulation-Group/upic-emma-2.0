@@ -1,0 +1,75 @@
+#######################################################################
+##                                                                   ##
+##   upic-es EXAMPLE : ION-ACOUSTIC WAVE, ADIABATIC ELECTRONS        ##
+##                                                                   ##
+#######################################################################
+#
+# Kinetic hydrogen ions with Boltzmann electrons (no electron particles),
+# Ti/Te = 0.1.  A ponderomotive potential on the electrons drives an
+# ion-acoustic wave for t < 800, about one period; the wave is then free.
+# Mode 3 of nx = 128: k = 0.1473, k lambda_De = 0.2945.  Kinetic theory:
+#     omega = 0.00788 - 0.00016 i   (in omega_pe)
+# run.sh also runs the deck with e0 = 0; plot_ion_acoustic.py subtracts
+# that run (same random numbers) to remove most of the ion noise.
+#
+# The time step is 5/omega_pe (0.12/omega_pi): there are no electron
+# plasma waves to resolve.
+#
+# Units of upic-es: length in cells along x (dx = 1), time in
+# 1/omega_pe, velocity in dx*omega_pe, so ptx = lambda_De/dx, and
+# Te = ptx^2.  Only lines of the form "#keyword value" are read.
+#
+#N_threads 4
+#
+# electron model: Boltzmann fluid; quasineutral .true. skips the
+# Poisson equation (lambda_De much smaller than the wavelength); it needs
+# some smoothing, #ax 1.0 and #ay 1.0, or the ion noise heats the plasma
+#adiabatic_electrons .true.
+#quasineutral .false.
+#
+# grid, time step and end
+#nx 128
+#ny 16
+#Delta_y 1.0
+#dt 5.0
+#t_end 6000.
+#
+# 256 ions per cell
+#NpicX 16
+#NpicY 16
+#density_x 1.0
+#density_y 1.0
+#
+# electron temperature (ptx = lambda_De/dx) and ions
+#ptx 2.0
+#pty 2.0
+#ptz 2.0
+#Ti_Te 0.1
+#px0 0.0
+#py0 0.0
+#pz0 0.0
+#counter_stream .false.
+#moving_ions .true.
+#atomic_weight 1.0
+#atomic_number 1.0
+#ionization_state 1.0
+#
+# no particle smoothing
+#ax 0.0
+#ay 0.0
+#
+# driver: force -e0 sin(k x - omega0 t) on the electrons, for t < t_drive
+#e0 0.0015
+#modes 3
+#omega0 0.00788
+#w0 0.0
+#t_drive 800.
+#
+# output: E1, E2, ion and electron density, phi; with #phase_space .true.
+# the ion phase space (velocity range +-phase_pmax, 0 = automatic)
+#Delta_t_diag 500.
+#phase_space .false.
+#phase_pmax 0.
+#phase_np 200
+#tile_density 1.5
+end

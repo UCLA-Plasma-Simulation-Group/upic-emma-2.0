@@ -38,7 +38,7 @@ standard Poisson solve of ρ_i + ρ_e.
 |---|---|
 | `#adiabatic_electrons .true.` | needs `#plasma .true.`, `#moving_ions .true.`, `#units EM` |
 | `#Te` or `#Te_keV` | electron temperature, in m_e c² or in keV |
-| `#quasineutral .false.` | `.true.` gives ρ_e = −ρ_i with no Poisson solve |
+| `#quasineutral .false.` | `.true.` gives ρ_e = −ρ_i with no Poisson solve; the ions feel E = −∇φ with φ = U_p + T_e ln(n_i/⟨n_i⟩) |
 | `#Up_tau -1.` | < 0: cycle average (needs `#omega0`); > 0: time filter; 0: instantaneous |
 | `#ae_tol 1.e-6` | convergence of φ, relative to T_e |
 | `#ptx` | sets the **ion** temperature: T_i = ptx² m_e c² (there are no electron particles) |

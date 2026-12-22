@@ -154,10 +154,13 @@ module input
         !> \#counter_stream: upic-es loads half of the electrons with drift +(px0,py0,pz0)
         !> and half with the opposite drift (two-stream set-up).
         logical, public          :: counter_stream = .false.
+        !> \#Ti_Te: ion to electron temperature ratio of upic-es (mobile ions).
+        real, public             :: Ti_Te = 1.
 ! adiabatic (Boltzmann) electrons with kinetic ions (SBS, filamentation)
         !> \#adiabatic_electrons: electrons are a Boltzmann fluid, not particles.
         logical, public          :: adiabatic_electrons = .false.
-        !> \#Te: electron temperature in m_e c^2 (or \#Te_keV in keV).
+        !> \#Te: electron temperature in m_e c^2 (or \#Te_keV in keV); EM code only,
+        !> upic-es takes Te = ptx**2.
         real, public             :: Te_ae = 0.
         !> \#quasineutral: rho_e = -rho_i instead of the nonlinear Poisson solve.
         logical, public          :: quasineutral = .false.
@@ -341,6 +344,8 @@ module input
 				w0 = get_real(str(istr+1:))
 			case ('#t_drive')
 				t_drive = get_real(str(istr+1:))
+			case ('#Ti_Te')
+				Ti_Te = get_real(str(istr+1:))
 			case ('#counter_stream')
 				counter_stream = get_logical(str(istr+1:))
 			case ('#adiabatic_electrons')
