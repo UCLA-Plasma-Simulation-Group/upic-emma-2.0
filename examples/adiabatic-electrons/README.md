@@ -1,6 +1,6 @@
 # Adiabatic (Boltzmann) electrons with kinetic ions {#example_ae}
 
-With `#adiabatic_electrons .true.` the EM code (`upic-emma`, CPU) runs kinetic
+With `#adiabatic_electrons .true.` the EM code (`upic-emma`, `upic-emma-gpu`, `upic-emma-kokkos`) runs kinetic
 ions with a fluid of isothermal Boltzmann electrons instead of electron
 particles. This is the standard model for stimulated Brillouin scattering
 (SBS), filamentation and ion-acoustic physics: no electron noise or heating,
@@ -54,7 +54,9 @@ make -f makefile-tp12
 cd examples/adiabatic-electrons
 ./run.sh                                        # laser in a slab, 2 ranks
 ./run.sh 2 run_iaw input_deck_ion_acoustic       # ion-acoustic wave
-python3 check_ae.py run                          # or run_iaw
+./run.sh --gpu 1 run_gpu                         # CUDA (make -f makefile-tp12-gpu)
+./run.sh --kokkos 1 run_kokkos                   # Kokkos (make -f makefile-kokkos)
+python3 check_ae.py run                          # or run_iaw, ...
 ```
 
 `run.sh` must be executable; if it isn't, run `chmod +x run.sh`.
@@ -94,5 +96,6 @@ bit-identical energies and field dumps to the code before this change.
   Landau damping of ion waves, hot electrons.
 - Thermal filamentation and heat transport.
 - The time step is still set by the light CFL condition.
-- Adiabatic electrons are not yet in the GPU version, which stops if the deck
-  asks for them.
+- The CUDA and Kokkos versions use the same algorithm (`gpuadiabatic2.f90`,
+  `gpuae2.cu`, `kkae2.cpp`). In double precision they match the CPU code to
+  the solver tolerance. In single precision the tolerance is at least 1.2·10⁻⁵.

@@ -26,3 +26,5 @@ upic-es-gpu-emu
 upic-es-kokkos
 # output of examples/es-*/run.sh
 examples/es-*/run*/
+examples/adiabatic-electrons/run*/
+examples/filamentation/run*/

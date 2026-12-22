@@ -25,6 +25,8 @@
       use diag, only: UPDATE_POYNTING
       use antenna, only: LaunchLaser
       use modmpespush2, only: mpespushf2, es_driver_add
+      use modadiabatic2, only: ae_init, ae_step, ae_phi
+      use gpuadiabatic2
       implicit none
       integer, parameter :: ndim = 3, idimp = 5, idps = 2
       integer :: nx = 32, ny = 32
@@ -69,6 +71,9 @@
       real :: wl, phtime, xf, yf
       integer :: ishape
       logical :: lp, lp2
+      integer, dimension(2) :: aeit, aeit2
+      real :: aetol
+      real, dimension(:,:), allocatable :: owx
       type(c_ptr) :: g_ex, g_bx, g_px
 !
       call PPINIT2(idproc,nvp)
@@ -657,6 +662,66 @@
       enddo
       enddo
 !
+! ------------------------------------------------------------------
+! 6. adiabatic electrons and the one-way boundary in x
+! ------------------------------------------------------------------
+! three steps with a density step to vacuum: Newton and CG iterations
+      call gpu_copyin(g_kx,kx,nbr(nxe)); call gpu_copyin(g_ky,ky,nbr(nye))
+      dt = 0.1
+      call ae_init(0.02,-1.0,3.0,.false.,merge(3.0e-5,1.0e-6,            &
+     &kind(1.0)==4),0.02,0.5,0.6,mixup,sct,kx,ky,nx,ny,nxe,nye,kxp,kyp,  &
+     &kstrt,nvp,noff,nyp,nypmx)
+      call GPU_AE_INIT(0.02,-1.0,3.0,.false.,merge(3.0e-5,1.0e-6,        &
+     &kind(1.0)==4),0.02,0.5,0.6,g_kx,g_ky,nx,ny,nxe,nye,kxp,kyp,kstrt,  &
+     &nvp,nyp,nypmx)
+      q = 0.0
+      do j = 1, nyp
+         do i = 1, nx
+            if ((i > nx/8) .and. (i <= 7*nx/8)) q(i,j) = 1.0 + 0.4*      &
+     &      sin(6.2831853*real(i)/real(nx))*cos(6.2831853*               &
+     &      real(j+noff)/real(ny))
+         enddo
+      enddo
+      do it = 1, 3
+      call smooth_c(ea); call smooth_c(eb)
+      call put3(g_ea,ea); call put3(g_eb,eb)
+      call gpu_copyin(g_f,q,nbr(nxe*nypmx))
+      q2 = 0.0; cu = 0.0
+      call gpu_zero(g_cu,nbr(ndim*nxe*nypmx))
+      call gpu_zero(g_fb,nbr(nxe*nypmx))
+      call ae_step(ea,eb,q,q2,cu,dt,tfft,tfmov,aeit)
+      call GPU_AE_STEP(g_ea,g_eb,g_f,g_fb,g_cu,dt,tfft,tt,aeit2)
+      call gpu_copyout(cu2,g_cu,nbr(ndim*nxe*nypmx))
+! the solution is iterative: agreement to the solver tolerance; phi is
+! defined up to a constant (neutral box)
+      aetol = merge(3.0e-4,3.0e-6,kind(1.0)==4)
+      call check_tol('adiabatic electron current',                       &
+     &reshape(cu(:,1:nx,1:nyp),(/3*nx,nyp/)),                            &
+     &reshape(cu2(:,1:nx,1:nyp),(/3*nx,nyp/)),aetol,.false.)
+      call gpu_copyout(cu2(1,:,:),g_fb,nbr(nxe*nypmx))
+      call check_tol('adiabatic electron density',q2(1:nx,1:nyp),        &
+     &cu2(1,1:nx,1:nyp),aetol,.false.)
+      call gpu_copyout(cu2(1,:,:),g_ae_phi,nbr(nxe*nypmx))
+      call check_tol('adiabatic electron potential',ae_phi(1:nx,1:nyp),  &
+     &cu2(1,1:nx,1:nyp),aetol,.true.)
+      if (kstrt==1) write (*,*) '   Newton, CG iterations: CPU ', aeit,   &
+     &', GPU ', aeit2
+      enddo
+! one-way boundary, spectral and FDTD transverse projection
+      call oneway_setup(owx,x,dt,0.9,8.0*delta(1),nx,delta)
+      call GPU_ONEWAY_SETUP(owx,nx,nxe,nye,nypmx,kxp)
+      do fdtd = 0, 2, 2
+      call smooth_c(ea); call smooth_c(eb)
+      call put3(g_ea,ea); call put3(g_eb,eb)
+      call oneway_apply(ea,eb,owx,0.9,fdtd,kx,ky,tt,ndim,nx,ny,nxe,nypmx,&
+     &nyp,noff,kyp,kstrt,nvp,mixup,sct,tfft,tfmov,nterf,ierr)
+      call GPU_ONEWAY_APPLY(g_ea,g_eb,0.9,fdtd,g_kx,g_ky,nx,ny,nxe,nye,  &
+     &nyp,kxp,kyp,kstrt,nvp,tt,tfft)
+      call get3(ea2,g_ea); call get3(eb2,g_eb)
+      call cmp3('one-way boundary, E',ea,ea2)
+      call cmp3('one-way boundary, B',eb,eb2)
+      enddo
+!
       call test_summary()
       call PPEXIT()
 !
@@ -703,6 +768,34 @@
       type(c_ptr), intent(in) :: g
       complex, dimension(:,:,:), intent(in) :: a
       call gpu_copyin(g,a,nbc(size(a)))
+      end subroutine
+!
+      subroutine smooth_c(a)
+! weak random fields without the k = 0 and Nyquist modes
+      complex, dimension(:,:,:), intent(out) :: a
+      call rand_c(a)
+      a = 0.02*a
+      a(:,1,:) = cmplx(0.,0.); a(:,nyh+1:nye,:) = cmplx(0.,0.)
+      end subroutine
+!
+      subroutine check_tol(name,a,b,aetol,nomean)
+! largest difference of a and b relative to the largest a, against aetol;
+! nomean: without their global means
+      character(len=*), intent(in) :: name
+      real, dimension(:,:), intent(in) :: a, b
+      real, intent(in) :: aetol
+      logical, intent(in) :: nomean
+      double precision, dimension(3) :: s, w
+      real :: err
+      s = 0.d0
+      if (nomean) s = (/sum(dble(a)),sum(dble(b)),dble(size(a))/)
+      call PPDSUM(s,w,3)
+      if (nomean) s(1:2) = s(1:2)/s(3)
+      err = real(maxval(abs((dble(a)-s(1))-(dble(b)-s(2)))))
+      s(1) = maxval(abs(dble(a)-s(1)))
+      call PPDMAX(s,w,1)
+      err = err/real(s(1))
+      call report(name,err,err <= aetol)
       end subroutine
 !
       subroutine get4(a,g)

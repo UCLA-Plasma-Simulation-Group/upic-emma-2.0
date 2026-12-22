@@ -107,6 +107,7 @@
       use gpplib2
       use gpufield2_c
       use gpupml2
+      use gpuadiabatic2
 ! HDF5/OpenPMD modules
       use parallel_class
       use hdf5io_class
@@ -382,6 +383,10 @@
 ! nblock_gpu = threads per block
       integer :: nblock_gpu = 128
       integer :: ndev, idev
+! adiabatic electrons: Newton and CG iterations; owx = damping factors of
+! the one-way absorbing boundary in x (BCx = 2)
+      integer, dimension(2) :: ae_iter = 0, ae_itmax = 0
+      real, dimension(:,:), allocatable :: owx
       integer, parameter :: ipbcg = 1
       type(c_ptr) :: g_ppart, g_kpic, g_ek, g_pparti, g_kpici, g_eki
       type(c_ptr) :: g_qe, g_cue, g_qi, g_cui, g_qtot, g_cutot
@@ -400,16 +405,6 @@
 ! grid size: #nx/#ny, or 2**indx/2**indy
       call grid_cells(nx,ny,ierr_grid)
       laser_trise = t_rise
-      if (BCx == 2) then
-         write (*,*) '#BCx 2 (one-way boundary) is not available in the ',&
-     &'GPU code'
-         stop
-      endif
-      if (adiabatic_electrons) then
-         write (*,*) '#adiabatic_electrons is not available in the GPU ',  &
-     &'version yet: run upic-emma (CPU)'
-         stop
-      endif
       write(*,*) 'before normalization'
       relativity = 0
       if (relativistic) relativity = 1
@@ -702,6 +697,16 @@
 	  	                 ax,ay,dt,x,yp,delta,L_PML,n_cond_PML,ci,&
 	                     nx,ny,nxe,nye,BCx,BCy,nyp,nypmx,kxp,nvp,kstrt)
 	  end if  
+! one-way (characteristic) absorbing boundary in x: periodic field solve
+! plus absorbing layers of width L_PML at the x walls
+      if (BCx == 2) then
+         if (BCy /= 1) then
+            if (kstrt == 1) write (*,*) '#BCx 2 needs #BCy 1'
+            call PPEXIT(); stop
+         endif
+         call oneway_setup(owx,x,dt,ci,L_PML,nx,delta)
+         if (kstrt == 1) write (*,*) 'one-way absorbing layers in x, width ', L_PML
+      endif
 !
 ! nloop = number of time steps in simulation
 ! ntime = current time step
@@ -718,6 +723,19 @@
       end if
 ! calculate form factors
       call mppois2_init(ffc,ax,ay,affp,nx,ny,kstrt,kx,ky)
+! adiabatic electrons: Boltzmann electron fluid, kinetic ions
+      if (adiabatic_electrons) then
+         if ((.not. plasma) .or. (.not. movion) .or. (abs(ci-1.0) > 1.e-6) &
+     &       .or. (Te_ae <= 0.)) then
+            if (kstrt==1) write (*,*) '#adiabatic_electrons needs ',     &
+     &'#plasma .true., #moving_ions .true., #units EM and #Te (or ',     &
+     &'#Te_keV) > 0'
+            call PPEXIT(); stop
+         endif
+         if (kstrt==1) write (*,'(a,es11.4,a,f9.4,a,f8.4,a,l2)')         &
+     &' adiabatic electrons: Te = ', Te_ae, ' m c^2 = ', Te_ae*510.99895,&
+     &' keV, Up_tau = ', Up_tau, ', quasineutral =', quasineutral
+      endif
 ! initialize electrons
       nps = 1
       npp = 0
@@ -729,7 +747,7 @@
 ! 
       npp = 0
       ierr = 0
-      if (plasma) then
+      if (plasma .and. (.not. adiabatic_electrons)) then
       call mpdistr2h(relativity,me_real,ci,part,edges,npp,nps,vtx,vty,vtz,vx0,vy0,vz0,npx,npy,&
      		        &nx,ny,ipbc,x,y,density_x,density_y,ierr,x_flip=x_collide)
       end if
@@ -763,9 +781,9 @@
       call mpdblkp2(part,kpic,npp,noff,nppmx,mx,my,mx1,delta,irc)
 ! allocate vector macro electrons data
       nppmx0 = max(1.0 + xtras, tile_density)*nppmx + 10
-      ntmaxp = xtras*nppmx
-      npbmx = xtras*nppmx
-      nbmaxp = 0.25*mx1*npbmx
+      ntmaxp = max(1,int(xtras*nppmx))
+      npbmx = max(1,int(xtras*nppmx))
+      nbmaxp = max(1,int(0.25*mx1*npbmx))
       allocate(ppart(idimp,nppmx0,mxyp1))
       allocate(ncl(8,mxyp1),ihole(2,ntmaxp+1,mxyp1))
 !
@@ -807,7 +825,7 @@
                             part_temp,x,yp,delta,tdiag)
       	deallocate(part_temp)
       	if (movion) then
-      		allocate(part_temp(idimp,nppmx0))
+      		allocate(part_temp(idimp,nppmx0i))
 			part_temp(:,:) = pparti(:,:,1)      
 			call DIAG_HISTOGRAM(ci,vtxi,vtyi,vtzi,N_histogram_ion,nppmx0i,idimp,nppmx0i,&
 		                        nxe,nypmx,part_temp,x,yp,delta,tdiag)
@@ -875,7 +893,8 @@
       call gpu_copyin(g_ecorr,exyz_corr(:,1:3),nbc(12))
       call gpu_copyin(g_bcorr,bxyz_corr(:,1:3),nbc(12))
       call gpufft2_init(nx,ny,kstrt,nvp,kxp,kyp,nxeh,nye,4,irc)
-      call GPU_PORDER2L_INIT(idimp,nppmx0,mx1,mxyp1,npbmx,ntmaxp,nbmaxp)
+      if (.not. adiabatic_electrons)                                     &
+     &call GPU_PORDER2L_INIT(idimp,nppmx0,mx1,mxyp1,npbmx,ntmaxp,nbmaxp)
       if (movion) call GPU_PORDER2L_INIT(idimp,nppmx0i,mx1,mxyp1,npbmxi,&
      &ntmaxpi,nbmaxpi)
       if ((BCx == 0) .or. (BCy == 0)) then
@@ -883,6 +902,10 @@
      &vpml_bxyz_corr,nx,ny,nxe,nye,nyp,nypmx,kxp,kyp,kstrt,nvp,noff,nyh,&
      &BCx,BCy,L_PML,delta)
       endif
+      if (BCx == 2) call GPU_ONEWAY_SETUP(owx,nx,nxe,nye,nypmx,kxp)
+      if (adiabatic_electrons) call GPU_AE_INIT(Te_ae,Up_tau,omega0,      &
+     &quasineutral,ae_tol,affp,ax,ay,g_kx,g_ky,nx,ny,nxe,nye,kxp,kyp,    &
+     &kstrt,nvp,nyp,nypmx)
       if (laserpulse .and. (propdir == 2) .and. (kstrt==1)) then
          write (*,*) 'Warning: propdir = 2 antenna uses an uninitialized ',&
      &'phase in the CPU code; the GPU version uses phase 0'
@@ -913,7 +936,8 @@
 ! deposit current, advance positions by dth: updates g_ppart, g_cue
          call dtimer(dtime,itime,-1)
          call gpu_zero(g_cue,nbr(ndim*nxe*nypmx))
-         call cgpu2ppdeposit2l(g_ppart,g_cue,g_kpic,noff,qme,dth,ci,     &
+         if (.not. adiabatic_electrons)                                  &
+     &call cgpu2ppdeposit2l(g_ppart,g_cue,g_kpic,noff,qme,dth,ci,     &
      &nppmx0,idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),   &
      &ipbcg,1+relativity)
          if (movion) then
@@ -926,7 +950,8 @@
          call dtimer(dtime,itime,1)
          tdjpost = tdjpost + real(dtime)
 ! reorder particles by tile and across processors
-         call GPU_PORDER2L(g_ppart,g_kpic,noff,nyp,kstrt,nvp,idimp,      &
+         if (.not. adiabatic_electrons)                                  &
+     &call GPU_PORDER2L(g_ppart,g_kpic,noff,nyp,kstrt,nvp,idimp,      &
      &nppmx0,nx,ny,mx,my,mx1,myp1,npbmx,ntmaxp,nbmaxp,delta,tsort,tmov)
          if (movion) call GPU_PORDER2L(g_pparti,g_kpici,noff,nyp,kstrt, &
      &nvp,idimp,nppmx0i,nx,ny,mx,my,mx1,myp1,npbmxi,ntmaxpi,nbmaxpi,    &
@@ -934,7 +959,8 @@
 ! deposit charge: updates g_qe, g_qi
          call dtimer(dtime,itime,-1)
          call gpu_zero(g_qe,nbr(nxe*nypmx))
-         call cgpu2ppdeposit2l(g_ppart,g_qe,g_kpic,noff,qme,0.0,ci,    &
+         if (.not. adiabatic_electrons)                                  &
+     &call cgpu2ppdeposit2l(g_ppart,g_qe,g_kpic,noff,qme,0.0,ci,    &
      &nppmx0,idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),   &
      &ipbcg,0)
          if (movion) then
@@ -953,6 +979,17 @@
             call GPU_WNACGUARD2(g_cui,nyp,nx,ndim,nxe,kstrt,nvp,tguard)
             call GPU_WNACGUARD2(g_qi,nyp,nx,1,nxe,kstrt,nvp,tguard)
          endif
+! adiabatic electrons: add the fluid electron charge and current
+         if (adiabatic_electrons) then
+            call GPU_AE_STEP(g_exyz,g_bxyz,g_qi,g_qe,g_cue,dt,tfft,tfield,&
+     &ae_iter)
+            ae_itmax = max(ae_itmax,ae_iter)
+            if (store_cond .and. (kstrt==1)) then
+               write (*,'(a,2i6)') ' adiabatic electrons: max Newton and '&
+     &//'CG iterations since the last output: ', ae_itmax
+               ae_itmax = 0
+            endif
+         endif
 ! total charge and current
          call gpu_copy_d2d(g_cutot,g_cue,nbr(ndim*nxe*nypmx))
          call gpu_copy_d2d(g_qtot,g_qe,nbr(nxe*nypmx))
@@ -966,6 +1003,10 @@
             call gpu_copyout(cue,g_cue,nbr(ndim*nxe*nypmx))
             write(*,*) 'write rho'
             call wfield(qe,1,1,'rho','currents','e-CURRENT/')
+            if (adiabatic_electrons) then
+               call gpu_copyout(qtot,g_ae_phi,nbr(nxe*nypmx))
+               call wfield(qtot,1,1,'phi','currents','e-CURRENT/')
+            endif
             write(*,*) 'write jx'
             call wfield(cue,ndim,1,'jx','currents','e-CURRENT/')
             write(*,*) 'write jy'
@@ -1028,7 +1069,8 @@
          wf = 0.0
 ! initial darwin electric field
          call gpu_zero(g_amu,nbr(4*nxe*nypmx))
-         call cgpu2ppdeposit2l(g_ppart,g_amu,g_kpic,noff,qme,0.0,ci,   &
+         if (.not. adiabatic_electrons)                                  &
+     &call cgpu2ppdeposit2l(g_ppart,g_amu,g_kpic,noff,qme,0.0,ci,   &
      &nppmx0,idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),   &
      &ipbcg,3+relativity)
          call GPU_WNACGUARD2(g_amu,nyp,nx,4,nxe,kstrt,nvp,tguard)
@@ -1066,6 +1108,8 @@
                call cgpu_mppmaxwel2yee(g_exyz,g_bxyz,g_ecorr,g_bcorr,g_cut&
      &,g_ffc,affp,ci,dt,wf,wm,nx,ny,kstrt,nye,kxp,nyh,g_kx,g_ky,ax,ay)
             endif
+            if (BCx == 2) call GPU_ONEWAY_APPLY(g_exyz,g_bxyz,ci,FDTD,    &
+     &g_kx,g_ky,nx,ny,nxe,nye,nyp,kxp,kyp,kstrt,nvp,tfield,tfft)
             call gpu_sync()
             call dtimer(dtime,itime,1)
             tfield = tfield + real(dtime)
@@ -1137,7 +1181,8 @@
       if (plasma) then
 ! push particles: updates g_ppart, wke
          call dtimer(dtime,itime,-1)
-         call cgpuppgbppush23l(g_ppart,g_fxyze,g_bxyze,g_kpic,noff,nyp,   &
+         if (.not. adiabatic_electrons)                                  &
+     &call cgpuppgbppush23l(g_ppart,g_fxyze,g_bxyze,g_kpic,noff,nyp,   &
      &qbme,dt,dth,ci,g_ek,idimp,nppmx0,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1, &
      &delta(1),delta(2),ipbcg,relativity)
          wke = gpu_dsum(g_ek,int(mxyp1,c_long))
@@ -1154,7 +1199,8 @@
          call dtimer(dtime,itime,1)
          tpush = tpush + real(dtime)
 ! reorder particles by tile and across processors
-         call GPU_PORDER2L(g_ppart,g_kpic,noff,nyp,kstrt,nvp,idimp,      &
+         if (.not. adiabatic_electrons)                                  &
+     &call GPU_PORDER2L(g_ppart,g_kpic,noff,nyp,kstrt,nvp,idimp,      &
      &nppmx0,nx,ny,mx,my,mx1,myp1,npbmx,ntmaxp,nbmaxp,delta,tsort,tmov)
          if (movion) call GPU_PORDER2L(g_pparti,g_kpici,noff,nyp,kstrt, &
      &nvp,idimp,nppmx0i,nx,ny,mx,my,mx1,myp1,npbmxi,ntmaxpi,nbmaxpi,    &

@@ -2,7 +2,8 @@
 
 A Gaussian laser beam in a long, underdense plasma, with kinetic ions and
 Boltzmann (adiabatic) electrons (see `examples/adiabatic-electrons`). Runs on
-the `sbs` branch, with the CPU code `upic-emma`.
+the `sbs` branch, with `upic-emma` (CPU), `upic-emma-gpu` (CUDA) or
+`upic-emma-kokkos` (Kokkos).
 
 `input_deck_filamentation` was written by `make_deck.py` with its defaults:
 
@@ -97,7 +98,7 @@ the transverse field coming in through the periodic seam is damped
 (right-going at x = 0, left-going at x = Lx), and the outgoing part passes
 untouched. At normal incidence this reflects nothing (the first-order one-way
 wave equation); at angle θ the reflection is about (1 − cos θ)/(1 + cos θ).
-The layers must be in vacuum, and it is CPU only. Tests:
+The layers must be in vacuum. Tests (CPU code):
 
 - Flat-topped plane wave in vacuum, dx = 0.101, at t = 41: the field coming in
   from the right is 0.002 (0.27 with the PML). The 0.001 level left is the

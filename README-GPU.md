@@ -77,6 +77,7 @@ sbatch examples/perlmutter-job.sh        # one MPI process per GPU, 4 per node
 | `source/kokkos/kkfft2.cpp` | 2D FFT (cuFFT or FFTW) | `gpufft2.cu` |
 | `source/kokkos/kkfield2.cpp`, `kkfield2_hand.cpp` | Fourier-space field solvers, filter | `gpufield2.cu`, `gpufield2_hand.cu` |
 | `source/kokkos/kkpml2.cpp` | PML, Poynting vector, antenna | `gpupml2.cu` |
+| `source/kokkos/kkae2.cpp` | adiabatic electrons, one-way boundary | `gpuae2.cu` |
 
 Each `kk*.cpp` file is a routine-for-routine translation of one CUDA file: every kernel, device function and `extern "C"` entry point keeps its name, arguments and algorithm, so the Fortran interfaces (`gpulib2_c.f90`, `gpufield2_c.f90`, ...) serve both libraries. The CUDA sources in `source/cuda` are plain CUDA (plus the CPU emulation) and contain no Kokkos code. A change to a CUDA kernel, or a regenerated `gpufield2.cu`, has to be carried over to the matching `kk*.cpp` by hand; `make -f makefile-kokkos test` then checks it against the CPU routines.
 
@@ -126,6 +127,8 @@ The emulation (`source/cuda/gpu_compat.h`) runs each CUDA block with real thread
 | `source/cuda/gpufield2.cu` | Fourier-space solvers: Poisson, cuperp, Darwin, MAXWEL2, PSATD, YEE, EMFIELD, PML split-field solvers | **generated** from `libmpfield2.f`, `libmpfieldpml2.f` |
 | `source/cuda/gpufield2_hand.cu` | current/charge filter, external B field | `modmpfield2.f90` |
 | `source/cuda/gpupml2.cu` | PML damping and energies, Poynting vector, laser antenna | `modmpfieldpml2.f90`, `diag.f90`, `antenna.f90` |
+| `source/cuda/gpuae2.cu` | adiabatic electrons, one-way boundary (`#BCx 2`) | `modadiabatic2.f90`, `modmpfieldpml2.f90` |
+| `source/f90/gpuadiabatic2.f90` | Newton and conjugate-gradient iterations of the adiabatic electrons | `modadiabatic2.f90` |
 | `source/f90/gpplib2.f90` | MPI glue: FFT transpose, guard cells, particle exchange | skeleton `gpplib2.f90` |
 | `source/f90/gpupml2.f90` | PML driver, special-mode init, Poynting, antenna | `modmpfieldpml2.f90` … |
 | `source/f90/upic-emma-gpu.f90` | main program | `upic-emma.f90` |

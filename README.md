@@ -107,10 +107,23 @@ also delete the object folder (`build-gpu` or `build-gpu-single`).
 
 ## Adiabatic electrons (SBS, filamentation)
 
-With `#adiabatic_electrons .true.` and `#Te_keV` the CPU EM code runs kinetic
+With `#adiabatic_electrons .true.` and `#Te_keV` the EM code runs kinetic
 ions with Boltzmann electrons: a nonlinear Poisson solve with the
 ponderomotive potential, and the electron current from canonical momentum
-(any laser polarization). See `examples/adiabatic-electrons/README.md`.
+(any laser polarization). `#BCx 2` gives one-way absorbing layers in x. Both
+work on the CPU, with CUDA and with Kokkos:
+
+    make -f makefile-tp12 upic-emma             # CPU
+    make -f makefile-tp12-gpu upic-emma-gpu     # CUDA, tp12 (single precision)
+    make -f makefile-kokkos upic-emma-kokkos    # Kokkos (single precision)
+    cd examples/adiabatic-electrons
+    ./run.sh --gpu 1 run_iaw input_deck_ion_acoustic     # or --kokkos, or neither
+    python3 check_ae.py run_iaw                          # against kinetic theory
+
+The packages, the Kokkos install, double precision and other GPUs are as for
+the electrostatic code above. See `examples/adiabatic-electrons/README.md` for
+the model and `examples/filamentation/README.md` for laser-plasma decks;
+SBS needs the full Poisson solve (`make_deck.py --poisson`).
 
 ## FFT
 
@@ -244,7 +257,7 @@ reference in its tests) uses FFTW too, or the built-in FFT with
  * BCx = 1 (periodic) or 0 (absorbing)                                 #
        condition along the x-axis for both particles and fields      #
  * BCx = 2 (with BCy = 1): one-way absorbing layers of width L_PML     #
-       at the x walls, on a periodic field solve (CPU only; the      #
+       at the x walls, on a periodic field solve (the                #
        layers must be in vacuum). See examples/filamentation.        #
                                                                      #
  * BCy = 1 (periodic) or 0 (absorbing)                                 #

@@ -423,7 +423,7 @@
       sin_phase = sin(phase)
       ix = 1; iy = 1
       if (propdir == 1) then
-         if (BCx == 0) then
+         if ((BCx == 0) .or. (BCx == 2)) then
             ix = L_PML/delta(1)+5
          else
             ix = 2
