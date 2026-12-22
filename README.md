@@ -36,17 +36,74 @@ doxygen Doxyfile
 code. They have no Maxwell solver or magnetic field, use periodic boundaries,
 and take the time step `#dt` from the deck. Lengths are in cells along x
 (dx = 1, and dy may differ), and time is in 1/ω_pe. An external field
-E_x = e0 exp(−((y − Ly/2)/w0)²) sin(kx − ω0 t) can drive plasma waves:
-
-    make -f makefile-tp12 upic-es             # CPU
-    make -f makefile-tp12-gpu upic-es-gpu     # tp12 GPU (single precision)
-    make -f makefile-gpu upic-es-gpu          # GPU (double precision)
-    make -f makefile-kokkos upic-es-kokkos    # Kokkos (single precision; PRECISION=double)
+E_x = e0 exp(−((y − Ly/2)/w0)²) sin(kx − ω0 t) can drive plasma waves.
 
 See `examples/es-plasma-wave/README.md` for the units, the keywords and the
 tests. The examples are `examples/es-plasma-wave` (driven plasma waves),
 `examples/es-two-stream` (two-stream instability) and
 `examples/es-landau-damping` (linear Landau damping).
+
+### Compiling the electrostatic code
+
+Run these from the top of the repository. Each command builds one program:
+
+| Version | Command | Program | Precision |
+|---|---|---|---|
+| CPU | `make -f makefile-tp12 upic-es` | `upic-es` | double |
+| CUDA | `make -f makefile-tp12-gpu upic-es-gpu` | `upic-es-gpu` | single |
+| Kokkos | `make -f makefile-kokkos upic-es-kokkos` | `upic-es-kokkos` | single |
+
+The CUDA line is for tp12 (GeForce RTX 2060); for another GPU use
+`makefile-gpu`, below.
+
+**Needed for all versions** (Ubuntu packages):
+
+    sudo apt install gfortran g++ make openmpi-bin libopenmpi-dev libfftw3-dev libhdf5-openmpi-dev
+
+The GPU versions also need the CUDA toolkit, with a g++ that it accepts
+(see `README-GPU.md`).
+
+**Kokkos** also needs:
+
+* a Kokkos install with the CUDA backend. The default place is
+  `~/software/kokkos-install`; give another one with
+  `KOKKOS_HOME=/path/to/kokkos-install`. `README-GPU.md` shows how to build
+  Kokkos. With an OpenMP-only install the program runs on the CPU, for
+  testing, and needs `OMP_NUM_THREADS=8` or more.
+* the openPMD writer, compiled once next to this repository:
+
+      cd ..
+      git clone https://github.com/UCLA-Plasma-Simulation-Group/Fortran-OpenPMD-File-Writers.git
+      cd Fortran-OpenPMD-File-Writers
+      H=/usr/lib/x86_64-linux-gnu/hdf5/openmpi
+      mpif90 -O2 -fopenmp -ffree-form -I$H/include -c parallel_class.f
+      mpif90 -O2 -fopenmp -ffree-form -I$H/include -c hdf5io_class.f
+
+  `makefile-gpu` needs it too; `makefile-tp12` and `makefile-tp12-gpu`
+  compile it themselves.
+
+**Double precision, or another GPU.** Set `GPUARCH` to the compute capability
+of the GPU (`sm_75` RTX 20xx, `sm_80` A100, `sm_90` H100):
+
+    H=/usr/lib/x86_64-linux-gnu/hdf5/openmpi
+    make -f makefile-gpu upic-es-gpu GPUARCH=sm_75 FINC=-I$H/include \
+         HDF_LIBPATH="-L$H/lib -Wl,-rpath,$H/lib -lhdf5_fortran -lhdf5_hl -lhdf5"
+    make -f makefile-kokkos upic-es-kokkos PRECISION=double
+
+`cannot find -lhdf5_fortran` means that `HDF_LIBPATH` points to the wrong
+folder. The programs have the same name in single and double precision: delete
+the old one (`rm -f upic-es-gpu upic-es-kokkos`) before you change `PRECISION`,
+`GPUARCH` or `KOKKOS_HOME`, or make may keep it. When you change `GPUARCH`,
+also delete the object folder (`build-gpu` or `build-gpu-single`).
+
+**Test and run:**
+
+    make -f makefile-tp12-gpu test-cuda       # CUDA kernels against the CPU routines
+    make -f makefile-kokkos test              # the same for Kokkos
+    cd examples/es-plasma-wave
+    ./run.sh 4 run_cpu                        # CPU, 4 MPI ranks
+    ./run.sh --gpu 1 run_cuda                 # CUDA, 1 GPU
+    ./run.sh --kokkos 1 run_kokkos            # Kokkos, 1 GPU
 
 ## FFT
 
