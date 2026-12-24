@@ -1,0 +1,57 @@
+#######################################################################
+##                                                                   ##
+##   upic-es EXAMPLE : COLLISIONAL ISOTROPIZATION                    ##
+##                                                                   ##
+#######################################################################
+#
+# A uniform plasma with Tx = 1.3 Ty = 1.3 Tz relaxes to an isotropic
+# Maxwellian, mostly by scattering on the immobile ions (Z = 13), a little
+# by electron-electron collisions.  check_collisions.py: Tx(t) and theory.
+#
+# Units of upic-es: length in cells (dx = 1), time in 1/omega_pe,
+# velocity in dx*omega_pe, so ptx = lambda_De/dx.
+# Only lines of the form "#keyword value" are read.
+#
+#N_threads 0
+#nx 64
+#ny 64
+#Delta_y 1.0
+#dt 0.1
+#t_end 20.
+#
+#NpicX 16
+#NpicY 16
+#density_x 1.0
+#density_y 1.0
+#ptx 1.140175
+#pty 1.0
+#ptz 1.0
+#px0 0.0
+#py0 0.0
+#pz0 0.0
+#counter_stream .false.
+#
+#moving_ions .false.
+#atomic_weight 26.98
+#atomic_number 13.0
+#ionization_state 13
+#
+# binary collisions: omega_pe (rad/s) of the box-averaged density, and
+# Te, the temperature that belongs to ptx; here n0 = 1e21 cm^-3
+#collisions .true.
+#omega_pe_MKS 1.784e15
+#Te_keV 0.13
+#coulomb_log 5.
+#ncoll 1
+#
+#ax 0.0
+#ay 0.0
+#e0 0.0
+#modes 1
+#omega0 1.0
+#w0 0.0
+#Delta_t_diag 2.
+#phase_space .true.
+#phase_pmax 8.
+#phase_np 400
+#tile_density 1.5

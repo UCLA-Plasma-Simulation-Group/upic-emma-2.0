@@ -33,8 +33,8 @@ every keyword below in the deck.
 | Keyword | Type | Meaning |
 |---|---|---|
 | `atomic_weight` | real | ion atomic weight A (ion mass = 1836.2 A m<sub>e</sub>) |
-| `atomic_number` | real | ion atomic number Z |
-| `ionization_state` | real | ion charge state Z* (converted to an integer) |
+| `atomic_number` | real | nuclear charge of the ions (not used; the charge is `ionization_state`) |
+| `ionization_state` | integer | charge number Z of the ions (Z* if partly ionized): an integer of at least 1, otherwise the CPU codes stop |
 | `ax`, `ay` | real | half-widths of the Gaussian particle shape (smoothing), in length units |
 | `den_me` | real | real electrons per macro electron (scales the macro charge and mass, not the physics) |
 | `NpicX`, `NpicY` | real | macro electrons per cell in x and y, averaged over the box |
@@ -111,6 +111,19 @@ They use `nx`/`ny` (or `indx`/`indy`), `Delta_y`, `t_end`, `N_threads`,
 In upic-es, lengths are in cells along x (dx = 1, and `Delta_x` is not read),
 `Delta_y` is dy/dx, time is in 1/ω<sub>pe</sub> and velocities are in dx ω<sub>pe</sub>
 (`ptx` = λ<sub>De</sub>/dx).
+
+## Binary collisions
+
+`upic-emma` and `upic-es` (CPU only; the GPU codes stop if `collisions` is set).
+See @ref example_coll (`examples/collisions/README.md`).
+
+| Keyword | Type | Meaning |
+|---|---|---|
+| `collisions` | logical | binary Coulomb collisions between all particle species (default `.false.`) |
+| `omega_pe_MKS` | real | ω<sub>pe</sub> in rad/s of the density that is 1 in the code, i.e. of the box-averaged electron density; needed |
+| `Te_keV` or `Te` | real | upic-es only, needed: the electron temperature that belongs to `ptx`; it fixes the cell size in metres |
+| `coulomb_log` | real | Coulomb logarithm of all pairs; 0 (default) = computed for each pair of species at the start |
+| `ncoll` | integer | collide every `ncoll` steps, with the time step `ncoll`·dt (default 1) |
 
 ## Adiabatic electrons
 

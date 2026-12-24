@@ -28,3 +28,4 @@ upic-es-kokkos
 examples/es-*/run*/
 examples/adiabatic-electrons/run*/
 examples/filamentation/run*/
+examples/collisions/run*/

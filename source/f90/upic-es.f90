@@ -34,6 +34,7 @@
       !>  3. output (when due): E1, E2 (self-consistent field, EMF/), electron
       !>     charge density (e-CURRENT/), phase space x-vx (results/)
       !>  4. add the driver at time t; push (mpespushf2) and sort (ompmove2)
+      !>     binary collisions (modmpcoll2) if \#collisions
       !>  5. energies (results/es_energy.dat) and the Fourier mode
       !>     kx = 2 pi modes/nx, ky = 0 of E_x and of the charge density
       !>     (results/es_mode.dat), every step.
@@ -49,6 +50,7 @@
       use input
       use modmpespush2
       use modadiabatic2
+      use modmpcoll2
       use parallel_class
       use hdf5io_class
       use mpi
@@ -78,6 +80,12 @@
       complex :: ek, rk
       logical :: movion, store_cond
       character(len=8) :: cps
+! binary collisions
+      type(coll_species), dimension(2) :: csp
+      real, dimension(2,2) :: clnl
+      real :: tcoll = 0., dtc
+      integer :: z_ion
+      real, dimension(:,:), allocatable :: qbn
 ! arrays
       real, dimension(:,:), allocatable :: part, parti
       real, dimension(:,:,:), allocatable :: ppart, pparti
@@ -141,7 +149,16 @@
       qme = -1.0; qbme = -1.0
       vtx = ptx; vty = pty; vtz = ptz
       mi_real = atomic_weight*1836.2
-      mi = mi_real/ionization_state
+! charge number of the ions, an integer; unused by an immobile background
+! without collisions
+      z_ion = 1; ierr = 0
+      if (movion .or. collisions) call ion_charge(z_ion,ierr)
+      if (ierr /= 0) then
+         if (kstrt==1) write (*,*) '#ionization_state (Z) must be an ',   &
+     &'integer of at least 1: ', ionization_state
+         call PPEXIT(); stop
+      endif
+      mi = mi_real/z_ion
       qmi = 1.0; qbmi = qmi/mi
       vtxi = vtx*sqrt(Ti_Te/mi_real); vtyi = vty*sqrt(Ti_Te/mi_real)
       vtzi = vtz*sqrt(Ti_Te/mi_real)
@@ -150,6 +167,27 @@
          if (kstrt==1) write (*,*) '#adiabatic_electrons needs ',         &
      &'#moving_ions .true. and #ptx > 0'
          call PPEXIT(); stop
+      endif
+! collisions need omega_pe in s^-1, and the electron temperature to turn dx
+! (the unit of length) into metres: ptx = vTe/(dx omega_pe), so that
+! dx = sqrt(Te/mc^2)/ptx * c/omega_pe
+      if (collisions) then
+         if ((omega_pe_MKS <= 0.) .or. (Te_ae <= 0.) .or. (vtx <= 0.)     &
+     &       .or. (ncoll < 1)) then
+            if (kstrt==1) write (*,*) '#collisions needs #omega_pe_MKS',  &
+     &' > 0, #Te_keV (or #Te) > 0, #ptx > 0 and #ncoll >= 1'
+            call PPEXIT(); stop
+         endif
+         csp(1) = coll_species(z=-1,m=1.,w=affp/volume,vt=vtx)
+         csp(2) = coll_species(z=z_ion,m=mi_real,w=affp/(volume*z_ion),   &
+     &vt=vtxi)
+         if (.not. movion) then
+            csp(2)%vt = 0.; csp(2)%w = 0.
+         endif
+         if (adiabatic_electrons) csp(1)%w = 0.
+         dtc = ncoll*dt
+         call coll_setup(omega_pe_MKS,sqrt(Te_ae)/vtx,.false.,csp,        &
+     &(/ 1., 1./z_ion /),coulomb_log,dtc,kstrt,clnl)
       endif
       nloop = int(tend/dt + .0001)
       ndstep = max(1,nint(min(Delta_t_diag/dt,1.0e9)))
@@ -324,7 +362,15 @@
          endif
          qtot = qe + qi
       else
-         if (ntime==0) qbg = -qe
+         if (ntime==0) then
+            qbg = -qe
+! electron density, in n0, that the immobile ions neutralize
+            if (collisions) then
+               allocate(qbn(nxe,nypmx))
+               qbn = qbg*affp/volume
+               call wmpcguard2(qbn,nyp,tguard,nx,kstrt,nvp)
+            endif
+         endif
          qtot = qe + qbg
       endif
 !
@@ -402,6 +448,23 @@
          call PPABORT(); stop
       endif
 !
+! binary collisions, particles sorted by tile
+      if (collisions .and. (mod(n,ncoll) == 0)) then
+         if (.not. adiabatic_electrons) then
+            call mpcoll2_like(ppart,kpic,csp(1),clnl(1,1),dtc,            &
+     &(/n,1/),noff,nyp,nx,mx,my,mx1,delta,tcoll)
+            if (movion) then
+               call mpcoll2_unlike(ppart,kpic,csp(1),pparti,kpici,csp(2), &
+     &clnl(1,2),dtc,(/n,2/),noff,nyp,nx,mx,my,mx1,delta,tcoll)
+            else
+               call mpcoll2_fixed(ppart,kpic,csp(1),z_ion,qbn,clnl(1,2),  &
+     &dtc,(/n,2/),noff,nyp,nx,mx,my,mx1,delta,tcoll)
+            endif
+         endif
+         if (movion) call mpcoll2_like(pparti,kpici,csp(2),clnl(2,2),dtc, &
+     &(/n,3/),noff,nyp,nx,mx,my,mx1,delta,tcoll)
+      endif
+!
 ! energies and mode history, every step
       wtot = 0.d0
       wtot(1) = we; wtot(2) = wke; wtot(3) = wki
@@ -436,6 +499,7 @@
          write (*,*) 'push time = ', tpush
          write (*,*) 'particle move time = ', tmov
          write (*,*) 'sort time = ', tsort
+         if (collisions) write (*,*) 'collision time = ', tcoll
          write (*,*) 'diagnostic time = ', tdiag
          write (*,*) 'total loop time = ', tloop
          wt8 = 1.0d9/(dble(nloop)*np)

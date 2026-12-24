@@ -64,7 +64,7 @@
       !>     E1..E3, B1..B3 to EMF/ (HDF5) at output times.
       !>  7. if plasma: push electrons and ions (wmpbpush2, advances positions by dth),
       !>  reorder (ompmove2),
-      !>     phase-space output (DIAG_PART).
+      !>     binary collisions (modmpcoll2) if \#collisions, phase-space output (DIAG_PART).
       !>  8. energy sums over processes (PPDSUM) and DIAG_ENERGY.
       !>
       !> Output is written when mod(phtime, Delta_t_diag) \< dt and at the last step.
@@ -86,6 +86,7 @@
       use antenna
       use input
       use modadiabatic2
+      use modmpcoll2
 ! HDF5/OpenPMD modules
       use parallel_class
       use hdf5io_class
@@ -338,6 +339,12 @@
       real :: pmax_ps
       character(len=8) :: cps
       real, dimension(:,:), allocatable :: part_temp
+! binary collisions: species (1 electrons, 2 ions), Coulomb logarithms,
+! time step; qbn = density neutralized by the immobile ion background
+      type(coll_species), dimension(2) :: csp
+      real, dimension(2,2) :: clnl
+      real :: tcoll = 0.0, dtc
+      real, dimension(:,:), allocatable :: qbn
 ! data needed to diagnose physical quantities in Fourier space
       integer :: modesx, modesy, modesxpd, modesyd
       complex, dimension(:,:), allocatable :: qf
@@ -379,6 +386,8 @@
       Z_ato      = atomic_number
       A_ion      = atomic_weight
       Z_ion      = ionization_state
+      ierr = 0
+      if (movion .or. collisions) call ion_charge(Z_ion,ierr)
       de         = den_me
       npx        = int((NpicX)*nx)
       npy        = int((NpicY)*ny)
@@ -482,6 +491,13 @@
 ! initialize for distributed memory parallel processing
       call PPINIT2(idproc,nvp)
       kstrt = idproc + 1
+! the charge number of the ions is an integer
+      if (ierr /= 0) then
+         if (kstrt==1) write (*,*) '#ionization_state (Z) must be an ',   &
+     &'integer of at least 1: ', ionization_state
+         call PPEXIT()
+         stop
+      endif
 ! nx and ny must be even (Fourier-space layout)
       if (ierr_grid /= 0) then
          if (kstrt==1) then
@@ -682,6 +698,27 @@
          if (kstrt==1) write (*,'(a,es11.4,a,f9.4,a,f8.4,a,l2)')         &
      &' adiabatic electrons: Te = ', Te_ae, ' m c^2 = ', Te_ae*510.99895,&
      &' keV, Up_tau = ', Up_tau, ', quasineutral =', quasineutral
+      endif
+! binary collisions
+      if (collisions) then
+         if ((.not. plasma) .or. (omega_pe_MKS <= 0.) .or. (ncoll < 1)) then
+            if (kstrt==1) write (*,*) '#collisions needs #plasma .true.,',&
+     &' #omega_pe_MKS > 0 and #ncoll >= 1'
+            call PPEXIT(); stop
+         endif
+         csp(1) = coll_species(z=-1,m=me_real,w=den_me*affp/volume,vt=vtx)
+         csp(2) = coll_species(z=Z_ion,m=mi_real,w=di*affp/volume,vt=vtxi)
+         if (.not. movion) csp(2)%w = 0.
+         if (adiabatic_electrons) then
+            csp(1)%vt = sqrt(Te_ae); csp(1)%w = 0.
+         endif
+         dtc = ncoll*dt
+         call coll_setup(omega_pe_MKS,ci,relativistic,csp,                &
+     &(/ 1., 1./Z_ion /),coulomb_log,dtc,kstrt,clnl)
+         if (.not. movion) then
+            allocate(qbn(nxe,nypmx))
+            qbn = 1.
+         endif
       endif
 ! initialize electrons
       nps = 1
@@ -1358,6 +1395,23 @@
    						 &nx,ny,mx,my,npbmxi,nbmaxpi,mx1,list,x,y,irc)     
      	end if
 !
+! binary collisions, particles sorted by tile
+      if (collisions .and. (mod(n,ncoll) == 0)) then
+         if (.not. adiabatic_electrons) then
+            call mpcoll2_like(ppart,kpic,csp(1),clnl(1,1),dtc,            &
+     &(/n,1/),noff,nyp,nx,mx,my,mx1,delta,tcoll)
+            if (movion) then
+               call mpcoll2_unlike(ppart,kpic,csp(1),pparti,kpici,csp(2), &
+     &clnl(1,2),dtc,(/n,2/),noff,nyp,nx,mx,my,mx1,delta,tcoll)
+            else
+               call mpcoll2_fixed(ppart,kpic,csp(1),Z_ion,qbn,clnl(1,2),  &
+     &dtc,(/n,2/),noff,nyp,nx,mx,my,mx1,delta,tcoll)
+            endif
+         endif
+         if (movion) call mpcoll2_like(pparti,kpici,csp(2),clnl(2,2),dtc, &
+     &(/n,3/),noff,nyp,nx,mx,my,mx1,delta,tcoll)
+      endif
+!
 ! Diagnostic of macro-particle phase space ( M Touati )
       	if (store_cond) then
         	call DIAG_PART(N_ele_px_vs_xy, N_ele_py_vs_xy, N_ele_pz_vs_xy, &
@@ -1531,6 +1585,7 @@
          tsort = tsort + tmov
          time = tdpost + tpush + tsort
          write (*,*) 'total particle time = ', time
+         if (collisions) write (*,*) 'collision time = ', tcoll
          write (*,*) 'diagnostic time = ', tdiag
          wt = time + tfield
          tloop = tloop - wt

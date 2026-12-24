@@ -125,6 +125,11 @@
       call grid_cells(nx,ny,ierr_grid)
       call PPINIT2(idproc,nvp)
       kstrt = idproc + 1
+      if (collisions) then
+         if (kstrt==1) write (*,*) '#collisions is only in the CPU codes',&
+     &' upic-emma and upic-es'
+         call PPEXIT(); stop
+      endif
       call gpu_init(idproc,ndev,idev,irc)
       if (irc /= 0) then
          write (*,*) kstrt, 'GPU initialization failed'

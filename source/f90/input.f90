@@ -14,7 +14,7 @@
 module input
 
 	implicit none
-	public :: read_input_deck, grid_cells
+	public :: read_input_deck, grid_cells, ion_charge
 	
 !=====================================================================================
 !                      Public variables known in the whole code 
@@ -59,7 +59,7 @@ module input
 		real, public             :: atomic_weight
 		!> \#atomic_number: ion atomic number Z.
 		real, public             :: atomic_number
-		!> \#ionization_state: ion charge state Z* (converted to an integer).
+		!> \#ionization_state: ion charge number Z, an integer of at least 1 (see ion_charge).
 		real, public             :: ionization_state
 		!> \#param: vTe/c, used as 1/ci in ES units.
 		real, public             :: param
@@ -172,6 +172,17 @@ module input
         !> \#t_rise: rise/fall time of a flat-topped laser envelope of total length
         !> \#FWHMt (0 = the sin^2 pulse).
         real, public             :: t_rise = 0.
+! binary collisions (upic-emma and upic-es, CPU)
+        !> \#collisions: binary Coulomb collisions between all particle species.
+        logical, public          :: collisions = .false.
+        !> \#omega_pe_MKS: omega_pe in rad/s of the density that is 1 in the code
+        !> (the box-averaged electron density); needed by \#collisions.
+        real, public             :: omega_pe_MKS = 0.
+        !> \#coulomb_log: Coulomb logarithm of all pairs; 0 (default) = computed
+        !> for each pair of species from the initial density and temperatures.
+        real, public             :: coulomb_log = 0.
+        !> \#ncoll: collide every ncoll steps, with a time step of ncoll*dt.
+        integer, public          :: ncoll = 1
 ! test charge
         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
         real, public 			:: q_test,x1_test,x2_test
@@ -362,6 +373,14 @@ module input
 				ae_tol = get_real(str(istr+1:))
 			case ('#t_rise')
 				t_rise = get_real(str(istr+1:))
+			case ('#collisions')
+				collisions = get_logical(str(istr+1:))
+			case ('#omega_pe_MKS')
+				omega_pe_MKS = get_real(str(istr+1:))
+			case ('#coulomb_log')
+				coulomb_log = get_real(str(istr+1:))
+			case ('#ncoll')
+				ncoll = get_integer(str(istr+1:))
 
 ! Test charge (Jan. 2019):
 			case ('#q_test')
@@ -403,6 +422,18 @@ module input
 		ierr = 0
 		if ((nx < 2) .or. (ny < 2) .or. (mod(nx,2) /= 0) .or. (mod(ny,2) /= 0)) ierr = 1
 	end subroutine grid_cells
+
+	!> @brief Charge number Z of the ion species, from \#ionization_state.
+	!> @param[out] z the charge number
+	!> @param[out] ierr 0, or 1 if \#ionization_state is not an integer of at
+	!>        least 1
+	subroutine ion_charge(z,ierr)
+		implicit none
+		integer, intent(out) :: z, ierr
+		z = nint(ionization_state)
+		ierr = 0
+		if ((z < 1) .or. (abs(ionization_state - z) > 1.e-5)) ierr = 1
+	end subroutine ion_charge
 
 	!> @brief Reads the next line of unit 1 (left-adjusted); returns 'end' at end of
 	!> file.

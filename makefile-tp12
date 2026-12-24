@@ -9,6 +9,7 @@
 #   make -f makefile-tp12 -j8        parallel build
 #   make -f makefile-tp12 check      show the compilers and libraries found
 #   make -f makefile-tp12 test-fft   check the FFTW FFT (built-in FFT, numpy)
+#   make -f makefile-tp12 test-coll  check the binary collisions (analytic rates)
 #   make -f makefile-tp12 FFT=builtin  build with the original FFT instead of FFTW
 #   make -f makefile-tp12 doc        build the Doxygen documentation (html/)
 #   make -f makefile-tp12 clean      remove build/ and the executable
@@ -91,7 +92,8 @@ F90_OBJS = $(addprefix $(B)/, libmpinit2_h.o libmpbpush2_h.o libmpcurd2_h.o \
            libmpfieldpml2_h.o rvm.o modprofile2.o upic-params.o \
            mpplib2.o mppmod2.o omplib.o modmpinit2.o modmpbpush2.o \
            modmpcurd2.o modmpsort2.o modmpgard2.o modmpfft2.o modmpfield2.o \
-           ompplib2.o modmpfieldpml2.o antenna.o diag.o input.o modadiabatic2.o)
+           ompplib2.o modmpfieldpml2.o antenna.o diag.o input.o modadiabatic2.o \
+           modmpcoll2.o)
 
 OPENPMD_OBJS = $(B)/parallel_class.o $(B)/hdf5io_class.o
 
@@ -113,7 +115,7 @@ ES_OBJS = $(F77_OBJS) $(FFT_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o \
 # Rules #
 #########
 
-.PHONY: all check doc extract clean clean_results test-fft
+.PHONY: all check doc extract clean clean_results test-fft test-coll
 
 all: $(EXE) upic-es
 
@@ -200,6 +202,13 @@ test-fft: $(B)/libmpfft2.o $(B)/libmpfft2x.o $(B)/fftw2.o $(B)/mpplib2.o
 	  $(TESTFFT_RUN) $$n ./test_fft_fftw fftw $$g || exit 1; \
 	  echo "grid $$g, $$n ranks, FFTW vs numpy:"; python3 ../source/test/compare_fft.py --numpy fftw $$g $$n | tail -1 || exit 1; \
 	  done; done; rm -f fft_*.bin
+
+# binary collision operator against analytic slowing, isotropization and
+# temperature equilibration rates (about 4 minutes on 2 cores)
+test-coll: $(B)/modmpcoll2.o $(B)/dtimer.o
+	$(MPIFC) $(FFLAGS) $(MODFLAGS) -c source/test/test_collisions.f90 -o $(B)/test_collisions.o
+	$(MPIFC) $(FFLAGS) -o $(B)/test_collisions $(B)/test_collisions.o $(B)/modmpcoll2.o $(B)/dtimer.o
+	$(B)/test_collisions
 
 check:
 	@echo "MPI Fortran : $$(command -v $(MPIFC) || echo 'NOT FOUND (apt install libopenmpi-dev)')"

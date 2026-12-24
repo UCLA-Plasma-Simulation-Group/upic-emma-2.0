@@ -16,10 +16,10 @@ New features include:
 * PSATD operator for boosted-frame simulation
 * additional boundary conditions for fields and particles to allow the study of laser plasma interactions at different intensities.
 * OpenPMD support
+* binary Coulomb collisions (CPU codes), see `examples/collisions/README.md`
 
 Upcoming features include:
 
-* binary collision
 * Galilean transformation
 * OpenACC/OpenMP with offloading support
 

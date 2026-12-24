@@ -1,0 +1,71 @@
+#######################################################################
+##                                                                   ##
+##   UPIC-EMMA EXAMPLE : COLLISIONAL DECAY OF AN ELECTRON DRIFT      ##
+##                                                                   ##
+#######################################################################
+#
+# Electrons drift through immobile ions; electron-ion collisions slow
+# them down (the k = 0 field is not solved for, so nothing else does).
+# With Z = 13, electron-electron collisions matter little, and
+# check_collisions.py compares the decay with the exact Lorentz-gas result.
+# Units: c/omega_pe, 1/omega_pe, momenta in m c.
+# Only lines of the form "#keyword value" are read.
+#
+#N_threads 0
+#FDTD 0
+#cfl 0.9
+#relativistic .true.
+#moving_ions .false.
+#laserpulse .false.
+#plasma .true.
+#Delta_x 0.016
+#Delta_y 0.016
+#nx 32
+#ny 32
+#t_end 10.
+#units EM
+#param 1.
+#den_me 1.0
+#
+# 256 electrons per cell, Te = 0.13 keV, drift 0.3 vTe
+#NpicX 16
+#NpicY 16
+#density_x 1.0
+#density_y 1.0
+#ptx 0.016
+#pty 0.016
+#ptz 0.016
+#px0 0.0048
+#py0 0.0
+#pz0 0.0
+#atomic_weight 26.98
+#atomic_number 13.0
+#ionization_state 13
+#
+# binary collisions: omega_pe (rad/s) of the box-averaged density,
+# here n_e = 1e21 cm^-3; collide every 10 steps
+#collisions .true.
+#omega_pe_MKS 1.784e15
+#coulomb_log 5.
+#ncoll 10
+#
+#ax 0.0
+#ay 0.0
+#BCx 1
+#BCy 1
+#PML_scheme 0
+#L_PML 0.1
+#n_cond_PML 3.5
+#omega0 1.0
+#a0 0.0
+#tlaunch 0.
+#FWHMt 1.
+#propdir 1
+#polardir 0.
+#shape 0
+#theta 0.
+#Delta_t_diag 1.
+#phase_space .true.
+#phase_pmax 0.13
+#phase_np 400
+#tile_density 1.5
