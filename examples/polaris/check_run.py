@@ -100,9 +100,10 @@ def spitzer(d, q):
     dT, q1, T0 = 2*(T*np.sin(x)).mean(1), 2*(qx*np.cos(x)).mean(1), T.mean(1)
     nu, _ = nu_ei(q); kl = k/nu; w = t > max(.4*t[-1], 1500.)
     if w.sum() < 10: sys.exit("run too short")
-    kt = -q1*nu/(k*dT*T0**2.5)                                                        # q = -kappa n T tau dT/dx
+    a2 = 1 + 15/32*(dT/T0)**2                                                         # T**2.5 averaged over the sine
+    kt = -q1*nu/(k*dT*T0**2.5*a2)                                                        # q = -kappa n T tau dT/dx
     blk = np.array_split(kt[w], 8); err = np.std([b.mean() for b in blk])/math.sqrt(8)
-    c = np.polyfit(t[w], np.log(dT[w]), 1)[0]; ke = -1.5*c*nu/k**2/T0[w].mean()**2.5
+    c = np.polyfit(t[w], np.log(dT[w]), 1)[0]; ke = -1.5*c*nu/k**2/(T0**2.5*a2)[w].mean()
     print(f"      k lambda_mfp = {kl:.4f}, average over t = {t[w][0]:.0f} to {t[-1]:.0f}, {s[0,:,0].sum():.4g} electrons")
     print(f"      kappa from the heat flux: {kt[w].mean():.3f} +- {err:.3f}; from the decay of dT: {ke:.3f}; dT = {dT[0]:.4f} -> {dT[-1]:.4f}")
     print(f"      mean temperature drift: {100*(T0[-1]/T0[0]-1):+.3f} %")

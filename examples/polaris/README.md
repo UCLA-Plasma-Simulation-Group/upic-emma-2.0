@@ -32,6 +32,17 @@ already written, and `check_run.py` works on the part that is there.
 
 `make_decks.py --help` lists the options (density, temperature, Z, Coulomb logarithm, a0, sizes).
 
+## Interactive: 8 GPUs, 1 hour
+
+    qsub -I -A PROJECT -q debug -l select=2:system=polaris -l walltime=01:00:00 -l filesystems=home:eagle
+    cd /eagle/PROJECT/...
+    H=/path/to/upic-emma-2.0/examples/polaris/run_here.sh
+    $H spitzer --ppc 32 --dT 0.2          # k lambda_mfp = 0.01, 255 M electrons
+    LIMIT=20 $H laser                     # LIMIT: minutes, default 45
+
+It times 100 steps, says how long the case needs, runs it, and packs the results. If the limit stops
+the run, the output so far is kept and can be checked.
+
 ## Results
 
 Each job ends by packing the deck, logs and small result files into `RUN_FOLDER.tar.gz`
