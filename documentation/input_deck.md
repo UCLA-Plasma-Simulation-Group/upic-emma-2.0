@@ -108,12 +108,36 @@ They use `nx`/`ny` (or `indx`/`indy`), `Delta_y`, `t_end`, `N_threads`,
 | `adiabatic_electrons` | logical | Boltzmann electrons with T<sub>e</sub> = ptx², kinetic ions; see @ref example_es_ion_acoustic |
 | `temperature_x` | expression | CPU: electron temperature along x (variable `x1`), a factor on `ptx`², `pty`², `ptz`²; blank = uniform |
 | `moments` | logical | CPU: write electron moments along x (sums of 1, v<sub>x</sub>, v<sub>y</sub>, v<sub>z</sub>, v<sub>x</sub>², v², v<sub>x</sub>v<sub>y</sub>, v<sub>x</sub>v<sub>z</sub>, v<sub>x</sub>v²; averaged since the last output) to `results/moments_x_ele_<iteration>.bin`; see @ref example_es_heat |
-| `nmom` | integer | steps between two samples of the moments (default 10) |
 | `counter_stream` | logical | half of the electrons drift with +(px0, py0, pz0), half with the opposite drift |
 
 In upic-es, lengths are in cells along x (dx = 1, and `Delta_x` is not read),
 `Delta_y` is dy/dx, time is in 1/ω<sub>pe</sub> and velocities are in dx ω<sub>pe</sub>
 (`ptx` = λ<sub>De</sub>/dx).
+
+## Heat flux and temperature
+
+For `upic-emma` and `upic-es` (CPU; the GPU codes ignore it with a message).
+
+| Keyword | Type | Meaning |
+|---|---|---|
+| `heat_flux` | logical | write the heat flux `q1`, `q2`, `q3` and the temperature `T` of every particle species on the grid, at every output, to the files of its density and current (`e-CURRENT/`, `i-CURRENT/`).  Default `.false.` |
+| `nmom` | integer | sample every `nmom` steps (default 10) and average the moments since the last output |
+
+In the frame of the local mean flow (no net particle flux), q = Σ(E − mc²)v and
+T = P/n; without relativity this is q = ½ n m ⟨w w²⟩ and T = m⟨w²⟩/3,
+w = v − ⟨v⟩.  For a relativistic flow q1..q3 are the space components in the
+laboratory of the heat-flux four-vector.  Units: q in n₀ m<sub>e</sub>u³ and T in
+m<sub>e</sub>u², with n₀ the box-averaged electron density and u the unit of
+velocity: c for `units EM` (T = 1 is 511 keV), dx ω<sub>pe</sub> in upic-es.
+
+The mean flow is taken at each grid point, so with N particles behind a grid
+value T is low by a factor of about 1 − 1/N and q by about 1 − 3/N.  Use enough
+particles per cell; averaging q over y afterwards does not remove this.  The
+option `moments` of upic-es sums over y first and does not have the problem.
+
+`make -f makefile-tp12 test-heat` tests the formulas.  In Python:
+
+    h5py.File('e-CURRENT/currents00000100.h5')['data/00000100/fields/q1'][()]   # [y, x]
 
 ## Binary collisions
 

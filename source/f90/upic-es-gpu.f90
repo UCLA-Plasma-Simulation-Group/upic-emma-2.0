@@ -125,6 +125,8 @@
       call grid_cells(nx,ny,ierr_grid)
       call PPINIT2(idproc,nvp)
       kstrt = idproc + 1
+      if (heat_flux .and. (kstrt==1)) write (*,*) '#heat_flux is only ',  &
+     &'in the CPU codes: ignored'
       if (collisions) then
          if (kstrt==1) write (*,*) '#collisions is only in the CPU codes',&
      &' upic-emma and upic-es'

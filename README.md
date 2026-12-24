@@ -16,6 +16,7 @@ New features include:
 * PSATD operator for boosted-frame simulation
 * additional boundary conditions for fields and particles to allow the study of laser plasma interactions at different intensities.
 * OpenPMD support
+* heat flux and temperature on the grid (`#heat_flux`, CPU codes), see `documentation/input_deck.md`
 * binary Coulomb collisions (CPU codes), see `examples/collisions/README.md`
 
 Upcoming features include:

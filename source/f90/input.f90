@@ -179,7 +179,11 @@ module input
         !> \#moments: write velocity moments of the electrons along x (density,
         !> temperature, heat flux) at every output, averaged since the last one.
         logical, public          :: moments = .false.
-        !> \#nmom: number of steps between two samples of the moments.
+        !> \#heat_flux: write the heat flux q1, q2, q3 and the temperature T of
+        !> every particle species on the grid at every output, averaged since the
+        !> last one (upic-emma and upic-es, CPU).
+        logical, public          :: heat_flux = .false.
+        !> \#nmom: number of steps between two samples of \#heat_flux and \#moments.
         integer, public          :: nmom = 10
 ! binary collisions (upic-emma and upic-es, CPU)
         !> \#collisions: binary Coulomb collisions between all particle species.
@@ -386,6 +390,8 @@ module input
 				temperature_x = adjustl(get_line(str(istr+1:)))
 			case ('#moments')
 				moments = get_logical(str(istr+1:))
+			case ('#heat_flux')
+				heat_flux = get_logical(str(istr+1:))
 			case ('#nmom')
 				nmom = get_integer(str(istr+1:))
 			case ('#collisions')

@@ -87,6 +87,7 @@
       use input
       use modadiabatic2
       use modmpcoll2
+      use modmpheat2
 ! HDF5/OpenPMD modules
       use parallel_class
       use hdf5io_class
@@ -345,6 +346,9 @@
       real, dimension(2,2) :: clnl
       real :: tcoll = 0.0, dtc
       real, dimension(:,:), allocatable :: qbn
+! heat flux and temperature on the grid; hci = 1/c, or 0 if not relativistic
+      type(hf_accum) :: hfe, hfi
+      real :: hci
 ! data needed to diagnose physical quantities in Fourier space
       integer :: modesx, modesy, modesxpd, modesyd
       complex, dimension(:,:), allocatable :: qf
@@ -1410,6 +1414,24 @@
          endif
          if (movion) call mpcoll2_like(pparti,kpici,csp(2),clnl(2,2),dtc, &
      &(/n,3/),noff,nyp,nx,mx,my,mx1,delta,tcoll)
+      endif
+!
+! heat flux and temperature: a sample every nmom steps and at the output
+      if (heat_flux) then
+         hci = 0.
+         if (relativity == 1) hci = ci
+         if ((mod(ntime,max(1,nmom)) == 0) .or. store_cond) then
+            if (.not. adiabatic_electrons) call hf_sample(hfe,ppart,kpic,&
+     &noff,nyp,nx,mx,my,mx1,nxe,nypmx,delta,hci,tdiag)
+            if (movion) call hf_sample(hfi,pparti,kpici,noff,nyp,nx,mx,  &
+     &my,mx1,nxe,nypmx,delta,hci,tdiag)
+         endif
+         if (store_cond) then
+            call hf_write(hfe,den_me*affp/volume,me_real,hci,pp,ntime,   &
+     &'e-CURRENT/',noff,nyp,nx,ny,delta,kstrt,nvp,tdiag)
+            call hf_write(hfi,di*affp/volume,mi_real,hci,pp,ntime,       &
+     &'i-CURRENT/',noff,nyp,nx,ny,delta,kstrt,nvp,tdiag)
+         endif
       endif
 !
 ! Diagnostic of macro-particle phase space ( M Touati )

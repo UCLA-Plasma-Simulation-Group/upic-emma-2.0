@@ -51,6 +51,7 @@
       use modmpespush2
       use modadiabatic2
       use modmpcoll2
+      use modmpheat2
       use parallel_class
       use hdf5io_class
       use mpi
@@ -80,6 +81,8 @@
       complex :: ek, rk
       logical :: movion, store_cond
       character(len=8) :: cps
+! heat flux and temperature on the grid
+      type(hf_accum) :: hfe, hfi
 ! electron moments along x: sums, work array, samples, sum of the times
       double precision, dimension(:,:), allocatable :: hmo, wmo
       integer :: nsamp = 0
@@ -416,6 +419,15 @@
          endif
       endif
 !
+! heat flux: a sample every nmom steps and at the output
+      if (heat_flux .and. ((mod(ntime,max(1,nmom)) == 0) .or.            &
+     &    store_cond)) then
+         if (.not. adiabatic_electrons) call hf_sample(hfe,ppart,kpic,   &
+     &noff,nyp,nx,mx,my,mx1,nxe,nypmx,delta,0.,tdiag)
+         if (movion) call hf_sample(hfi,pparti,kpici,noff,nyp,nx,mx,my,  &
+     &mx1,nxe,nypmx,delta,0.,tdiag)
+      endif
+!
 ! output
       if (store_cond) then
          call dtimer(dtime,itime,-1)
@@ -427,6 +439,12 @@
          if (adiabatic_electrons) call wfield1(ae_phi,'phi','currents',   &
      &'e-CURRENT/')
          if (movion) call wfield1(qi,'rho','currents','i-CURRENT/')
+         if (heat_flux) then
+            call hf_write(hfe,affp/volume,1.,0.,pp,ntime,'e-CURRENT/',   &
+     &noff,nyp,nx,ny,delta,kstrt,nvp,tdiag)
+            call hf_write(hfi,affp/(volume*z_ion),mi_real,0.,pp,ntime,   &
+     &'i-CURRENT/',noff,nyp,nx,ny,delta,kstrt,nvp,tdiag)
+         endif
          if (phase_space .and. adiabatic_electrons) then
             call ion_phase()
          else if (phase_space) then

@@ -93,7 +93,7 @@ F90_OBJS = $(addprefix $(B)/, libmpinit2_h.o libmpbpush2_h.o libmpcurd2_h.o \
            mpplib2.o mppmod2.o omplib.o modmpinit2.o modmpbpush2.o \
            modmpcurd2.o modmpsort2.o modmpgard2.o modmpfft2.o modmpfield2.o \
            ompplib2.o modmpfieldpml2.o antenna.o diag.o input.o modadiabatic2.o \
-           modmpcoll2.o)
+           modmpcoll2.o modmpheat2.o)
 
 OPENPMD_OBJS = $(B)/parallel_class.o $(B)/hdf5io_class.o
 
@@ -115,7 +115,7 @@ ES_OBJS = $(F77_OBJS) $(FFT_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o \
 # Rules #
 #########
 
-.PHONY: all check doc extract clean clean_results test-fft test-coll
+.PHONY: all check doc extract clean clean_results test-fft test-coll test-heat
 
 all: $(EXE) upic-es
 
@@ -177,6 +177,7 @@ $(B)/ompplib2.o:      $(B)/modmpfft2.o $(B)/modmpgard2.o $(B)/modmpsort2.o \
                       $(B)/mppmod2.o $(B)/upic-params.o
 $(B)/modmpfieldpml2.o: $(B)/libmpfieldpml2_h.o $(B)/ompplib2.o $(B)/modmpfield2.o
 $(B)/modadiabatic2.o:  $(B)/ompplib2.o
+$(B)/modmpheat2.o:     $(B)/ompplib2.o $(B)/parallel_class.o $(B)/hdf5io_class.o
 $(B)/upic-emma.o:     $(F90_OBJS) $(OPENPMD_OBJS)
 $(B)/modmpespush2.o:  $(B)/modmpinit2.o
 $(B)/upic-es.o:       $(F90_OBJS) $(OPENPMD_OBJS) $(B)/modmpespush2.o
@@ -209,6 +210,12 @@ test-coll: $(B)/modmpcoll2.o $(B)/dtimer.o
 	$(MPIFC) $(FFLAGS) $(MODFLAGS) -c source/test/test_collisions.f90 -o $(B)/test_collisions.o
 	$(MPIFC) $(FFLAGS) -o $(B)/test_collisions $(B)/test_collisions.o $(B)/modmpcoll2.o $(B)/dtimer.o
 	$(B)/test_collisions
+
+# heat flux and temperature from moments, against particles boosted one by one
+test-heat: $(F90_OBJS) $(F77_OBJS) $(FFT_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o
+	$(MPIFC) $(FFLAGS) $(MODFLAGS) -c source/test/test_heat.f90 -o $(B)/test_heat.o
+	$(MPIFC) $(FFLAGS) -o $(B)/test_heat $(B)/test_heat.o $^ $(HDF5_LIBS) $(FFT_LIBS)
+	$(B)/test_heat
 
 check:
 	@echo "MPI Fortran : $$(command -v $(MPIFC) || echo 'NOT FOUND (apt install libopenmpi-dev)')"
