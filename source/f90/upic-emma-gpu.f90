@@ -106,6 +106,7 @@
       use gpulib2_c
       use gpplib2
       use gpufield2_c
+      use gpucoll2_c
       use gpupml2
       use gpuadiabatic2
 ! HDF5/OpenPMD modules
@@ -382,6 +383,9 @@
 ! GPU data
 ! nblock_gpu = threads per block
       integer :: nblock_gpu = 128
+! collisions and f(v) diagnostic
+      integer :: nfv = 0
+      real :: tcoll = 0.
       integer :: ndev, idev
 ! adiabatic electrons: Newton and CG iterations; owx = damping factors of
 ! the one-way absorbing boundary in x (BCx = 2)
@@ -902,6 +906,23 @@
      &vpml_bxyz_corr,nx,ny,nxe,nye,nyp,nypmx,kxp,kyp,kstrt,nvp,noff,nyh,&
      &BCx,BCy,L_PML,delta)
       endif
+      if (collisions) then
+         if (adiabatic_electrons .or. (.not. plasma) .or.                 &
+     &(abs(ci-1.0) > 1.e-6)) then
+            if (kstrt==1) write (*,*) '#collisions needs #units EM and ',&
+     &'electrons as particles'
+            call PPABORT(); stop
+         endif
+         ncoll = max(1,ncoll)
+         if (.not. movion) nppmx0i = 0
+         call GPU_COLL_INIT(omega_pe_MKS,1.0,coulomb_log,real(Z_ion),     &
+     &mi_real,movion,relativity,np/(dble(nx)*dble(ny)),vtx,dt*ncoll,      &
+     &nppmx0,nppmx0i,mx,my,mxyp1,kpic,.false.,nx,nyp,mx1,kstrt)
+      endif
+      if (Delta_t_fv > 0.) then
+         nfv = max(1,nint(Delta_t_fv/dt))
+         call GPU_FV_INIT(vtx,mxyp1,kstrt)
+      endif
       if (BCx == 2) call GPU_ONEWAY_SETUP(owx,nx,nxe,nye,nypmx,kxp)
       if (adiabatic_electrons) call GPU_AE_INIT(Te_ae,Up_tau,omega0,      &
      &quasineutral,ae_tol,affp,ax,ay,g_kx,g_ky,nx,ny,nxe,nye,kxp,kyp,    &
@@ -1175,7 +1196,8 @@
          call wfield(bxyze,ndim,2,'B2','EandB','EMF/')
          write(*,*) 'write bz'
          call wfield(bxyze,ndim,3,'B3','EandB','EMF/')
-         call DIAG_POYNTING(N_Pix,N_Piy,N_Piz,                           &
+         if (lineouts) call write_lineouts()
+         if (field_dumps) call DIAG_POYNTING(N_Pix,N_Piy,N_Piz,                           &
      &                      nxe, nypmx, nyp, nx,                         &
      &                      de, phtime, yp, x, pixyze, tdiag)
       end if
@@ -1207,6 +1229,14 @@
          if (movion) call GPU_PORDER2L(g_pparti,g_kpici,noff,nyp,kstrt, &
      &nvp,idimp,nppmx0i,nx,ny,mx,my,mx1,myp1,npbmxi,ntmaxpi,nbmaxpi,    &
      &delta,tsort,tmov)
+! collisions in the cells of each tile, right after the sort
+         if (collisions .and. (mod(n,ncoll) == 0)) call GPU_COLL_STEP(    &
+     &g_ppart,g_kpic,g_pparti,g_kpici,dt*ncoll,n,noff,idimp,nppmx0,       &
+     &nppmx0i,mx,my,mx1,mxyp1,delta,tcoll)
+         if (nfv > 0) then
+            if (mod(n,nfv) == 0) call GPU_FV_WRITE(g_ppart,g_kpic,        &
+     &dble(n)*dble(dt),idimp,nppmx0,mxyp1,kstrt)
+         endif
 !
 ! Diagnostic of macro-particle phase space
          if (store_cond) then
@@ -1383,10 +1413,11 @@
          write (*,*) 'push time = ', tpush
          write (*,*) 'particle move time = ', tmov
          write (*,*) 'sort time = ', tsort
+         write (*,*) 'collision time = ', tcoll
          tfield = tfield + tguard + tfft(1) + tfmov
          write (*,*) 'total solver time = ', tfield
          tsort = tsort + tmov
-         time = tdpost + tpush + tsort
+         time = tdpost + tpush + tsort + tcoll
          write (*,*) 'total particle time = ', time
          write (*,*) 'diagnostic time = ', tdiag
          wt = time + tfield
@@ -1398,12 +1429,35 @@
          write (*,*) 'Push Time (nsec) = ', tpush*wt
          write (*,*) 'Deposit Time (nsec) = ', tdpost*wt
          write (*,*) 'Sort Time (nsec) = ', tsort*wt
+         write (*,*) 'Collision Time (nsec) = ', tcoll*wt
          write (*,*) 'Total Particle Time (nsec) = ', time*wt
       endif
 !
       call PPEXIT()
 !
       contains
+!
+      subroutine write_lineouts()
+! y-averaged E1..E3, B1..B3 along x: results/lineouts.bin, little-endian
+! doubles; records of 4 + 6*nx: t, nx, dx, 6, then E1(1:nx) .. B3(1:nx)
+      double precision, dimension(nx,6) :: s, w
+      integer :: ic
+      logical, save :: lopen = .false.
+      do ic = 1, 3
+         do ix = 1, nx
+            s(ix,ic) = sum(dble(fxyze(ic,ix,1:nyp)))/dble(ny)
+            s(ix,ic+3) = sum(dble(bxyze(ic,ix,1:nyp)))/dble(ny)
+         end do
+      end do
+      call PPDSUM(s,w,6*nx)
+      if (kstrt==1) then
+         if (.not. lopen) open(24,file='results/lineouts.bin',            &
+     &status='replace',access='stream',form='unformatted')
+         lopen = .true.
+         write (24) dble(phtime), dble(nx), dble(delta(1)), 6.d0, s
+         flush(24)
+      endif
+      end subroutine
 !
       subroutine dalloc(g,nbytes)
 ! allocates zeroed GPU memory, stops on failure
@@ -1426,6 +1480,7 @@
       integer, intent(in) :: nc, ic
       real, dimension(nc,nxe,nypmx), intent(in) :: f
       character(len=*), intent(in) :: rec, fbase, fpath
+      if (.not. field_dumps) return
       do ix = 1, nx
          do iy = 1, nyp
             sfield(ix,iy) = f(ic,ix,iy)

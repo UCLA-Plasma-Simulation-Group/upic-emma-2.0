@@ -490,6 +490,12 @@
          call PPEXIT()
          stop
       endif
+      if (collisions .or. (Delta_t_fv > 0.)) then
+         if (kstrt==1) write (*,*) '#collisions and #Delta_t_fv are not ',&
+     &'in this CPU code: use upic-emma-gpu, or upic-es'
+         call PPEXIT()
+         stop
+      endif
 ! check if too many processors
       if (nvp > ny) then
          if (kstrt==1) then

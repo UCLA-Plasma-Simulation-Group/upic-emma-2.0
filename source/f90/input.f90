@@ -173,7 +173,8 @@ module input
         !> \#FWHMt (0 = the sin^2 pulse).
         real, public             :: t_rise = 0.
 ! binary collisions and f(v) diagnostic of upic-es (module modibcoll2)
-        !> \#collisions: binary Coulomb collisions (upic-es, immobile ions).
+        !> \#collisions: binary Coulomb collisions (upic-es with immobile
+        !> ions; upic-es-gpu and upic-emma-gpu also with mobile ions).
         logical, public          :: collisions = .false.
         !> \#omega_pe_MKS: omega_pe of the box-averaged density in rad/s.
         real, public             :: omega_pe_MKS = 0.
@@ -183,6 +184,23 @@ module input
         integer, public          :: ncoll = 1
         !> \#Delta_t_fv: interval of the f(|v-<v>|) output (0 = off).
         real, public             :: Delta_t_fv = 0.
+! large runs
+        !> \#temperature_x: electron temperature profile of upic-es, an
+        !> expression in x1 relative to \#ptx**2 (default: uniform).
+        character(len=2048), public :: temperature_x = '1.0'
+        !> \#fast_load: upic-es particle load where each rank draws only its own
+        !> random numbers, seeded by row (the load does not depend on the number
+        !> of ranks, but differs from the default load).
+        logical, public          :: fast_load = .false.
+        !> \#Delta_t_mom: interval of the velocity moments along x in upic-es-gpu,
+        !> results/moments_x.bin (0 = off); \#mom_nx: number of bins in x.
+        real, public             :: Delta_t_mom = 0.
+        integer, public          :: mom_nx = 512
+        !> \#field_dumps: write the HDF5 fields and the text Poynting vector (GPU codes).
+        logical, public          :: field_dumps = .true.
+        !> \#lineouts: upic-emma-gpu writes the y-averaged E and B at each output
+        !> time to results/lineouts.bin.
+        logical, public          :: lineouts = .false.
 ! test charge
         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
         real, public 			:: q_test,x1_test,x2_test
@@ -381,6 +399,18 @@ module input
 				coulomb_log = get_real(str(istr+1:))
 			case ('#ncoll')
 				ncoll = get_integer(str(istr+1:))
+			case ('#temperature_x')
+				temperature_x = get_line(str(istr+1:))
+			case ('#fast_load')
+				fast_load = get_logical(str(istr+1:))
+			case ('#Delta_t_mom')
+				Delta_t_mom = get_real(str(istr+1:))
+			case ('#mom_nx')
+				mom_nx = get_integer(str(istr+1:))
+			case ('#field_dumps')
+				field_dumps = get_logical(str(istr+1:))
+			case ('#lineouts')
+				lineouts = get_logical(str(istr+1:))
 			case ('#Delta_t_fv')
 				Delta_t_fv = get_real(str(istr+1:))
 

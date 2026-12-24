@@ -1,0 +1,77 @@
+#####################################################################
+##                                                                 ##
+##   Makefile for the GPU version of UPIC-EMMA on Polaris          ##
+##   (ALCF, 4 x NVIDIA A100 per node, PBS)                         ##
+##                                                                 ##
+#####################################################################
+#
+# Modules (Polaris after the upgrade of August 2026: PE 26.03, CUDA 13,
+# GCC 14).  The same for building and running:
+#
+#    source examples/polaris/env.sh
+#
+# Build on a login node, from the top of the repository:
+#
+#    make -f makefile-polaris check      compilers and libraries found
+#    make -f makefile-polaris -j 8       upic-emma-gpu and upic-es-gpu
+#    make -f makefile-polaris test_coll test_gpu      kernel tests
+#
+# Run (jobs, large cases): see examples/polaris/README.md
+#
+# PRECISION=single gives a single precision build (delete the programs
+# first: they have the same names).  Everything else is in makefile-gpu.
+# MPI data goes through host memory: GPU-aware MPI (craype-accel-nvidia80,
+# MPICH_GPU_SUPPORT_ENABLED) is not needed.
+
+default : upic-emma-gpu upic-es-gpu
+
+include makefile-gpu
+
+# Cray wrappers: MPI, parallel HDF5 and FFTW flags come from the modules
+MPIFC = ftn -fopenmp
+MPICC = cc -fopenmp
+CC = cc
+HDF_LIBPATH =
+FFTW_DIR =
+
+# A100; CUDA from the nvcc in PATH (CUDA 13 accepts GCC up to 15)
+GPUARCH = sm_80
+NVCC_CCBIN =
+CUDA_PATH = $(shell dirname $$(dirname $$(command -v nvcc)))
+CUDALIBS = -L$(CUDA_PATH)/lib64 -Wl,-rpath,$(CUDA_PATH)/lib64 \
+           -lcufft -lcudart -lstdc++
+
+# openPMD/HDF5 writer: ../Fortran-OpenPMD-File-Writers if it is there, or
+# a clone in external/; compiled into the object directory
+OPENPMD_URL ?= https://github.com/UCLA-Plasma-Simulation-Group/Fortran-OpenPMD-File-Writers.git
+OPENPMD_SRC ?= $(patsubst %/,%,$(dir $(firstword \
+                 $(wildcard ../Fortran-OpenPMD-File-Writers/hdf5io_class.f) \
+                 external/Fortran-OpenPMD-File-Writers/hdf5io_class.f)))
+OPENPMD_PATH = $(OBJ_DIR)
+OPENPMD_MODS = $(OBJ_DIR)parallel_class.o $(OBJ_DIR)hdf5io_class.o
+PMDFLAGS = -O2 -ffree-form
+
+$(OPENPMD_SRC)/hdf5io_class.f :
+	mkdir -p external
+	git clone --depth 1 $(OPENPMD_URL) external/Fortran-OpenPMD-File-Writers
+$(OPENPMD_SRC)/parallel_class.f : $(OPENPMD_SRC)/hdf5io_class.f
+$(OBJ_DIR)parallel_class.o : $(OPENPMD_SRC)/parallel_class.f | $(OBJ_DIR)
+	$(MPIFC) $(PMDFLAGS) -J$(OBJ_DIR) $(FINC) -c $< -o $@
+$(OBJ_DIR)hdf5io_class.o : $(OPENPMD_SRC)/hdf5io_class.f $(OBJ_DIR)parallel_class.o | $(OBJ_DIR)
+	$(MPIFC) $(PMDFLAGS) -J$(OBJ_DIR) $(FINC) -c $< -o $@
+$(F90OBJS) $(OBJ_DIR)upic-emma-gpu.o $(OBJ_DIR)upic-es-gpu.o : | $(OPENPMD_MODS)
+upic-emma-gpu upic-es-gpu : | $(OPENPMD_MODS)
+
+# launchers of the tests (inside a job)
+GPURUN = mpiexec --ppn 4 --depth=8 --cpu-bind depth -n
+COLLRUN = mpiexec -n 1 --ppn 1
+
+check :
+	@$(MPIFC) --version | head -1; cc --version | head -1; g++ --version | head -1
+	@nvcc --version | tail -2; echo "CUDA_PATH = $(CUDA_PATH)"
+	@ls $(CUDA_PATH)/lib64/libcufft.so $(CUDA_PATH)/lib64/libcudart.so
+	@echo "HDF5: $${HDF5_DIR:-$${CRAY_HDF5_PARALLEL_DIR:-NOT FOUND (module load cray-hdf5-parallel)}}"
+	@echo "FFTW: $${FFTW_ROOT:-$${FFTW_DIR:-NOT FOUND (module load cray-fftw)}}"
+	@echo "openPMD writer: $(OPENPMD_SRC)"
+
+.PHONY : default check

@@ -50,7 +50,7 @@
       !> @param[in] cstream counter-streaming drift (see details)
       !> @param[out] ierr number of particles that did not fit in part
       subroutine es_distr(part,edges,npp,vtx,vty,vtz,vdx,vdy,vdz,npx,npy,&
-     &nx,ny,dx,dy,densx,densy,cstream,ierr)
+     &nx,ny,dx,dy,densx,densy,cstream,ierr,tempx,fast,iseed)
       real, dimension(:,:), intent(inout) :: part
       real, dimension(:), intent(in) :: edges
       integer, intent(inout) :: npp
@@ -59,7 +59,18 @@
       character(len=*), intent(in) :: densx, densy
       logical, intent(in) :: cstream
       integer, intent(out) :: ierr
+! tempx: temperature profile in x1, multiplies vtx**2, vty**2, vtz**2
+! fast: draw random numbers only for the rows of this rank
+      character(len=*), intent(in), optional :: tempx
+      logical, intent(in), optional :: fast
+! iseed: different for each species (fast load)
+      integer, intent(in), optional :: iseed
 ! local data
+      integer, parameter :: i8 = selected_int_kind(18)
+      integer(i8) :: seed
+      logical :: lfast
+      double precision, dimension(3) :: gs
+      double precision, dimension(:), allocatable :: st
       integer :: j, k, nps, npt, npmax
       real :: xt, yt, vxt, vyt, vzt, sg
       double precision, dimension(:), allocatable :: xpd, ypd
@@ -71,13 +82,43 @@
       allocate(xpd(npx),ypd(npy),flip(npmax))
       call getdensity1d(densx,'x1',0.0d0,dble(dx),nx,npx,32,xpd)
       call getdensity1d(densy,'x2',0.0d0,dble(dy),ny,npy,32,ypd)
+      allocate(st(npx))
+      st = 1.0d0
+      if (present(tempx)) then
+         call getexpr1d(tempx,'x1',xpd,st)
+         if (minval(st) < 0.0d0) then
+            write (*,*) '#temperature_x is negative somewhere'
+            ierr = -1; return
+         endif
+         st = sqrt(st)
+      endif
+      lfast = .false.
+      if (present(fast)) lfast = fast
       do k = 1, npy
          yt = real(ypd(k))
+         if (lfast) then
+            if ((yt < edges(1)) .or. (yt >= edges(2))) cycle
+            seed = int(k,i8)
+            if (present(iseed)) seed = seed + ishft(int(iseed,i8),40)
+! splitmix64: neighbouring rows get unrelated states
+            seed = seed*(-7046029254386353131_i8)
+            seed = ieor(seed,ishft(seed,-30))*(-4658895280553007687_i8)
+            seed = ieor(seed,ishft(seed,-27))*(-7723592293110705685_i8)
+            seed = ieor(seed,ishft(seed,-31))
+            if (seed == 0_i8) seed = 5489_i8
+         endif
          do j = 1, npx
             xt = real(xpd(j))
-            vxt = vtx*ranorm()
-            vyt = vty*ranorm()
-            vzt = vtz*ranorm()
+            if (lfast) then
+               call gauss3(seed,gs)
+               vxt = vtx*real(gs(1)*st(j))
+               vyt = vty*real(gs(2)*st(j))
+               vzt = vtz*real(gs(3)*st(j))
+            else
+               vxt = vtx*ranorm()*real(st(j))
+               vyt = vty*ranorm()*real(st(j))
+               vzt = vtz*ranorm()*real(st(j))
+            endif
             if ((yt >= edges(1)) .and. (yt < edges(2))) then
                npt = npp + 1
                if (npt <= npmax) then
@@ -115,6 +156,27 @@
       enddo
       deallocate(flip)
       end subroutine es_distr
+!
+!-----------------------------------------------------------------------
+      !> @brief Three normal deviates (Box-Muller) from a xorshift64* state.
+      subroutine gauss3(s,g)
+      integer, parameter :: i8 = selected_int_kind(18)
+      integer(i8), intent(inout) :: s
+      double precision, dimension(3), intent(out) :: g
+      double precision, dimension(4) :: u
+      double precision :: r
+      integer :: i
+      do i = 1, 4
+         s = ieor(s,ishft(s,-12)); s = ieor(s,ishft(s,25))
+         s = ieor(s,ishft(s,-27))
+         u(i) = (dble(ishft(s*2685821657736338717_i8,-11)) + 0.5d0)       &
+     &*1.1102230246251565d-16
+      enddo
+      r = sqrt(-2.0d0*log(u(1)))
+      g(1) = r*cos(6.283185307179586d0*u(2))
+      g(2) = r*sin(6.283185307179586d0*u(2))
+      g(3) = sqrt(-2.0d0*log(u(3)))*cos(6.283185307179586d0*u(4))
+      end subroutine gauss3
 !
 !-----------------------------------------------------------------------
       !> @brief Electrostatic leap-frog push with periodic boundaries; also

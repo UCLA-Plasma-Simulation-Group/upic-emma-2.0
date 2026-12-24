@@ -228,9 +228,10 @@
       ierr = 0
       if (.not. adiabatic_electrons)                                     &
      &call es_distr(part,edges,npp,vtx,vty,vtz,px0,py0,pz0,npx,npy,nx, &
-     &ny,delta(1),delta(2),density_x,density_y,counter_stream,ierr)
+     &ny,delta(1),delta(2),density_x,density_y,counter_stream,ierr,&
+     &temperature_x,fast_load)
       if (ierr /= 0) then
-         write (*,*) kstrt, 'electron load: part array too small, ierr = ',&
+         write (*,*) kstrt, 'electron load: bad temperature or part array too small, ierr = ',&
      &ierr
          call PPABORT(); stop
       endif
@@ -258,7 +259,8 @@
      &ierr)
          else
             call es_distr(parti,edges,nppi,vtxi,vtyi,vtzi,0.,0.,0.,npx,  &
-     &npy,nx,ny,delta(1),delta(2),density_x,density_y,.false.,ierr)
+     &npy,nx,ny,delta(1),delta(2),density_x,density_y,.false.,ierr,         &
+     &fast=fast_load,iseed=1)
          endif
          call mpdblkp2(parti,kpici,nppi,noff,nppmxi,mx,my,mx1,delta,irc)
          nppmx0i = int(max(1.0 + xtras, tile_density)*nppmxi) + 10

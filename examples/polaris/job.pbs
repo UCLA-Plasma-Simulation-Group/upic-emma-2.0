@@ -1,0 +1,25 @@
+#!/bin/bash
+# Started by submit.sh, which sets TOP, CASE and the resources.
+#PBS -l place=scatter
+#PBS -l filesystems=home:eagle
+#PBS -j oe
+cd "$PBS_O_WORKDIR" || exit 1
+source "$TOP/examples/polaris/env.sh"
+ulimit -s unlimited
+NODES=$(sort -u "$PBS_NODEFILE" | wc -l)
+run() {   # run DIRECTORY PROGRAM
+   ( cd "$1" && mkdir -p results EMF e-CURRENT i-CURRENT &&
+     mpiexec -n $((4*NODES)) --ppn 4 --depth=8 --cpu-bind depth \
+        "$TOP/examples/polaris/set_affinity_gpu.sh" "$TOP/$2" > run.log 2>&1
+     echo "$1: exit code $?" )
+}
+case $CASE in
+   test)
+      ( cd "$TOP" && make -f makefile-polaris test-coll test-cuda ) > tests.log 2>&1
+      grep -cE "PASS" tests.log; grep -E "FAIL|passed|rror" tests.log
+      run bench_langdon upic-es-gpu; run bench_spitzer upic-es-gpu
+      run bench_laser upic-emma-gpu ;;
+   laser)  run . upic-emma-gpu ;;
+   *)      run . upic-es-gpu ;;
+esac
+bash "$TOP/examples/polaris/collect.sh" .

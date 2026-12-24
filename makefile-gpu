@@ -126,10 +126,10 @@ F90SRC = upic-params mpplib2 mppmod2 omplib libmpinit2_h libmpbpush2_h \
          libmpfieldpml2_h parser modprofile2 modmpinit2 modmpbpush2 \
          modmpcurd2 modmpsort2 modmpgard2 modmpfft2 modmpfield2 ompplib2 \
          modmpfieldpml2 diag antenna input gpulib2_c gpplib2 gpufield2_c \
-         gpupml2 gpuadiabatic2
+         gpupml2 gpuadiabatic2 gpucoll2_c
 F90OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F90SRC)))
 
-CUSRC = gpulib2 gpupush2 gpufft2 gpufield2 gpupml2 gpuae2
+CUSRC = gpulib2 gpupush2 gpufft2 gpufield2 gpupml2 gpuae2 gpucoll2
 # CUDA objects are named *_cu.o: gpupml2.cu and gpupml2.f90 would
 # otherwise both give gpupml2.o
 CUOBJS = $(addprefix $(OBJ_DIR),$(addsuffix _cu.o,$(CUSRC)))
@@ -204,6 +204,7 @@ $(OBJ_DIR)antenna.o : $(OBJ_DIR)upic-params.o
 $(OBJ_DIR)input.o : $(OBJ_DIR)parser.o
 $(OBJ_DIR)gpplib2.o : $(OBJ_DIR)gpulib2_c.o $(OBJ_DIR)mpplib2.o
 $(OBJ_DIR)gpufield2_c.o : $(OBJ_DIR)gpulib2_c.o
+$(OBJ_DIR)gpucoll2_c.o : $(OBJ_DIR)gpulib2_c.o $(OBJ_DIR)mpplib2.o
 $(OBJ_DIR)gpuadiabatic2.o : $(OBJ_DIR)gpplib2.o $(OBJ_DIR)gpufield2_c.o
 $(OBJ_DIR)gpupml2.o : $(OBJ_DIR)gpplib2.o $(OBJ_DIR)gpufield2_c.o $(OBJ_DIR)antenna.o
 
@@ -254,6 +255,23 @@ test-cuda : test_gpu
 	$(GPURUN) 2 ./test_gpu
 	$(if $(filter fftw,$(FFT)),$(GPURUN) 2 ./test_gpu $(TESTGRID))
 
+# collision kernels against analytic rates (no MPI): test-coll on the GPU,
+# test-coll-emu in the CPU emulation
+$(OBJ_DIR)test_coll_cu.o : $(SRC_PATH_TST)test_coll.cu $(CUHDRS) | $(OBJ_DIR)
+	$(NVCC) $(NVOPTS) -o $@ -c $<
+$(OBJ_DIR)test_coll_emu.o : $(SRC_PATH_TST)test_coll.cu $(CUHDRS) | $(OBJ_DIR)
+	$(EMUCXX) $(EMUOPTS) -o $@ -c $<
+test_coll : $(addprefix $(OBJ_DIR),test_coll_cu.o gpucoll2_cu.o gpulib2_cu.o)
+	$(NVCC) $(if $(NVCC_CCBIN),-ccbin $(NVCC_CCBIN)) -o $@ $^
+test_coll_emu : $(addprefix $(OBJ_DIR),test_coll_emu.o gpucoll2_emu.o gpulib2_emu.o)
+	$(EMUCXX) -pthread -o $@ $^
+test-coll : test_coll
+	$(COLLRUN) ./test_coll
+test-coll-emu : test_coll_emu
+	./test_coll_emu
+
+.PHONY : all emu es-emu test test-cuda test-coll test-coll-emu clean
+
 clean :
 	rm -rf build-gpu build-gpu-single upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu \
-	       upic-es-gpu upic-es-gpu-emu
+	       upic-es-gpu upic-es-gpu-emu test_coll test_coll_emu

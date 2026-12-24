@@ -8,7 +8,7 @@ module libprofile_h
 use m_rvm
 implicit none
 
-public :: getdensity1d
+public :: getdensity1d, getexpr1d
 contains
 
 !> @brief Places npx particles along one direction so that their density follows
@@ -105,6 +105,20 @@ subroutine getdensity1d(expr, varname, edges, dx, nx, npx, sr, x)
 
 
 end subroutine getdensity1d
+
+!> @brief Evaluates the expression expr of the variable varname at the points x.
+subroutine getexpr1d(expr, varname, x, f)
+    character (len=*), intent(in) :: expr, varname
+    double precision, dimension(:), intent(in) :: x
+    double precision, dimension(:), intent(out) :: f
+    integer :: i, ierr
+    type(t_parser) :: ex
+    call setup(ex, expr, (/varname/), ierr)
+    do i = 1, size(x)
+        f(i) = eval(ex, (/ x(i) /))
+    enddo
+    call delete( ex )
+end subroutine getexpr1d
 
 end module
 

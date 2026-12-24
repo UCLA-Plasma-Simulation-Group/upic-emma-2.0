@@ -162,10 +162,10 @@ F90SRC = upic-params mpplib2 mppmod2 omplib libmpinit2_h libmpbpush2_h \
          libmpfieldpml2_h parser modprofile2 modmpinit2 modmpbpush2 \
          modmpcurd2 modmpsort2 modmpgard2 modmpfft2 modmpfield2 ompplib2 \
          modmpfieldpml2 diag antenna input gpulib2_c gpplib2 gpufield2_c \
-         gpupml2 gpuadiabatic2
+         gpupml2 gpuadiabatic2 gpucoll2_c
 F90OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F90SRC)))
 
-KKSRC = kklib2 kkpush2 kkfft2 kkfield2 kkpml2 kkae2
+KKSRC = kklib2 kkpush2 kkfft2 kkfield2 kkpml2 kkae2 kkcoll2
 # kernel objects are named *_kk.o: kkpml2.cpp and gpupml2.f90 stay apart
 # otherwise both give gpupml2.o
 KKOBJS = $(addprefix $(OBJ_DIR),$(addsuffix _kk.o,$(KKSRC)))
@@ -231,6 +231,7 @@ $(OBJ_DIR)antenna.o : $(OBJ_DIR)upic-params.o
 $(OBJ_DIR)input.o : $(OBJ_DIR)parser.o
 $(OBJ_DIR)gpplib2.o : $(OBJ_DIR)gpulib2_c.o $(OBJ_DIR)mpplib2.o
 $(OBJ_DIR)gpufield2_c.o : $(OBJ_DIR)gpulib2_c.o
+$(OBJ_DIR)gpucoll2_c.o : $(OBJ_DIR)gpulib2_c.o $(OBJ_DIR)mpplib2.o
 $(OBJ_DIR)gpuadiabatic2.o : $(OBJ_DIR)gpplib2.o $(OBJ_DIR)gpufield2_c.o
 $(OBJ_DIR)gpupml2.o : $(OBJ_DIR)gpplib2.o $(OBJ_DIR)gpufield2_c.o $(OBJ_DIR)antenna.o
 

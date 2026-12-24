@@ -54,6 +54,7 @@
       use gpulib2_c
       use gpplib2
       use gpufield2_c
+      use gpucoll2_c
       use gpuadiabatic2
       use parallel_class
       use hdf5io_class
@@ -70,7 +71,7 @@
       integer :: nvp, idproc, kstrt, npmax, kxp, kyp, nypmx, nypmn
       integer :: nyp, noff, npp, nppi, myp1, mxyp1, nterf, moff, nvpp
       integer :: nppmx, nppmx0, ntmaxp, npbmx, nbmaxp
-      integer :: nppmxi, nppmx0i, ntmaxpi, npbmxi, nbmaxpi
+      integer :: nppmxi, nppmx0i = 0, ntmaxpi, npbmxi, nbmaxpi
       integer :: ndstep, ix, iy, imode
       double precision :: np
       real :: dt, tend, affp, volume, phtime, ak, yc
@@ -119,6 +120,9 @@
       type(c_ptr) :: g_ffc, g_kx, g_ky
       complex, dimension(1) :: cbuf
       integer(c_long) :: off
+! collisions and f(v) diagnostic
+      integer :: nfv = 0, nmo = 0
+      real :: tcoll = 0.
 !
       call dtimer(dtime,itime,-1)
       call read_input_deck()
@@ -249,9 +253,10 @@
       ierr = 0
       if (.not. adiabatic_electrons)                                     &
      &call es_distr(part,edges,npp,vtx,vty,vtz,px0,py0,pz0,npx,npy,nx, &
-     &ny,delta(1),delta(2),density_x,density_y,counter_stream,ierr)
+     &ny,delta(1),delta(2),density_x,density_y,counter_stream,ierr,&
+     &temperature_x,fast_load)
       if (ierr /= 0) then
-         write (*,*) kstrt, 'electron load: part array too small, ierr = ',&
+         write (*,*) kstrt, 'electron load: bad temperature or part array too small, ierr = ',&
      &ierr
          call PPABORT(); stop
       endif
@@ -279,7 +284,8 @@
      &ierr)
          else
             call es_distr(parti,edges,nppi,vtxi,vtyi,vtzi,0.,0.,0.,npx,  &
-     &npy,nx,ny,delta(1),delta(2),density_x,density_y,.false.,ierr)
+     &npy,nx,ny,delta(1),delta(2),density_x,density_y,.false.,ierr,         &
+     &fast=fast_load,iseed=1)
          endif
          call mpdblkp2(parti,kpici,nppi,noff,nppmxi,mx,my,mx1,delta,irc)
          nppmx0i = int(max(1.0 + xtras, tile_density)*nppmxi) + 10
@@ -333,6 +339,27 @@
      &nbmaxpi)
       else
          call dalloc(g_qbg,nbr(nxe*nypmx))
+      endif
+      if (collisions) then
+         if (adiabatic_electrons .or. (Te_ae <= 0.) .or. (vtx <= 0.)) then
+            if (kstrt==1) write (*,*) '#collisions needs electrons as ', &
+     &'particles, #Te_keV > 0 and #ptx > 0'
+            call PPABORT(); stop
+         endif
+         ncoll = max(1,ncoll)
+         call GPU_COLL_INIT(omega_pe_MKS,sqrt(Te_ae)/vtx,coulomb_log,     &
+     &ionization_state,mi_real,movion,0,np/(dble(nx)*dble(ny)),vtx,       &
+     &dt*ncoll,nppmx0,nppmx0i,mx,my,mxyp1,kpic,.true.,nx,nyp,mx1,kstrt)
+      endif
+      if (Delta_t_fv > 0.) then
+         nfv = max(1,nint(Delta_t_fv/dt))
+         call GPU_FV_INIT(vtx,mxyp1,kstrt)
+      endif
+      if (Delta_t_mom > 0.) then
+         nmo = max(1,nint(Delta_t_mom/dt))
+         call GPU_MOM_INIT(mom_nx,nx,mx,mxyp1,real(nx)*delta(1),kstrt)
+         call GPU_MOM_WRITE(g_ppart,g_kpic,0.d0,mom_nx,idimp,nppmx0,nx,mx,&
+     &mx1,mxyp1,delta(1),kstrt)
       endif
       call dalloc(g_qe,nbr(nxe*nypmx))
       call dalloc(g_qtot,nbr(nxe*nypmx))
@@ -504,6 +531,18 @@
       if (movion) call GPU_PORDER2L(g_pparti,g_kpici,noff,nyp,kstrt,nvp, &
      &idimp,nppmx0i,nx,ny,mx,my,mx1,myp1,npbmxi,ntmaxpi,nbmaxpi,delta,    &
      &tsort,tmov)
+! collisions in the cells of each tile, right after the sort
+      if (collisions .and. (mod(n,ncoll) == 0)) call GPU_COLL_STEP(       &
+     &g_ppart,g_kpic,g_pparti,g_kpici,dt*ncoll,n,noff,idimp,nppmx0,       &
+     &nppmx0i,mx,my,mx1,mxyp1,delta,tcoll)
+      if (nfv > 0) then
+         if (mod(n,nfv) == 0) call GPU_FV_WRITE(g_ppart,g_kpic,           &
+     &dble(n)*dble(dt),idimp,nppmx0,mxyp1,kstrt)
+      endif
+      if (nmo > 0) then
+         if (mod(n,nmo) == 0) call GPU_MOM_WRITE(g_ppart,g_kpic,          &
+     &dble(n)*dble(dt),mom_nx,idimp,nppmx0,nx,mx,mx1,mxyp1,delta(1),kstrt)
+      endif
 !
 ! energies and mode history, every step
       wtot = 0.d0
@@ -539,6 +578,7 @@
          write (*,*) 'push time = ', tpush
          write (*,*) 'particle move time = ', tmov
          write (*,*) 'sort time = ', tsort
+         write (*,*) 'collision time = ', tcoll
          write (*,*) 'diagnostic time = ', tdiag
          write (*,*) 'total loop time = ', tloop
          wt8 = 1.0d9/(dble(nloop)*np)
@@ -546,6 +586,7 @@
          write (*,*) 'Deposit Time (nsec/particle/step) = ', tdpost*wt8
          write (*,*) 'Sort Time (nsec/particle/step) = ',                 &
      &(tsort+tmov)*wt8
+         write (*,*) 'Collision Time (nsec/particle/step) = ', tcoll*wt8
       endif
       call PPEXIT()
 !
@@ -588,6 +629,7 @@
       integer, intent(in) :: nc, ic
       real, dimension(nc,nxe,nypmx), intent(in) :: f
       character(len=*), intent(in) :: rec, fbase, fpath
+      if (.not. field_dumps) return
       do ix = 1, nx
          do iy = 1, nyp
             sfield(ix,iy) = f(ic,ix,iy)
