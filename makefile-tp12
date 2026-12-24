@@ -107,7 +107,7 @@ OBJS = $(F77_OBJS) $(FFT_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o $(B)/up
 
 # electrostatic code upic-es (make -f makefile-tp12 upic-es)
 ES_OBJS = $(F77_OBJS) $(FFT_OBJS) $(F90_OBJS) $(OPENPMD_OBJS) $(B)/dtimer.o \
-          $(B)/modmpespush2.o $(B)/upic-es.o
+          $(B)/modmpespush2.o $(B)/modibcoll2.o $(B)/upic-es.o
 
 #########
 # Rules #
@@ -177,7 +177,7 @@ $(B)/modmpfieldpml2.o: $(B)/libmpfieldpml2_h.o $(B)/ompplib2.o $(B)/modmpfield2.
 $(B)/modadiabatic2.o:  $(B)/ompplib2.o
 $(B)/upic-emma.o:     $(F90_OBJS) $(OPENPMD_OBJS)
 $(B)/modmpespush2.o:  $(B)/modmpinit2.o
-$(B)/upic-es.o:       $(F90_OBJS) $(OPENPMD_OBJS) $(B)/modmpespush2.o
+$(B)/upic-es.o:       $(F90_OBJS) $(OPENPMD_OBJS) $(B)/modmpespush2.o $(B)/modibcoll2.o
 
 ##########
 # Extras #

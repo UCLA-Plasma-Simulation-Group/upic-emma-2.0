@@ -1,0 +1,72 @@
+#######################################################################
+##  upic-es EXAMPLE : INVERSE BREMSSTRAHLUNG, LANGDON DISTRIBUTION   ##
+#######################################################################
+# A uniform plasma with immobile ions (Z = 13) is heated by a laser in
+# the dipole approximation: a uniform field
+#     E_x = -e0 sin(omega0 t)        (#modes 0, #w0 0)
+# Electron-ion collisions turn the quiver motion into heat; for
+# Z v_osc^2/v_te^2 > 1 this is faster than electron-electron collisions
+# restore a Maxwellian, and f(v) becomes flat-topped,
+# exp(-(v/v_m)^m) with 2 < m < 5  (Langdon 1980, Matte et al. 1988).
+#
+#   T_e = 1 keV            v_te = sqrt(T/m) = 0.04424 c
+#   n_e = 1.0e21 cm^-3     omega_pe = 1.784e15 rad/s
+#   omega0 = 3 omega_pe    wavelength 0.352 um, n_e/n_c = 1/9
+#   a0 = v_osc/c = 0.02    (peak)  v_osc/v_te = 0.452, I = 4.4e15 W/cm^2
+#   Z v_osc^2/v_te^2 = 2.66 at t = 0; falls as 1/T_e
+#
+# Units of upic-es: length dx, time 1/omega_pe, velocity dx*omega_pe.
+# Here ptx = 1, so dx = lambda_De = 7.4 nm and velocities are in v_te(0).
+# Only lines of the form "#keyword value" are read.
+#
+#N_threads 2
+# A small box with many particles per cell: 2D particle noise acts like
+# extra e-e collisions (about 3 times the real ones at 64 per cell) and
+# would round off the flat top.
+#nx 32
+#ny 16
+#Delta_y 1.0
+# laser period / dt = 20.9
+#dt 0.1
+#t_end 5000.
+#
+#NpicX 32
+#NpicY 32
+#density_x 1.0
+#density_y 1.0
+#ptx 1.0
+#pty 1.0
+#ptz 1.0
+# px0 = -e0/omega0: pure quiver v_x = -v_osc cos(omega0 t).  With px0 = 0
+# the sudden start leaves a drift v_osc that collisions turn into heat.
+#px0 -0.4521
+#py0 0.0
+#pz0 0.0
+#counter_stream .false.
+#
+# immobile ions, charge state 13
+#moving_ions .false.
+#atomic_weight 27.0
+#atomic_number 13.0
+#ionization_state 13.
+#ax 0.0
+#ay 0.0
+#
+# laser: e0 = (a0 c/v_te)*(omega0/omega_pe) = 0.4521*3
+#e0 1.3563
+#modes 0
+#omega0 3.0
+#w0 0.0
+#
+# collisions
+#collisions .true.
+#Te_keV 1.0
+#omega_pe_MKS 1.784e15
+#coulomb_log 6.6
+#ncoll 1
+#
+# output: fields rarely, f(|v-<v>|) every Delta_t_fv in results/fv_ele.dat
+#Delta_t_diag 2500.
+#phase_space .false.
+#Delta_t_fv 10.
+#tile_density 1.5

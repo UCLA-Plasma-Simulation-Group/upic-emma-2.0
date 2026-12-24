@@ -172,6 +172,17 @@ module input
         !> \#t_rise: rise/fall time of a flat-topped laser envelope of total length
         !> \#FWHMt (0 = the sin^2 pulse).
         real, public             :: t_rise = 0.
+! binary collisions and f(v) diagnostic of upic-es (module modibcoll2)
+        !> \#collisions: binary Coulomb collisions (upic-es, immobile ions).
+        logical, public          :: collisions = .false.
+        !> \#omega_pe_MKS: omega_pe of the box-averaged density in rad/s.
+        real, public             :: omega_pe_MKS = 0.
+        !> \#coulomb_log: Coulomb logarithm (must be > 0 here).
+        real, public             :: coulomb_log = 0.
+        !> \#ncoll: steps between collisions.
+        integer, public          :: ncoll = 1
+        !> \#Delta_t_fv: interval of the f(|v-<v>|) output (0 = off).
+        real, public             :: Delta_t_fv = 0.
 ! test charge
         !> \#q_test, \#x1_test, \#x2_test: charge and position of a test charge (read but not used).
         real, public 			:: q_test,x1_test,x2_test
@@ -362,6 +373,16 @@ module input
 				ae_tol = get_real(str(istr+1:))
 			case ('#t_rise')
 				t_rise = get_real(str(istr+1:))
+			case ('#collisions')
+				collisions = get_logical(str(istr+1:))
+			case ('#omega_pe_MKS')
+				omega_pe_MKS = get_real(str(istr+1:))
+			case ('#coulomb_log')
+				coulomb_log = get_real(str(istr+1:))
+			case ('#ncoll')
+				ncoll = get_integer(str(istr+1:))
+			case ('#Delta_t_fv')
+				Delta_t_fv = get_real(str(istr+1:))
 
 ! Test charge (Jan. 2019):
 			case ('#q_test')

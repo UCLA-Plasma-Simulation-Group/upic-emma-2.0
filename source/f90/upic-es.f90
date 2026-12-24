@@ -48,6 +48,7 @@
       use diag, only: DIAG_PHASE_BIN, DIAG_PHASE_WRITE
       use input
       use modmpespush2
+      use modibcoll2
       use modadiabatic2
       use parallel_class
       use hdf5io_class
@@ -105,6 +106,10 @@
       class(parallel), pointer :: pp => null()
       type(hdf5file) :: file
       integer :: uen = 21, umo = 22
+! collisions and f(v) diagnostic
+      integer, parameter :: nbfv = 240
+      integer :: nfv = 0
+      double precision :: hfv(nbfv), mfv(8), vmfv
 !
       call dtimer(dtime,itime,-1)
       call read_input_deck()
@@ -271,6 +276,26 @@
       else
          allocate(qbg(nxe,nypmx))
       endif
+      if (collisions) then
+         if (movion .or. adiabatic_electrons .or. (Te_ae <= 0.) .or.      &
+     &(omega_pe_MKS <= 0.) .or. (coulomb_log <= 0.) .or. (vtx <= 0.)) then
+            if (kstrt==1) write (*,*) '#collisions needs immobile ions, ',&
+     &'#Te_keV, #omega_pe_MKS, #coulomb_log and #ptx > 0'
+            call PPABORT(); stop
+         endif
+         call ibc_init(omega_pe_MKS,Te_ae*510.99895,vtx,ionization_state, &
+     &coulomb_log,mxyp1,kstrt)
+      endif
+      if (Delta_t_fv > 0.) then
+         if (nvp > 1) then
+            if (kstrt==1) write (*,*) '#Delta_t_fv needs one MPI rank'
+            call PPABORT(); stop
+         endif
+         nfv = max(1,nint(Delta_t_fv/dt)); vmfv = 12.d0*vtx
+         open(23,file='results/fv_ele.dat',status='replace')
+         write (23,'(a)') '# per line: t, <vx>,<vy>,<vz>, <wx^2>,<wy^2>,'&
+     &//'<wz^2>, <w^4>, vmax, then counts of w=|v-<v>| in equal bins'
+      endif
       if (kstrt==1) then
          open(uen,file='results/es_energy.dat',status='replace')
          if (adiabatic_electrons) then
@@ -387,6 +412,16 @@
       if (.not. adiabatic_electrons)                                     &
      &call ompmove2(ppart,kpic,ncl,ihole,noff,nyp,tsort,tmov,kstrt,nvp,  &
      &nx,ny,mx,my,npbmx,nbmaxp,mx1,.true.,x,y,irc)
+      if (collisions .and. (mod(n,ncoll) == 0))                          &
+     &call ibc_collide(ppart,kpic,dt*ncoll,np/(dble(nx)*dble(ny)),        &
+     &delta(2),mx,my,mx1,noff,.true.,.true.)
+      if (nfv > 0) then
+         if (mod(n,nfv) == 0) then
+            call ibc_fv(ppart,kpic,hfv,nbfv,vmfv,mfv)
+            write (23,'(9es15.7,240f10.0)') n*dt, mfv(2:8), vmfv, hfv
+            flush(23)
+         endif
+      endif
       if (adiabatic_electrons) wke = wfree
       wki = 0.
       if (movion) then
