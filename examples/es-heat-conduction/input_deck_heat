@@ -1,0 +1,45 @@
+# upic-es EXAMPLE : ELECTRON HEAT CONDUCTION, k*mfp = 0.06
+#
+# OSHUN's sample-spitzer.py (1e23 cm^-3, 300 eV, Z = 1, fixed ions) in a
+# box about ten times shorter, T = 300 +- 30 eV.  Units of upic-es: dx = 1 is a
+# Debye length, time in 1/omega_pe.  5.3 M electrons, 4000 steps: about 50
+# minutes on one core.  Only lines "#keyword value" are read.
+#
+#N_threads 0
+#nx 10368
+#ny 8
+#Delta_y 1.0
+#dt 0.2
+#t_end 800.
+#NpicX 8
+#NpicY 8
+#density_x 1.0
+#density_y 1.0
+#temperature_x 1.0+0.1*sin(2.0*3.14159265358979*x1/10368.0)
+#ptx 1.0
+#pty 1.0
+#ptz 1.0
+#px0 0.0
+#py0 0.0
+#pz0 0.0
+#counter_stream .false.
+#moving_ions .false.
+#atomic_weight 1.0
+#atomic_number 1.0
+#ionization_state 1
+#collisions .true.
+#omega_pe_MKS 1.783986e16
+#Te_keV 0.3
+#coulomb_log 3.224
+#ncoll 2
+#ax 1.0
+#ay 1.0
+#e0 0.0
+#modes 1
+#omega0 1.0
+#w0 0.0
+#moments .true.
+#nmom 5
+#Delta_t_diag 20.
+#phase_space .false.
+#tile_density 1.5

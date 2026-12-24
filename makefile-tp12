@@ -204,7 +204,7 @@ test-fft: $(B)/libmpfft2.o $(B)/libmpfft2x.o $(B)/fftw2.o $(B)/mpplib2.o
 	  done; done; rm -f fft_*.bin
 
 # binary collision operator against analytic slowing, isotropization and
-# temperature equilibration rates (about 4 minutes on 2 cores)
+# temperature equilibration rates (about 6 minutes on 2 cores)
 test-coll: $(B)/modmpcoll2.o $(B)/dtimer.o
 	$(MPIFC) $(FFLAGS) $(MODFLAGS) -c source/test/test_collisions.f90 -o $(B)/test_collisions.o
 	$(MPIFC) $(FFLAGS) -o $(B)/test_collisions $(B)/test_collisions.o $(B)/modmpcoll2.o $(B)/dtimer.o

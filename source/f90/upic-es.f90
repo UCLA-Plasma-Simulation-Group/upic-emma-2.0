@@ -80,6 +80,10 @@
       complex :: ek, rk
       logical :: movion, store_cond
       character(len=8) :: cps
+! electron moments along x: sums, work array, samples, sum of the times
+      double precision, dimension(:,:), allocatable :: hmo, wmo
+      integer :: nsamp = 0
+      double precision :: tsamp = 0.d0
 ! binary collisions
       type(coll_species), dimension(2) :: csp
       real, dimension(2,2) :: clnl
@@ -261,7 +265,8 @@
       ierr = 0
       if (.not. adiabatic_electrons)                                     &
      &call es_distr(part,edges,npp,vtx,vty,vtz,px0,py0,pz0,npx,npy,nx, &
-     &ny,delta(1),delta(2),density_x,density_y,counter_stream,ierr)
+     &ny,delta(1),delta(2),density_x,density_y,counter_stream,ierr,        &
+     &temperature_x)
       if (ierr /= 0) then
          write (*,*) kstrt, 'electron load: part array too small, ierr = ',&
      &ierr
@@ -387,6 +392,29 @@
       call wmpfft2rn(fxyze,fxyt,noff,nyp,isign,mixup,sct,tfft,tfmov,nx, &
      &ny,kstrt,nvp,kyp,nterf,ierr)
       call wmpncguard2(fxyze,nyp,tguard,nx,kstrt,nvp)
+!
+! moments along x, averaged over the samples since the last output
+      if (moments .and. (.not. adiabatic_electrons)) then
+         if (.not. allocated(hmo)) then
+            allocate(hmo(nx,es_nmoments),wmo(nx,es_nmoments))
+            hmo = 0.d0
+         endif
+         if ((mod(ntime,max(1,nmom)) == 0) .or. store_cond) then
+            call dtimer(dtime,itime,-1)
+            call es_moments(hmo,ppart,kpic,nx,mx,mx1,delta(1))
+            nsamp = nsamp + 1; tsamp = tsamp + phtime
+            call dtimer(dtime,itime,1)
+            tdiag = tdiag + real(dtime)
+         endif
+         if (store_cond) then
+            hmo = hmo/nsamp
+            call PPDSUM(hmo,wmo,nx*es_nmoments)
+            write (cps,'(i8.8)') ntime
+            if (kstrt==1) call DIAG_PHASE_WRITE('results/moments_x_ele_'//&
+     &cps//'.bin',hmo,nx,es_nmoments,real(tsamp/nsamp),nx*delta(1),0.)
+            hmo = 0.d0; nsamp = 0; tsamp = 0.d0
+         endif
+      endif
 !
 ! output
       if (store_cond) then

@@ -172,6 +172,15 @@ module input
         !> \#t_rise: rise/fall time of a flat-topped laser envelope of total length
         !> \#FWHMt (0 = the sin^2 pulse).
         real, public             :: t_rise = 0.
+! transport in upic-es (CPU)
+        !> \#temperature_x: electron temperature of upic-es along x (variable x1), as
+        !> a factor on ptx**2, pty**2, ptz**2; empty (default) = uniform.
+        character(len=2048), public :: temperature_x = ''
+        !> \#moments: write velocity moments of the electrons along x (density,
+        !> temperature, heat flux) at every output, averaged since the last one.
+        logical, public          :: moments = .false.
+        !> \#nmom: number of steps between two samples of the moments.
+        integer, public          :: nmom = 10
 ! binary collisions (upic-emma and upic-es, CPU)
         !> \#collisions: binary Coulomb collisions between all particle species.
         logical, public          :: collisions = .false.
@@ -373,6 +382,12 @@ module input
 				ae_tol = get_real(str(istr+1:))
 			case ('#t_rise')
 				t_rise = get_real(str(istr+1:))
+			case ('#temperature_x')
+				temperature_x = adjustl(get_line(str(istr+1:)))
+			case ('#moments')
+				moments = get_logical(str(istr+1:))
+			case ('#nmom')
+				nmom = get_integer(str(istr+1:))
 			case ('#collisions')
 				collisions = get_logical(str(istr+1:))
 			case ('#omega_pe_MKS')

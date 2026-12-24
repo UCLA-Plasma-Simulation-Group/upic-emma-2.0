@@ -106,6 +106,9 @@ They use `nx`/`ny` (or `indx`/`indy`), `Delta_y`, `t_end`, `N_threads`,
 | `w0` | real | 1/e half-width of the driver in y, in dx; 0 = uniform |
 | `Ti_Te` | real | ion to electron temperature ratio (default 1) |
 | `adiabatic_electrons` | logical | Boltzmann electrons with T<sub>e</sub> = ptx², kinetic ions; see @ref example_es_ion_acoustic |
+| `temperature_x` | expression | CPU: electron temperature along x (variable `x1`), a factor on `ptx`², `pty`², `ptz`²; blank = uniform |
+| `moments` | logical | CPU: write electron moments along x (sums of 1, v<sub>x</sub>, v<sub>y</sub>, v<sub>z</sub>, v<sub>x</sub>², v², v<sub>x</sub>v<sub>y</sub>, v<sub>x</sub>v<sub>z</sub>, v<sub>x</sub>v²; averaged since the last output) to `results/moments_x_ele_<iteration>.bin`; see @ref example_es_heat |
+| `nmom` | integer | steps between two samples of the moments (default 10) |
 | `counter_stream` | logical | half of the electrons drift with +(px0, py0, pz0), half with the opposite drift |
 
 In upic-es, lengths are in cells along x (dx = 1, and `Delta_x` is not read),

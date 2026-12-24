@@ -19,7 +19,8 @@
       use libprofile_h
       implicit none
       private
-      public :: es_distr, mpespushf2, es_driver_add, es_mode
+      public :: es_distr, mpespushf2, es_driver_add, es_mode, es_moments
+      integer, parameter, public :: es_nmoments = 9
 !
       contains
 !
@@ -49,8 +50,11 @@
       !> @param[in] densx,densy density expressions in x1 and x2
       !> @param[in] cstream counter-streaming drift (see details)
       !> @param[out] ierr number of particles that did not fit in part
+      !> @param[in] tempx optional expression in x1: the thermal velocities are
+      !>        multiplied by sqrt(tempx(x)) (none if blank)
       subroutine es_distr(part,edges,npp,vtx,vty,vtz,vdx,vdy,vdz,npx,npy,&
-     &nx,ny,dx,dy,densx,densy,cstream,ierr)
+     &nx,ny,dx,dy,densx,densy,cstream,ierr,tempx)
+      use m_rvm
       real, dimension(:,:), intent(inout) :: part
       real, dimension(:), intent(in) :: edges
       integer, intent(inout) :: npp
@@ -59,7 +63,10 @@
       character(len=*), intent(in) :: densx, densy
       logical, intent(in) :: cstream
       integer, intent(out) :: ierr
+      character(len=*), intent(in), optional :: tempx
 ! local data
+      type(t_parser) :: tprs
+      real, dimension(:), allocatable :: tfx
       integer :: j, k, nps, npt, npmax
       real :: xt, yt, vxt, vyt, vzt, sg
       double precision, dimension(:), allocatable :: xpd, ypd
@@ -71,13 +78,23 @@
       allocate(xpd(npx),ypd(npy),flip(npmax))
       call getdensity1d(densx,'x1',0.0d0,dble(dx),nx,npx,32,xpd)
       call getdensity1d(densy,'x2',0.0d0,dble(dy),ny,npy,32,ypd)
+      allocate(tfx(npx))
+      tfx = 1.
+      if (present(tempx)) then
+         if (len_trim(tempx) > 0) then
+            call setup(tprs,tempx,(/'x1'/),j)
+            do j = 1, npx
+               tfx(j) = sqrt(max(0.,real(eval(tprs,(/xpd(j)/)))))
+            enddo
+         endif
+      endif
       do k = 1, npy
          yt = real(ypd(k))
          do j = 1, npx
             xt = real(xpd(j))
-            vxt = vtx*ranorm()
-            vyt = vty*ranorm()
-            vzt = vtz*ranorm()
+            vxt = tfx(j)*vtx*ranorm()
+            vyt = tfx(j)*vty*ranorm()
+            vzt = tfx(j)*vtz*ranorm()
             if ((yt >= edges(1)) .and. (yt < edges(2))) then
                npt = npp + 1
                if (npt <= npmax) then
@@ -315,5 +332,41 @@
       j = m - kxp*(kstrt - 1) + 1
       if ((m > 0) .and. (j >= 1) .and. (j <= kxp)) es_mode = f(1,j)
       end function es_mode
+!
+!-----------------------------------------------------------------------
+      !> @brief Adds the velocity moments of the particles to h, by cell in x
+      !> (summed over y).
+      !> @details h(i,1:9) += sums of 1, vx, vy, vz, vx**2, v**2, vx*vy, vx*vz,
+      !> vx*v**2.  The heat flux in the rest frame of the cell is
+      !> q = 0.5*n*(<vx v^2> - <vx><v^2> - 2<v>.<vx v> + 2<vx><v>^2).
+      subroutine es_moments(h,ppart,kpic,nx,mx,mx1,dx)
+      double precision, dimension(:,:), intent(inout) :: h
+      real, dimension(:,:,:), intent(in) :: ppart
+      integer, dimension(:), intent(in) :: kpic
+      integer, intent(in) :: nx, mx, mx1
+      real, intent(in) :: dx
+      integer :: j, k, i, i0, n
+      real :: vx, vy, vz, v2
+      double precision, dimension(es_nmoments,mx) :: s
+!$OMP PARALLEL DO PRIVATE(j,k,i,i0,n,vx,vy,vz,v2,s)
+      do k = 1, size(kpic)
+         i0 = mx*mod(k-1,mx1)
+         n = min(mx,nx-i0)
+         s = 0.d0
+         do j = 1, kpic(k)
+            i = max(1,min(n,int(ppart(1,j,k)/dx) - i0 + 1))
+            vx = ppart(3,j,k); vy = ppart(4,j,k); vz = ppart(5,j,k)
+            v2 = vx*vx + vy*vy + vz*vz
+            s(:,i) = s(:,i) + (/ 1., vx, vy, vz, vx*vx, v2, vx*vy, vx*vz,&
+     &vx*v2 /)
+         enddo
+!$OMP CRITICAL
+         do i = 1, n
+            h(i0+i,:) = h(i0+i,:) + s(:,i)
+         enddo
+!$OMP END CRITICAL
+      enddo
+!$OMP END PARALLEL DO
+      end subroutine
 !
       end module modmpespush2

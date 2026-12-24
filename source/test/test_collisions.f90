@@ -79,6 +79,8 @@
       enddo
       m = mom(pa,ka)
       call check('relativistic beam, mobile ions',m(1)/2.,exp(-0.5),0.02)
+! 4b. relativistic electron beam on cold electrons: dE/dt = n c/beta
+      call eloss(1.); call eloss(20.)
 ! 5. isotropization of electrons, dTx/dt of NRL, for 1000 and for 4
 ! randomly placed particles per cell, and with the relativistic kernel
       do i = 1, 4
@@ -250,6 +252,25 @@
       mom = mom/sum(kp)
       end function
 !
+      subroutine eloss(u)
+      real, intent(in) :: u
+      real :: beta, dt, de
+      integer :: is
+      call coll_init(omega,1.,.true.); c = lnl/(4.*pi*coll_nl3)
+      a = coll_species(z=-1,m=1.,w=1./200.,vt=0.)
+      beta = u/sqrt(1.+u*u); dt = 1.e-5/c; de = 0.
+      call load(pa,ka,200.,.false.); call load(pb,kb,200.,.false.)
+      do is = 1, 100
+         pa(3:5,:,:) = 0.; pa(3,:,:) = u; pb(3:5,:,:) = 0.
+         call mpcoll2_unlike(pa,ka,a,pb,kb,a,lnl,dt,(/is,1/),0,ny,nx,mx, &
+     &my,mx1,delta,tcoll)
+         n = mom(pb,kb)
+         de = de + (n(7) - 1.)/100.
+      enddo
+      call check('relativistic beam on electrons, energy loss',          &
+     &de/(dt*c/beta),1.,0.02)
+      end subroutine
+!
       subroutine aniso(ic,c)
       integer, intent(in) :: ic
       real, intent(in) :: c
@@ -258,7 +279,7 @@
       integer :: is, ir, nrep
       real :: pp(3)
       ppc = 1000.; nrep = 6
-      if (ic == 2) then; ppc = 4.; nrep = 500; endif
+      if (ic == 2) then; ppc = 4.; nrep = 1500; endif
       if (ic == 3) then; ppc = 5.; nrep = 400; endif
       txt = 'isotropization rate, 1000 per cell'
       if (ic==2) txt = 'isotropization rate, 4 per cell at random'
