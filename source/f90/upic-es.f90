@@ -375,7 +375,8 @@
 ! electron density, in n0, that the immobile ions neutralize
             if (collisions) then
                allocate(qbn(nxe,nypmx))
-               qbn = qbg*affp/volume
+! the deposit is per unit area: density = charge density*affp
+               qbn = qbg*affp
                call wmpcguard2(qbn,nyp,tguard,nx,kstrt,nvp)
             endif
          endif
