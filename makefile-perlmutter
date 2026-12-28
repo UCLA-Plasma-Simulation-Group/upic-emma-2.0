@@ -1,66 +1,81 @@
 #####################################################################
 ##                                                                 ##
 ##     Makefile for the GPU version of UPIC-EMMA on Perlmutter     ##
-##     (NERSC, 4 x NVIDIA A100 per GPU node)                       ##
+##     (NERSC, 4 x NVIDIA A100 per GPU node, Slurm)                ##
 ##                                                                 ##
 #####################################################################
 #
-# Environment (GNU compilers + CUDA):
+# Modules, for building and running:
 #
-#    module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel cray-fftw
+#    source examples/perlmutter/env.sh
 #
-# craype-accel-nvidia80 (GPU-aware MPI) is not needed: data that crosses
-# MPI processes is staged through host memory.
+# Build on a login node, from the top of the repository:
 #
-# Build the openPMD writers once, then the code:
+#    make -f makefile-perlmutter check      compilers and libraries found
+#    make -f makefile-perlmutter -j 8       upic-emma-gpu and upic-es-gpu
+#    make -f makefile-perlmutter test_coll test_heat test_gpu     kernel tests
 #
-#    make -f makefile-perlmutter openpmd
-#    make -f makefile-perlmutter
+# Run: examples/perlmutter/README.md (collision test cases) or
+# examples/perlmutter-job.sh (any deck).  Inside a job or salloc:
 #
-# Run with one MPI process per GPU (see examples/perlmutter-job.sh):
+#    make -f makefile-perlmutter test-coll test-heat test-cuda
 #
-#    srun -N 1 -n 4 --gpus-per-task=1 ./upic-emma-gpu
-#
-# Kernel tests on a GPU node (interactive: salloc -C gpu -q interactive
-# -N 1 -t 30 -A <project>_g):
-#
-#    make -f makefile-perlmutter test-cuda
-#
-# Everything else (sources, dependencies, targets) is in makefile-gpu.
+# PRECISION=single gives a single precision build (delete the programs
+# first: they have the same names).  Everything else is in makefile-gpu.
+# MPI data goes through host memory: GPU-aware MPI is not needed.
+
+default : upic-emma-gpu upic-es-gpu
 
 include makefile-gpu
-# host FFT: FFTW from the cray-fftw module (module load cray-fftw), whose
-# compiler wrappers add its paths; FFTW_DIR, which the module may set to
-# its lib directory, is not used here
-FFTW_DIR =
 
-# Cray compiler wrappers: MPI and HDF5 (cray-hdf5-parallel) flags are
-# added by the wrappers
+# Cray wrappers: MPI, parallel HDF5 and FFTW flags come from the modules
 MPIFC = ftn -fopenmp
 MPICC = cc -fopenmp
 CC = cc
 HDF_LIBPATH =
+FFTW_DIR =
 
-# A100
+# A100; CUDA from the nvcc in PATH (CUDA 13 accepts GCC up to 15)
 GPUARCH = sm_80
-# CUDA from the cudatoolkit module.  nvcc uses the g++ of PrgEnv-gnu;
-# if that gcc is too new for the loaded CUDA, load an older gcc module or
-# set NVCC_CCBIN to a supported g++.
-CUDA_PATH = $(CUDA_HOME)
 NVCC_CCBIN =
-CUDALIBS = -L$(CUDA_HOME)/lib64 -Wl,-rpath,$(CUDA_HOME)/lib64 \
+CUDA_PATH = $(shell dirname $$(dirname $$(command -v nvcc)))
+CUDALIBS = -L$(CUDA_PATH)/lib64 -Wl,-rpath,$(CUDA_PATH)/lib64 \
            -lcufft -lcudart -lstdc++
 
-# openPMD/HDF5 writers (UCLA-Plasma-Simulation-Group/
-# Fortran-OpenPMD-File-Writers), cloned next to this repository
-OPENPMD_PATH = ../Fortran-OpenPMD-File-Writers/
+# openPMD/HDF5 writer: ../Fortran-OpenPMD-File-Writers if it is there, or
+# a clone in external/; compiled into the object directory
+OPENPMD_URL ?= https://github.com/UCLA-Plasma-Simulation-Group/Fortran-OpenPMD-File-Writers.git
+OPENPMD_SRC ?= $(patsubst %/,%,$(dir $(firstword \
+                 $(wildcard ../Fortran-OpenPMD-File-Writers/hdf5io_class.f) \
+                 external/Fortran-OpenPMD-File-Writers/hdf5io_class.f)))
+OPENPMD_PATH = $(OBJ_DIR)
+OPENPMD_MODS = $(OBJ_DIR)parallel_class.o $(OBJ_DIR)hdf5io_class.o
+PMDFLAGS = -O2 -ffree-form
 
-openpmd :
-	cd $(OPENPMD_PATH) && \
-	ftn -fopenmp -O3 -ffree-form -c parallel_class.f -o parallel_class.o && \
-	ftn -fopenmp -O3 -ffree-form -c hdf5io_class.f -o hdf5io_class.o
+$(OPENPMD_SRC)/hdf5io_class.f :
+	mkdir -p external
+	git clone --depth 1 $(OPENPMD_URL) external/Fortran-OpenPMD-File-Writers
+$(OPENPMD_SRC)/parallel_class.f : $(OPENPMD_SRC)/hdf5io_class.f
+$(OBJ_DIR)parallel_class.o : $(OPENPMD_SRC)/parallel_class.f | $(OBJ_DIR)
+	$(MPIFC) $(PMDFLAGS) -J$(OBJ_DIR) $(FINC) -c $< -o $@
+$(OBJ_DIR)hdf5io_class.o : $(OPENPMD_SRC)/hdf5io_class.f $(OBJ_DIR)parallel_class.o | $(OBJ_DIR)
+	$(MPIFC) $(PMDFLAGS) -J$(OBJ_DIR) $(FINC) -c $< -o $@
+$(F90OBJS) $(HFOBJS) $(OBJ_DIR)test_gpu_heat.o $(OBJ_DIR)upic-emma-gpu.o $(OBJ_DIR)upic-es-gpu.o : | $(OPENPMD_MODS)
+upic-emma-gpu upic-es-gpu test_heat : | $(OPENPMD_MODS)
 
-# GPU tests: one MPI process per GPU
-GPURUN = srun --gpus-per-task=1 -n
+# launchers of the tests (inside a job): one MPI process per GPU
+GPURUN = srun --gpus-per-task=1 --cpu-bind=cores -n
+COLLRUN = srun -N 1 -n 1 --gpus-per-task=1
 
-.PHONY : openpmd
+check :
+	@$(MPIFC) --version | head -1; cc --version | head -1; g++ --version | head -1
+	@nvcc --version | tail -2; echo "CUDA_PATH = $(CUDA_PATH)"
+	@ls $(CUDA_PATH)/lib64/libcufft.so $(CUDA_PATH)/lib64/libcudart.so
+	@echo "HDF5: $${HDF5_DIR:-$${CRAY_HDF5_PARALLEL_DIR:-NOT FOUND (module load cray-hdf5-parallel)}}"
+	@echo "FFTW: $${FFTW_ROOT:-$${FFTW_DIR:-NOT FOUND (module load cray-fftw)}}"
+	@echo "openPMD writer: $(OPENPMD_SRC)"
+
+# the writer is built automatically; kept for old instructions
+openpmd : $(OPENPMD_MODS)
+
+.PHONY : default check openpmd

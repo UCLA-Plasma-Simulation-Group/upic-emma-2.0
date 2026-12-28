@@ -45,12 +45,13 @@ Checked: all 108 kernel tests pass in single precision; the largest difference f
 ## Perlmutter (NERSC)
 
 ```
-module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel
-make -f makefile-perlmutter openpmd      # once: builds ../Fortran-OpenPMD-File-Writers with ftn
-make -f makefile-perlmutter              # -> upic-emma-gpu (A100, sm_80)
-make -f makefile-perlmutter test-cuda    # on a GPU node (salloc -C gpu -q interactive -N 1 -A <project>_g)
+source examples/perlmutter/env.sh
+make -f makefile-perlmutter -j 8         # -> upic-emma-gpu, upic-es-gpu (A100, sm_80)
+make -f makefile-perlmutter test-cuda    # on a GPU node (salloc -C gpu -q interactive -N 1 -t 30 -A <project>)
 sbatch examples/perlmutter-job.sh        # one MPI process per GPU, 4 per node
 ```
+
+Collision test cases (Spitzer, Langdon, laser absorption): `examples/perlmutter/README.md`.
 
 ## Kokkos
 

@@ -14,6 +14,7 @@
 #SBATCH -J upic-emma-gpu
 
 module load PrgEnv-gnu cudatoolkit cray-hdf5-parallel cray-fftw
+export MPICH_GPU_SUPPORT_ENABLED=0      # MPI data goes through host memory
 
 EXE=${UPIC_EMMA_GPU:-$HOME/upic-emma-2.0/upic-emma-gpu}
 mkdir -p results EMF e-CURRENT i-CURRENT

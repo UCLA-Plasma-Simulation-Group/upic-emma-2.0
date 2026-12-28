@@ -47,7 +47,7 @@ def smooth(n, m=32):
         n += m
 a0 = a.a0 or (.004 if las else .02)
 if rows % 16: sys.exit("--rows must be a multiple of 16 (tile size)")
-py = int(math.isqrt(ppc))
+py = int(math.sqrt(ppc) + 1.e-9)
 while ppc % py: py -= 1
 px, ny = ppc//py, rows*a.gpus
 wp = 5.6414602e4*math.sqrt(a.ne)                       # rad/s, in the plasma
