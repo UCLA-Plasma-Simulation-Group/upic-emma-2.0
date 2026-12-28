@@ -265,7 +265,8 @@ __global__ void gpucollsame2l(real_t ppart[], int idx[], const int cst[],
       int *ix = &idx[m+(long)nppmx*k];
       rng_t r = {k0,k1,(uint32_t) k,(uint32_t) l,0};
       uint32_t c[4];
-      real_t w = cs*(real_t) n, a[3], b[3];
+/* a particle has n-1 partners in its cell                               */
+      real_t w = cs*(real_t) (n-1), a[3], b[3];
       cell_shuffle(ix,n,&r);
       i = 0;
       if (n & 1) {
