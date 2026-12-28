@@ -14,7 +14,7 @@ different physics: the same answer must come out on 1 node and on 100.
     source examples/polaris/env.sh
     make -f makefile-polaris check
     make -f makefile-polaris -j 8
-    make -f makefile-polaris test_coll test_gpu
+    make -f makefile-polaris test_coll test_heat test_gpu
 
     S=/path/to/upic-emma-2.0/examples/polaris/submit.sh     # run it from a folder on /eagle
     $S PROJECT test                        # 1 node: kernel tests and timing of the three cases
@@ -51,6 +51,23 @@ Each job ends by packing the deck, logs and small result files into `RUN_FOLDER.
     module load conda; conda activate base
     python3 examples/polaris/check_run.py run_spitzer_16n.tar.gz
     python3 examples/polaris/check_run.py run_laser_1n.tar.gz run_laser_1n_2.tar.gz   # second: no collisions
+
+## Heat flux on the grid
+
+    $H spitzer --ppc 32 --dT 0.2 --heat-flux 1000
+
+adds `#heat_flux`: q1, q2, q3 and T of every species on the full grid, every 1000/omega_pe, averaged
+over samples taken every 10 steps (`#nmom`), in `e-CURRENT/` (and `i-CURRENT/` with mobile ions). All
+three cases can use it, also `laser` (relativistic). One output of the 8-GPU Spitzer case is about
+130 MB; these files are not packed by `collect.sh`. The Spitzer check does not need them: it uses
+`moments_x.bin`, which sums over y first. On the grid, with N particles behind a value, T is low by
+1/N and q by 3/N (N: about the number of particles per cell; averaging over y afterwards does not remove this).
+
+    import h5py                                                       # module load conda
+    f = h5py.File('e-CURRENT/currents00005000.h5')
+    q1 = f['data/00005000/fields/q1'][()]                             # [y, x]
+
+`make -f makefile-polaris test-heat` compares the GPU kernel with the CPU routine (inside a job).
 
 ## Noise
 

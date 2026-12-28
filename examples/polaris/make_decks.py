@@ -26,6 +26,8 @@ p.add_argument("--omega0", type=float, default=3., help="omega0/omega_pe")
 p.add_argument("--a0", type=float, default=0., help="langdon 0.02, laser 0.004")
 p.add_argument("--tend", type=float, default=0.)
 p.add_argument("--no-collisions", action="store_true")
+p.add_argument("--heat-flux", type=float, default=0., metavar="DT",
+               help="write q1, q2, q3, T on the grid every DT/omega_pe (*-CURRENT/, large files)")
 p.add_argument("--mobile", action="store_true", help="langdon: mobile ions")
 p.add_argument("--bench", type=int, default=0, metavar="STEPS")
 a = p.parse_args()
@@ -115,4 +117,7 @@ units of the deck: c/omega_p and 1/omega_p of the BOX-AVERAGED density, omega_p 
 for n, v in (("N_threads", 1), ("relativistic", ".true."), ("plasma", ".true."), ("den_me", 1.), ("atomic_weight", a.A),
              ("atomic_number", a.Z), ("ionization_state", a.Z), ("collisions", ".false." if a.no_collisions else ".true."),
              ("coulomb_log", a.lnL), ("fast_load", ".true."), ("field_dumps", ".false."), ("lineouts", ".true."), ("ncoll", 1), ("phase_space", ".false."), ("tile_density", 1.5)): k(n, v)
+if a.heat_flux > 0. and not a.bench:
+    L = [s for s in L if not s.startswith("#Delta_t_diag ")]
+    k("Delta_t_diag", X(a.heat_flux) if las else a.heat_flux); k("heat_flux", ".true."); k("nmom", 10)
 print("\n".join("# " + s for s in head.splitlines()) + "\n# written by make_decks.py " + " ".join(sys.argv[1:]) + "\n#\n" + "\n".join(L))

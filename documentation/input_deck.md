@@ -112,6 +112,22 @@ In upic-es, lengths are in cells along x (dx = 1, and `Delta_x` is not read),
 `Delta_y` is dy/dx, time is in 1/ω<sub>pe</sub> and velocities are in dx ω<sub>pe</sub>
 (`ptx` = λ<sub>De</sub>/dx).
 
+## Heat flux and temperature
+
+On this branch for `upic-es-gpu` and `upic-emma-gpu` (CUDA; the Kokkos codes stop with a message,
+the CPU codes ignore it).  Definition, units and files are those of the CPU codes on the branch
+`collisions`: both use module modmpheat2.
+
+| Keyword | Type | Meaning |
+|---|---|---|
+| `heat_flux` | logical | write the heat flux `q1`, `q2`, `q3` and the temperature `T` of every particle species on the grid, at every output, to `e-CURRENT/` and `i-CURRENT/`, also with `field_dumps .false.`.  Default `.false.` |
+| `nmom` | integer | sample every `nmom` steps (default 10) and average the moments since the last output |
+
+In the frame of the local mean flow (no net particle flux), q = Σ(E − mc²)v and T = P/n; without
+relativity this is q = ½ n m ⟨w w²⟩ and T = m⟨w²⟩/3, w = v − ⟨v⟩.  Units: q in n₀ m<sub>e</sub>u³
+and T in m<sub>e</sub>u², with n₀ the box-averaged electron density and u = c for `units EM`,
+dx ω<sub>pe</sub> in upic-es.  With N particles behind a grid value T is low by about 1/N and q by 3/N.
+
 ## Adiabatic electrons
 
 See @ref example_ae (`examples/adiabatic-electrons/README.md`).

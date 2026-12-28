@@ -184,6 +184,12 @@ module input
         integer, public          :: ncoll = 1
         !> \#Delta_t_fv: interval of the f(|v-<v>|) output (0 = off).
         real, public             :: Delta_t_fv = 0.
+        !> \#heat_flux: write the heat flux q1, q2, q3 and the temperature T of
+        !> every particle species on the grid at every output, averaged since the
+        !> last one (on this branch: upic-es-gpu and upic-emma-gpu, CUDA).
+        logical, public          :: heat_flux = .false.
+        !> \#nmom: number of steps between two samples of \#heat_flux.
+        integer, public          :: nmom = 10
 ! large runs
         !> \#temperature_x: electron temperature profile of upic-es, an
         !> expression in x1 relative to \#ptx**2 (default: uniform).
@@ -403,6 +409,10 @@ module input
 				temperature_x = get_line(str(istr+1:))
 			case ('#fast_load')
 				fast_load = get_logical(str(istr+1:))
+			case ('#heat_flux')
+				heat_flux = get_logical(str(istr+1:))
+			case ('#nmom')
+				nmom = get_integer(str(istr+1:))
 			case ('#Delta_t_mom')
 				Delta_t_mom = get_real(str(istr+1:))
 			case ('#mom_nx')

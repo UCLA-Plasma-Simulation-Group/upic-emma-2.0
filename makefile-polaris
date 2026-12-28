@@ -14,7 +14,8 @@
 #
 #    make -f makefile-polaris check      compilers and libraries found
 #    make -f makefile-polaris -j 8       upic-emma-gpu and upic-es-gpu
-#    make -f makefile-polaris test_coll test_gpu      kernel tests
+#    make -f makefile-polaris test_coll test_heat test_gpu      kernel tests
+#    make -f makefile-polaris test-coll test-heat      run them, inside a job
 #
 # Run (jobs, large cases): see examples/polaris/README.md
 #
@@ -59,8 +60,8 @@ $(OBJ_DIR)parallel_class.o : $(OPENPMD_SRC)/parallel_class.f | $(OBJ_DIR)
 	$(MPIFC) $(PMDFLAGS) -J$(OBJ_DIR) $(FINC) -c $< -o $@
 $(OBJ_DIR)hdf5io_class.o : $(OPENPMD_SRC)/hdf5io_class.f $(OBJ_DIR)parallel_class.o | $(OBJ_DIR)
 	$(MPIFC) $(PMDFLAGS) -J$(OBJ_DIR) $(FINC) -c $< -o $@
-$(F90OBJS) $(OBJ_DIR)upic-emma-gpu.o $(OBJ_DIR)upic-es-gpu.o : | $(OPENPMD_MODS)
-upic-emma-gpu upic-es-gpu : | $(OPENPMD_MODS)
+$(F90OBJS) $(HFOBJS) $(OBJ_DIR)test_gpu_heat.o $(OBJ_DIR)upic-emma-gpu.o $(OBJ_DIR)upic-es-gpu.o : | $(OPENPMD_MODS)
+upic-emma-gpu upic-es-gpu test_heat : | $(OPENPMD_MODS)
 
 # launchers of the tests (inside a job)
 GPURUN = mpiexec --ppn 4 --depth=8 --cpu-bind depth -n

@@ -278,6 +278,8 @@
       else
          allocate(qbg(nxe,nypmx))
       endif
+      if (heat_flux .and. (kstrt==1)) write (*,*) '#heat_flux on ', &
+     &'this branch is only in the GPU codes: ignored'
       if (collisions) then
          if (movion .or. adiabatic_electrons .or. (Te_ae <= 0.) .or.      &
      &(omega_pe_MKS <= 0.) .or. (coulomb_log <= 0.) .or. (vtx <= 0.)) then

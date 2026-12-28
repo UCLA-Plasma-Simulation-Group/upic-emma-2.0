@@ -28,3 +28,7 @@ upic-es-kokkos
 examples/es-*/run*/
 examples/adiabatic-electrons/run*/
 examples/filamentation/run*/
+test_coll
+test_coll_emu
+test_heat
+test_heat_emu

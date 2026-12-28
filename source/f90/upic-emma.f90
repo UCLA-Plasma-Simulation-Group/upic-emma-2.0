@@ -490,6 +490,8 @@
          call PPEXIT()
          stop
       endif
+      if (heat_flux .and. (kstrt==1)) write (*,*) '#heat_flux on ', &
+     &'this branch is only in the GPU codes: ignored'
       if (collisions .or. (Delta_t_fv > 0.)) then
          if (kstrt==1) write (*,*) '#collisions and #Delta_t_fv are not ',&
      &'in this CPU code: use upic-emma-gpu, or upic-es'

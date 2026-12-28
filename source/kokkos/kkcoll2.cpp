@@ -19,3 +19,8 @@ extern "C" void cgpucollfix2l() { no_coll(); }
 extern "C" void cgpufvmom() { no_coll(); }
 extern "C" void cgpufvhist() { no_coll(); }
 extern "C" void cgpumomx() { no_coll(); }
+
+/* source/cuda/gpuheat2.cu (#heat_flux) is not translated either          */
+extern "C" int cgpuheat_available() { return 0; }
+extern "C" void cgpuhfdep2l() { no_coll(); }
+extern "C" void cgpuhfget() { no_coll(); }

@@ -55,6 +55,7 @@
       use gpplib2
       use gpufield2_c
       use gpucoll2_c
+      use gpuheat2_c
       use gpuadiabatic2
       use parallel_class
       use hdf5io_class
@@ -120,6 +121,8 @@
       type(c_ptr) :: g_ffc, g_kx, g_ky
       complex, dimension(1) :: cbuf
       integer(c_long) :: off
+! heat flux and temperature on the grid
+      type(gpu_hf) :: hfe, hfi
 ! collisions and f(v) diagnostic
       integer :: nfv = 0, nmo = 0
       real :: tcoll = 0.
@@ -361,6 +364,11 @@
          call GPU_MOM_WRITE(g_ppart,g_kpic,0.d0,mom_nx,idimp,nppmx0,nx,mx,&
      &mx1,mxyp1,delta(1),kstrt)
       endif
+      if (heat_flux) then
+         if (.not. adiabatic_electrons) call GPU_HF_INIT(hfe,nxe,nypmx,  &
+     &kstrt)
+         if (movion) call GPU_HF_INIT(hfi,nxe,nypmx,kstrt)
+      endif
       call dalloc(g_qe,nbr(nxe*nypmx))
       call dalloc(g_qtot,nbr(nxe*nypmx))
       call dalloc(g_fxyze,nbr(ndim*nxe*nypmx))
@@ -462,6 +470,15 @@
      &kstrt,nvp,tfft)
       call GPU_WNCGUARD2(g_fxyze,nyp,nx,ndim,nxe,kstrt,nvp,tguard)
 !
+! heat flux: a sample every nmom steps and at the output
+      if (heat_flux .and. ((mod(ntime,max(1,nmom)) == 0) .or.            &
+     &    store_cond)) then
+         call GPU_HF_SAMPLE(hfe,g_ppart,g_kpic,noff,idimp,nppmx0,mx,my,  &
+     &mx1,mxyp1,delta,0.,tdiag)
+         call GPU_HF_SAMPLE(hfi,g_pparti,g_kpici,noff,idimp,nppmx0i,mx,  &
+     &my,mx1,mxyp1,delta,0.,tdiag)
+      endif
+!
 ! output
       if (store_cond) then
          call dtimer(dtime,itime,-1)
@@ -479,6 +496,13 @@
          if (movion) then
             call gpu_copyout(qi,g_qi,nbr(nxe*nypmx))
             call wfield1(qi,'rho','currents','i-CURRENT/')
+         endif
+         if (heat_flux) then
+            call GPU_HF_WRITE(hfe,affp/volume,1.,0.,pp,ntime,            &
+     &'e-CURRENT/',noff,nyp,nx,ny,delta,kstrt,nvp,tdiag)
+            call GPU_HF_WRITE(hfi,affp/(volume*ionization_state),        &
+     &mi_real,0.,pp,ntime,'i-CURRENT/',noff,nyp,nx,ny,delta,kstrt,nvp,   &
+     &tdiag)
          endif
          if (phase_space .and. adiabatic_electrons) then
             call ion_phase()

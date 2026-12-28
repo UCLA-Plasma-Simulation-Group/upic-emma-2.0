@@ -128,8 +128,11 @@ F90SRC = upic-params mpplib2 mppmod2 omplib libmpinit2_h libmpbpush2_h \
          modmpfieldpml2 diag antenna input gpulib2_c gpplib2 gpufield2_c \
          gpupml2 gpuadiabatic2 gpucoll2_c
 F90OBJS = $(addprefix $(OBJ_DIR),$(addsuffix .o,$(F90SRC)))
+# heat flux: apart from F90SRC because it needs the openPMD writer, which
+# test_gpu does not link
+HFOBJS = $(OBJ_DIR)modmpheat2.o $(OBJ_DIR)gpuheat2_c.o
 
-CUSRC = gpulib2 gpupush2 gpufft2 gpufield2 gpupml2 gpuae2 gpucoll2
+CUSRC = gpulib2 gpupush2 gpufft2 gpufield2 gpupml2 gpuae2 gpucoll2 gpuheat2
 # CUDA objects are named *_cu.o: gpupml2.cu and gpupml2.f90 would
 # otherwise both give gpupml2.o
 CUOBJS = $(addprefix $(OBJ_DIR),$(addsuffix _cu.o,$(CUSRC)))
@@ -141,13 +144,13 @@ CUHDRS = $(SRC_PATH_CU)gpu_compat.h
 #####################
 all : upic-emma-gpu
 
-upic-emma-gpu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(CUOBJS) $(OBJ_DIR)dtimer.o
+upic-emma-gpu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(HFOBJS) $(F77OBJS) $(CUOBJS) $(OBJ_DIR)dtimer.o
 	$(MPIFC) $(OPTSF90) -o upic-emma-gpu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(CUDALIBS) $(HOSTFFTLIB)
 
 emu : upic-emma-gpu-emu
 
 # electrostatic code: upic-es-gpu (CUDA) and upic-es-gpu-emu (CPU emulation)
-ESOBJS = $(OBJ_DIR)upic-es-gpu.o $(OBJ_DIR)modmpespush2.o $(F90OBJS) $(F77OBJS) $(OBJ_DIR)dtimer.o
+ESOBJS = $(OBJ_DIR)upic-es-gpu.o $(OBJ_DIR)modmpespush2.o $(F90OBJS) $(HFOBJS) $(F77OBJS) $(OBJ_DIR)dtimer.o
 
 upic-es-gpu : $(ESOBJS) $(CUOBJS)
 	$(MPIFC) $(OPTSF90) -o upic-es-gpu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(CUDALIBS) $(HOSTFFTLIB)
@@ -157,7 +160,7 @@ es-emu : upic-es-gpu-emu
 upic-es-gpu-emu : $(ESOBJS) $(EMUOBJS)
 	$(MPIFC) $(OPTSF90) -o upic-es-gpu-emu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(EMULIBS)
 
-upic-emma-gpu-emu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(F77OBJS) $(EMUOBJS) $(OBJ_DIR)dtimer.o
+upic-emma-gpu-emu : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(HFOBJS) $(F77OBJS) $(EMUOBJS) $(OBJ_DIR)dtimer.o
 	$(MPIFC) $(OPTSF90) -o upic-emma-gpu-emu $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(EMULIBS)
 
 $(OBJ_DIR) :
@@ -172,7 +175,7 @@ $(OBJ_DIR)parser.o : $(SRC_PATH_F90)parser.f90 | $(OBJ_DIR)
 $(OBJ_DIR)%.o : $(SRC_PATH_F90)%.f90 | $(OBJ_DIR)
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
 
-$(OBJ_DIR)upic-emma-gpu.o : $(SRC_PATH_F90)upic-emma-gpu.f90 $(F90OBJS)
+$(OBJ_DIR)upic-emma-gpu.o : $(SRC_PATH_F90)upic-emma-gpu.f90 $(F90OBJS) $(HFOBJS)
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
 
 $(OBJ_DIR)modmpespush2.o : $(SRC_PATH_F90)modmpespush2.f90 $(OBJ_DIR)modmpinit2.o
@@ -181,7 +184,7 @@ $(OBJ_DIR)modmpespush2.o : $(SRC_PATH_F90)modmpespush2.f90 $(OBJ_DIR)modmpinit2.
 $(OBJ_DIR)modadiabatic2.o : $(SRC_PATH_F90)modadiabatic2.f90 $(OBJ_DIR)ompplib2.o
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -o $@ -c $<
 
-$(OBJ_DIR)upic-es-gpu.o : $(SRC_PATH_F90)upic-es-gpu.f90 $(F90OBJS) $(OBJ_DIR)modmpespush2.o
+$(OBJ_DIR)upic-es-gpu.o : $(SRC_PATH_F90)upic-es-gpu.f90 $(F90OBJS) $(HFOBJS) $(OBJ_DIR)modmpespush2.o
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
 
 # Fortran modules must be built in order
@@ -205,6 +208,9 @@ $(OBJ_DIR)input.o : $(OBJ_DIR)parser.o
 $(OBJ_DIR)gpplib2.o : $(OBJ_DIR)gpulib2_c.o $(OBJ_DIR)mpplib2.o
 $(OBJ_DIR)gpufield2_c.o : $(OBJ_DIR)gpulib2_c.o
 $(OBJ_DIR)gpucoll2_c.o : $(OBJ_DIR)gpulib2_c.o $(OBJ_DIR)mpplib2.o
+$(HFOBJS) : | $(OBJ_DIR)
+$(OBJ_DIR)modmpheat2.o : $(OBJ_DIR)ompplib2.o
+$(OBJ_DIR)gpuheat2_c.o : $(OBJ_DIR)modmpheat2.o $(OBJ_DIR)gpulib2_c.o $(OBJ_DIR)mpplib2.o
 $(OBJ_DIR)gpuadiabatic2.o : $(OBJ_DIR)gpplib2.o $(OBJ_DIR)gpufield2_c.o
 $(OBJ_DIR)gpupml2.o : $(OBJ_DIR)gpplib2.o $(OBJ_DIR)gpufield2_c.o $(OBJ_DIR)antenna.o
 
@@ -270,8 +276,21 @@ test-coll : test_coll
 test-coll-emu : test_coll_emu
 	./test_coll_emu
 
-.PHONY : all emu es-emu test test-cuda test-coll test-coll-emu clean
+# heat-flux moments: the GPU kernel against hf_sample of the CPU codes
+HEATOBJS = $(OBJ_DIR)test_gpu_heat.o $(F90OBJS) $(HFOBJS) $(F77OBJS) $(OBJ_DIR)dtimer.o
+$(OBJ_DIR)test_gpu_heat.o : $(SRC_PATH_TST)test_gpu_heat.f90 $(F90OBJS) $(HFOBJS)
+	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
+test_heat : $(HEATOBJS) $(CUOBJS)
+	$(MPIFC) $(OPTSF90) -o $@ $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(CUDALIBS) $(HOSTFFTLIB)
+test_heat_emu : $(HEATOBJS) $(EMUOBJS)
+	$(MPIFC) $(OPTSF90) -o $@ $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(EMULIBS)
+test-heat : test_heat
+	$(COLLRUN) ./test_heat
+test-heat-emu : test_heat_emu
+	$(COLLRUN) ./test_heat_emu
+
+.PHONY : all emu es-emu test test-cuda test-heat test-heat-emu test-coll test-coll-emu clean
 
 clean :
 	rm -rf build-gpu build-gpu-single upic-emma-gpu upic-emma-gpu-emu test_gpu test_gpu_emu \
-	       upic-es-gpu upic-es-gpu-emu test_coll test_coll_emu
+	       upic-es-gpu upic-es-gpu-emu test_coll test_coll_emu test_heat test_heat_emu

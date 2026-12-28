@@ -107,6 +107,7 @@
       use gpplib2
       use gpufield2_c
       use gpucoll2_c
+      use gpuheat2_c
       use gpupml2
       use gpuadiabatic2
 ! HDF5/OpenPMD modules
@@ -386,6 +387,9 @@
 ! collisions and f(v) diagnostic
       integer :: nfv = 0
       real :: tcoll = 0.
+! heat flux and temperature on the grid; hci = 1/c, or 0 if not relativistic
+      type(gpu_hf) :: hfe, hfi
+      real :: hci
       integer :: ndev, idev
 ! adiabatic electrons: Newton and CG iterations; owx = damping factors of
 ! the one-way absorbing boundary in x (BCx = 2)
@@ -919,6 +923,11 @@
      &mi_real,movion,relativity,np/(dble(nx)*dble(ny)),vtx,dt*ncoll,      &
      &nppmx0,nppmx0i,mx,my,mxyp1,kpic,.false.,nx,nyp,mx1,kstrt)
       endif
+      if (heat_flux .and. plasma) then
+         if (.not. adiabatic_electrons) call GPU_HF_INIT(hfe,nxe,nypmx,  &
+     &kstrt)
+         if (movion) call GPU_HF_INIT(hfi,nxe,nypmx,kstrt)
+      endif
       if (Delta_t_fv > 0.) then
          nfv = max(1,nint(Delta_t_fv/dt))
          call GPU_FV_INIT(vtx,mxyp1,kstrt)
@@ -1236,6 +1245,24 @@
          if (nfv > 0) then
             if (mod(n,nfv) == 0) call GPU_FV_WRITE(g_ppart,g_kpic,        &
      &dble(n)*dble(dt),idimp,nppmx0,mxyp1,kstrt)
+         endif
+!
+! heat flux and temperature: a sample every nmom steps and at the output
+         if (heat_flux) then
+            hci = 0.
+            if (relativity == 1) hci = ci
+            if ((mod(ntime,max(1,nmom)) == 0) .or. store_cond) then
+               call GPU_HF_SAMPLE(hfe,g_ppart,g_kpic,noff,idimp,nppmx0,  &
+     &mx,my,mx1,mxyp1,delta,hci,tdiag)
+               call GPU_HF_SAMPLE(hfi,g_pparti,g_kpici,noff,idimp,       &
+     &nppmx0i,mx,my,mx1,mxyp1,delta,hci,tdiag)
+            endif
+            if (store_cond) then
+               call GPU_HF_WRITE(hfe,den_me*affp/volume,me_real,hci,pp,  &
+     &ntime,'e-CURRENT/',noff,nyp,nx,ny,delta,kstrt,nvp,tdiag)
+               call GPU_HF_WRITE(hfi,di*affp/volume,mi_real,hci,pp,      &
+     &ntime,'i-CURRENT/',noff,nyp,nx,ny,delta,kstrt,nvp,tdiag)
+            endif
          endif
 !
 ! Diagnostic of macro-particle phase space
