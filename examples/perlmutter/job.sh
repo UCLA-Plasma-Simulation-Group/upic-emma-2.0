@@ -15,7 +15,7 @@ run() {   # run FOLDER PROGRAM MINUTES
         --cpu-bind=cores "$TOP/$2" > run.log 2>&1 )
    rc=$?
 }
-prog() { [ "$1" = laser ] && echo upic-emma-gpu || echo upic-es-gpu; }
+prog() { case $1 in laser|spitzer-em) echo upic-emma-gpu;; *) echo upic-es-gpu;; esac; }
 if [ "$CASE" = test ]; then
    ( cd "$TOP" && make -f makefile-perlmutter test-coll ) 2>&1 | tee test-coll.log
    ( cd "$TOP" && make -f makefile-perlmutter test-heat ) 2>&1 | tee test-heat.log
@@ -26,6 +26,12 @@ if [ "$CASE" = test ]; then
    exit
 fi
 P=$(prog "$CASE")
+# inside salloc the allocation may be older than this run: use the time that is left
+END=$(date -d "$(squeue -h -j "$SLURM_JOB_ID" -o %e 2>/dev/null)" +%s 2>/dev/null)
+if [ -n "$END" ]; then
+   REAL=$(( (END - $(date +%s))/60 - 3 ))
+   if [ $REAL -gt 0 ] && [ $REAL -lt $LIMIT ]; then LIMIT=$REAL; echo "$LIMIT min are left in this allocation"; fi
+fi
 echo "timing 100 steps on $NG GPUs ..."
 S=$SECONDS; run timing $P 15
 [ $rc -eq 0 ] || { echo "timing run failed ($rc):"; tail -20 timing/run.log; exit 1; }

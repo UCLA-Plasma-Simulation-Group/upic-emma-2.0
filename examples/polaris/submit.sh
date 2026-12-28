@@ -5,12 +5,13 @@
 #       langdon   flat-topped f(v), upic-es-gpu
 #       laser     collisional absorption, upic-emma-gpu
 #       spitzer   heat conduction, upic-es-gpu
+#       spitzer-em  heat conduction with the EM code, upic-emma-gpu
 # DRY=1 only writes the folder.  WALL=hh:mm:ss and QUEUE=... override the choice.
 set -e
-[ $# -ge 2 ] || { sed -n '2,10p' "$0"; exit 1; }
+[ $# -ge 2 ] || { sed -n '2,11p' "$0"; exit 1; }
 PROJ=$1; CASE=$2; NODES=${3:-1}; shift 2; [ $# -gt 0 ] && shift
 TOP=$(cd "$(dirname "$0")/../.." && pwd); MK="python3 $TOP/examples/polaris/make_decks.py"
-case $CASE in test) NODES=1;; langdon|laser|spitzer) ;; *) echo "unknown case $CASE"; exit 1;; esac
+case $CASE in test) NODES=1;; langdon|laser|spitzer|spitzer-em) ;; *) echo "unknown case $CASE"; exit 1;; esac
 if [ "$NODES" -le 2 ]; then Q=debug; W=01:00:00
 elif [ "$NODES" -lt 10 ]; then Q=debug-scaling; W=01:00:00
 else Q=prod; W=03:00:00; fi

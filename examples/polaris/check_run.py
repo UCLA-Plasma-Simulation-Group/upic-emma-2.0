@@ -94,11 +94,14 @@ def laser(d, q, ref=None):
 def spitzer(d, q):
     a = np.fromfile(d + "/results/moments_x.bin"); nb, Lx = int(a[1]), a[2]; a = a[4:]
     a = a[:len(a)//(1+8*nb)*(1+8*nb)].reshape(-1, 1+8*nb); t = a[:,0]; s = a[:,1:].reshape(len(t), nb, 8)
+    em = q.get("units") == "EM"
+    if em:                                       # velocities in c, lengths in c/omega_pe: to v_te and lambda_De
+        vt = float(q["ptx"]); Lx /= vt; s = s/vt**np.array([0, 1, 1, 1, 2, 2, 2, 3])
     n = s[:,:,0]; u, P, E, Q = s[:,:,1]/n, s[:,:,4]/n, s[:,:,4:7].sum(2)/n, s[:,:,7]/n
     qx = .5*(Q - u*E - 2*u*P + 2*u**3)*n/n.mean(); T = (E - (s[:,:,1:4]/n[:,:,None]).__pow__(2).sum(2))/3
     x = (np.arange(nb)+.5)/nb*2*np.pi; k = 2*math.pi/Lx
     dT, q1, T0 = 2*(T*np.sin(x)).mean(1), 2*(qx*np.cos(x)).mean(1), T.mean(1)
-    nu, _ = nu_ei(q); kl = k/nu; w = t > max(.4*t[-1], 1500.)
+    nu, _ = nu_ei(q); kl = k/nu; w = t > max(.4*t[-1], 1500. if kl < .03 else 600.)
     if w.sum() < 10: sys.exit("run too short")
     a2 = 1 + 15/32*(dT/T0)**2                                                         # T**2.5 averaged over the sine
     kt = -q1*nu/(k*dT*T0**2.5*a2)                                                        # q = -kappa n T tau dT/dx
@@ -115,7 +118,7 @@ d = folder(sys.argv[1]) if len(sys.argv) > 1 else sys.exit(__doc__)
 q = deck(d); h = open(d + "/input_deck").read(400).splitlines(); print(h[0][2:] if len(h) else "")
 timing(d)
 if float(q.get("Delta_t_fv", q.get("Delta_t_mom", 0))) > 1e5: print("      timing run: no physics check")
-elif q.get("units") == "EM": laser(d, q, folder(sys.argv[2]) if len(sys.argv) > 2 else None)
 elif "temperature_x" in q: spitzer(d, q)
+elif q.get("units") == "EM": laser(d, q, folder(sys.argv[2]) if len(sys.argv) > 2 else None)
 else: langdon(d, q)
 print("result:", "FAILED" if bad else "ok"); sys.exit(bad > 0)

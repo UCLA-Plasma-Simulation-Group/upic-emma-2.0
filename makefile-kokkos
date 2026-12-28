@@ -179,7 +179,7 @@ KKHDRS = $(SRC_PATH_KK)kkdefs.h $(KOKKOS_CONFIG)
 #####################
 all : upic-emma-kokkos upic-es-kokkos
 
-upic-emma-kokkos : $(OBJ_DIR)upic-emma-gpu.o $(F90OBJS) $(HFOBJS) $(F77OBJS) $(KKOBJS) $(OBJ_DIR)dtimer.o
+upic-emma-kokkos : $(OBJ_DIR)upic-emma-gpu.o $(OBJ_DIR)modmpespush2.o $(F90OBJS) $(HFOBJS) $(F77OBJS) $(KKOBJS) $(OBJ_DIR)dtimer.o
 	$(MPIFC) $(OPTSF90) -o upic-emma-kokkos $^ $(OPENPMD_MODS) $(HDF_LIBPATH) $(HOSTFFTLIB) $(KKLIBS)
 	@echo "upic-emma-kokkos: Kokkos $(KKBACKEND) backend, $(PRECISION) precision"
 
@@ -202,7 +202,7 @@ $(OBJ_DIR)parser.o : $(SRC_PATH_F90)parser.f90 | $(OBJ_DIR)
 $(OBJ_DIR)%.o : $(SRC_PATH_F90)%.f90 | $(OBJ_DIR)
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
 
-$(OBJ_DIR)upic-emma-gpu.o : $(SRC_PATH_F90)upic-emma-gpu.f90 $(F90OBJS) $(HFOBJS)
+$(OBJ_DIR)upic-emma-gpu.o : $(SRC_PATH_F90)upic-emma-gpu.f90 $(F90OBJS) $(HFOBJS) $(OBJ_DIR)modmpespush2.o
 	$(MPIFC) $(OPTSF90) -J$(OBJ_DIR) -I$(OPENPMD_PATH) $(FINC) -o $@ -c $<
 
 $(OBJ_DIR)modmpespush2.o : $(SRC_PATH_F90)modmpespush2.f90 $(OBJ_DIR)modmpinit2.o

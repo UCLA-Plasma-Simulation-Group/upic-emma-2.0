@@ -3,13 +3,13 @@
 #   qsub -I -A PROJECT -q debug -l select=2:system=polaris -l walltime=01:00:00 -l filesystems=home:eagle
 #   cd /eagle/PROJECT/...
 #   /path/to/upic-emma-2.0/examples/polaris/run_here.sh CASE [options of make_decks.py]
-# CASE: langdon, laser or spitzer.  First 100 steps are timed; then the case
+# CASE: langdon, laser, spitzer or spitzer-em.  First 100 steps are timed; then the case
 # runs for at most LIMIT minutes (default 45) and the results are packed.
 # A run that is stopped by LIMIT keeps its output and can still be checked.
 [ $# -ge 1 ] || { sed -n '2,9p' "$0"; exit 1; }
 [ -f "$PBS_NODEFILE" ] || { echo "not inside a PBS job (qsub -I first)"; exit 1; }
 CASE=$1; shift
-case $CASE in laser) EXE=upic-emma-gpu;; langdon|spitzer) EXE=upic-es-gpu;; *) echo "unknown case $CASE"; exit 1;; esac
+case $CASE in laser|spitzer-em) EXE=upic-emma-gpu;; langdon|spitzer) EXE=upic-es-gpu;; *) echo "unknown case $CASE"; exit 1;; esac
 TOP=$(cd "$(dirname "$0")/../.." && pwd)
 source "$TOP/examples/polaris/env.sh"
 [ -x "$TOP/$EXE" ] || { echo "$TOP/$EXE is not built"; exit 1; }

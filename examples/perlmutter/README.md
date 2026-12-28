@@ -13,6 +13,7 @@ scripts differ. One MPI process per A100, 4 per node.
     export MAIL=you@example.edu                    # optional: mail at start, end and failure
     $S PROJECT test                                # kernel tests and timings, 1 node, debug
     $S PROJECT spitzer 2 --ppc 32 --dT 0.2         # 8 GPUs, k lambda_mfp = 0.01, 255 M electrons
+    $S PROJECT spitzer-em 2 --dT 0.2               # the same with the EM code, k lambda_mfp = 0.06
     $S PROJECT langdon 2                           # inverse bremsstrahlung
     $S PROJECT laser 2
 

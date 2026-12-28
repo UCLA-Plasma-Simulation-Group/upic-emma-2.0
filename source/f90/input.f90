@@ -191,14 +191,14 @@ module input
         !> \#nmom: number of steps between two samples of \#heat_flux.
         integer, public          :: nmom = 10
 ! large runs
-        !> \#temperature_x: electron temperature profile of upic-es, an
+        !> \#temperature_x: electron temperature profile (upic-es, GPU codes), an
         !> expression in x1 relative to \#ptx**2 (default: uniform).
         character(len=2048), public :: temperature_x = '1.0'
         !> \#fast_load: upic-es particle load where each rank draws only its own
         !> random numbers, seeded by row (the load does not depend on the number
         !> of ranks, but differs from the default load).
         logical, public          :: fast_load = .false.
-        !> \#Delta_t_mom: interval of the velocity moments along x in upic-es-gpu,
+        !> \#Delta_t_mom: interval of the velocity moments along x (GPU codes),
         !> results/moments_x.bin (0 = off); \#mom_nx: number of bins in x.
         real, public             :: Delta_t_mom = 0.
         integer, public          :: mom_nx = 512

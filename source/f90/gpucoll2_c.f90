@@ -74,16 +74,18 @@
          integer(c_int), value :: nb, idimp, nppmx, mxyp1
          end subroutine
          subroutine cgpumomx(ppart,kpic,cm,xm,nxm,idimp,nppmx,nx,mx,mx1, &
-     &mxyp1,dlx) bind(C,name='cgpumomx')
+     &mxyp1,dlx,ci) bind(C,name='cgpumomx')
          import :: c_ptr, c_int, c_double, gp
          type(c_ptr), value :: ppart, kpic, cm
          real(c_double) :: xm(*)
          integer(c_int), value :: nxm, idimp, nppmx, nx, mx, mx1, mxyp1
-         real(gp), value :: dlx
+         real(gp), value :: dlx, ci
          end subroutine
       end interface
 !
-      integer, parameter :: nbfv = 240, ufv = 23, umo2 = 24
+      integer, parameter :: nbfv = 240, ufv = 23
+! unit of results/moments_x.bin (newunit: 24 is results/lineouts.bin)
+      integer, save :: umo2 = -1
       double precision, parameter :: pi = 3.141592653589793d0
 ! c0/ppc0 : lnL/(4 pi n0 L**3) / (macro electrons per cell)
       double precision, save :: c0p = 0.d0, dz = 1.d0, dmi = 0.d0
@@ -291,6 +293,8 @@
       !> @brief Opens results/moments_x.bin: little-endian stream; header of 4
       !> doubles (1.0, nxm, box length, 8), then records of 1 + 8*nxm doubles:
       !> t, and for each bin the sums of 1, vx, vy, vz, vx^2, vy^2, vz^2, vx v^2.
+      !> Relativistic (ci > 0 in GPU_MOM_WRITE): v = u/gamma, u v in place of the
+      !> squares, and v^2 = 2(gamma-1)c^2 in the last sum.
       subroutine GPU_MOM_INIT(nxm,nx,mx,mxyp1,xlen,kstrt)
       integer, intent(inout) :: nxm
       integer, intent(in) :: nx, mx, mxyp1, kstrt
@@ -300,21 +304,25 @@
       nxm = max(1,min(nxm,nx))
       call cmalloc(g_mom,64_c_long*mx*mxyp1,kstrt)
       if (kstrt==1) then
-         open(umo2,file='results/moments_x.bin',status='replace',         &
+         open(newunit=umo2,file='results/moments_x.bin',status='replace',         &
      &access='stream',form='unformatted')
          write (umo2) 1.d0, dble(nxm), dble(xlen), 8.d0
       endif
       end subroutine
 !
       subroutine GPU_MOM_WRITE(g_ppart,g_kpic,t,nxm,idimp,nppmx,nx,mx,mx1,&
-     &mxyp1,dlx,kstrt)
+     &mxyp1,dlx,kstrt,ci)
       type(c_ptr), intent(in) :: g_ppart, g_kpic
       double precision, intent(in) :: t
       integer, intent(in) :: nxm, idimp, nppmx, nx, mx, mx1, mxyp1, kstrt
       real, intent(in) :: dlx
+      real, intent(in), optional :: ci
+      real(gp) :: aci
       double precision, dimension(8*nxm) :: xm, w
+      aci = 0.
+      if (present(ci)) aci = ci
       call cgpumomx(g_ppart,g_kpic,g_mom,xm,nxm,idimp,nppmx,nx,mx,mx1,   &
-     &mxyp1,dlx)
+     &mxyp1,dlx,aci)
       call PPDSUM(xm,w,8*nxm)
       if (kstrt==1) then
          write (umo2) t, xm

@@ -19,7 +19,7 @@ case $CASE in
       grep -cE "PASS" tests.log; grep -E "FAIL|passed|rror" tests.log
       run bench_langdon upic-es-gpu; run bench_spitzer upic-es-gpu
       run bench_laser upic-emma-gpu ;;
-   laser)  run . upic-emma-gpu ;;
+   laser|spitzer-em)  run . upic-emma-gpu ;;
    *)      run . upic-es-gpu ;;
 esac
 bash "$TOP/examples/polaris/collect.sh" .

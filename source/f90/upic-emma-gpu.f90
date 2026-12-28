@@ -92,6 +92,7 @@
       use upic_m_parameters
       use modmpinit2
       use modmpbpush2
+      use modmpespush2, only : es_distr
       use modmpcurd2
       use modmpfield2
       use modmpfieldpml2
@@ -384,8 +385,8 @@
 ! GPU data
 ! nblock_gpu = threads per block
       integer :: nblock_gpu = 128
-! collisions and f(v) diagnostic
-      integer :: nfv = 0
+! collisions, f(v) and moments along x
+      integer :: nfv = 0, nmo = 0
       real :: tcoll = 0.
 ! heat flux and temperature on the grid; hci = 1/c, or 0 if not relativistic
       type(gpu_hf) :: hfe, hfi
@@ -755,7 +756,18 @@
 ! 
       npp = 0
       ierr = 0
-      if (plasma .and. (.not. adiabatic_electrons)) then
+      if (plasma .and. (.not. adiabatic_electrons) .and.                 &
+     &(trim(adjustl(temperature_x)) /= '1.0')) then
+! temperature profile #temperature_x: Maxwellian in u = momentum/mass with
+! local thermal spread ptx*sqrt(temperature_x) (meant for T << m c^2);
+! no net momentum, positions as in the loader below
+         if ((relativity == 1) .and. (max(vtx,vty,vtz)*ci > 0.15) .and.   &
+     &(kstrt==1)) write (*,*) 'Warning: #temperature_x loads a ',        &
+     &'non-relativistic Maxwellian'
+         call es_distr(part,edges,npp,vtx,vty,vtz,vx0,vy0,vz0,npx,npy,nx,&
+     &ny,delta(1),delta(2),density_x,density_y,.false.,ierr,             &
+     &temperature_x,fast_load)
+      else if (plasma .and. (.not. adiabatic_electrons)) then
       call mpdistr2h(relativity,me_real,ci,part,edges,npp,nps,vtx,vty,vtz,vx0,vy0,vz0,npx,npy,&
      		        &nx,ny,ipbc,x,y,density_x,density_y,ierr,x_flip=x_collide)
       end if
@@ -931,6 +943,15 @@
       if (Delta_t_fv > 0.) then
          nfv = max(1,nint(Delta_t_fv/dt))
          call GPU_FV_INIT(vtx,mxyp1,kstrt)
+      endif
+      hci = 0.
+      if (relativity == 1) hci = ci
+      if ((Delta_t_mom > 0.) .and. plasma .and. (.not.                   &
+     &adiabatic_electrons)) then
+         nmo = max(1,nint(Delta_t_mom/dt))
+         call GPU_MOM_INIT(mom_nx,nx,mx,mxyp1,real(nx)*delta(1),kstrt)
+         call GPU_MOM_WRITE(g_ppart,g_kpic,0.d0,mom_nx,idimp,nppmx0,nx,mx,&
+     &mx1,mxyp1,delta(1),kstrt,hci)
       endif
       if (BCx == 2) call GPU_ONEWAY_SETUP(owx,nx,nxe,nye,nypmx,kxp)
       if (adiabatic_electrons) call GPU_AE_INIT(Te_ae,Up_tau,omega0,      &
@@ -1245,6 +1266,11 @@
          if (nfv > 0) then
             if (mod(n,nfv) == 0) call GPU_FV_WRITE(g_ppart,g_kpic,        &
      &dble(n)*dble(dt),idimp,nppmx0,mxyp1,kstrt)
+         endif
+         if (nmo > 0) then
+            if (mod(n,nmo) == 0) call GPU_MOM_WRITE(g_ppart,g_kpic,       &
+     &dble(n)*dble(dt),mom_nx,idimp,nppmx0,nx,mx,mx1,mxyp1,delta(1),     &
+     &kstrt,hci)
          endif
 !
 ! heat flux and temperature: a sample every nmom steps and at the output

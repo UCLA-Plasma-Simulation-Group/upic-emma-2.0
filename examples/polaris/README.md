@@ -1,6 +1,6 @@
 # Large collisional runs on Polaris (ALCF)
 
-Three cases with a known answer. The size per GPU is fixed, so more nodes means a wider box, not
+Four cases with a known answer. The size per GPU is fixed, so more nodes means a wider box, not
 different physics: the same answer must come out on 1 node and on 100.
 
 | case | program | default size | answer |
@@ -8,6 +8,7 @@ different physics: the same answer must come out on 1 node and on 100.
 | `langdon` | upic-es-gpu | 17 M electrons per GPU, 50 000 steps | flat-topped f(v): T and exponent m from the Fokker-Planck equation |
 | `laser` | upic-emma-gpu, relativistic, mobile ions, Z = 4 | 25 M electrons + 25 M ions per GPU, about 9 100 steps | damping of the laser in a 200 c/omega_pe slab: 41 % |
 | `spitzer` | upic-es-gpu | 64 M electrons per GPU, 30 000 steps | Spitzer heat conductivity |
+| `spitzer-em` | upic-emma-gpu, relativistic collisions | 21 M electrons per GPU, 12 500 steps | the same conductivity from the electromagnetic code |
 
 ## Steps
 
@@ -23,6 +24,7 @@ different physics: the same answer must come out on 1 node and on 100.
     $S PROJECT laser 1 --no-collisions     # reference: no damping
     $S PROJECT spitzer 1 --klam 0.06 --rows 32 --ppc 128
     $S PROJECT spitzer 16                  # 64 GPUs, 4.1 G electrons, k lambda_mfp = 0.01
+    $S PROJECT spitzer-em 2 --dT 0.2       # EM code, 8 GPUs, k lambda_mfp = 0.06, 170 M electrons
 
 Run `test` first. The speed on an A100 has not been measured: `total loop time` of the timing runs
 (500 steps) times (steps of the case / 500) is the time the case needs. Then set `WALL=hh:mm:ss`, or
@@ -68,6 +70,27 @@ three cases can use it, also `laser` (relativistic). One output of the 8-GPU Spi
     q1 = f['data/00005000/fields/q1'][()]                             # [y, x]
 
 `make -f makefile-polaris test-heat` compares the GPU kernel with the CPU routine (inside a job).
+
+## Heat conduction with the EM code
+
+`spitzer-em` is `spitzer` in the units of upic-emma (velocities in c, lengths in c/omega_pe), with
+cells of one Debye length. The default box is the short one of the OSHUN comparison
+(k lambda_mfp = 0.06, expected kappa about 2.91); `--klam 0.01` gives the box of `spitzer`.
+
+At 0.3 keV a Debye length is 0.024 c/omega_pe, and the leap-frog Maxwell solver would need
+dt < 0.011/omega_pe. The deck uses the solver with exact vacuum dispersion instead (`#psatd`), with
+dt = 0.2 (`--dt`), as in `spitzer`. That solver is unstable where |k| c dt is close to pi, so `#filter_k` removes the
+current and charge above k_c = 1.68/(c dt), 0.20/lambda_De here. Do not change `#dt`, `#cfl` or
+`#filter_k` by hand: with a cut-off only 1.5 times higher a test blew up
+within 35/omega_pe (dt = 0.1).
+
+Checked with the CPU code (same deck, 32 per cell, 10368 x 8 cells, mean of two runs): kappa = 2.73,
+against 2.81 from upic-es, each +- 0.05 from run to run; 2.91 is expected without particle noise,
+which lowers it by about 4.5 % at 32 per cell and 1 % at the default 128.
+
+The deck uses `#temperature_x` (temperature profile, Maxwellian in momentum/mass, for T << m c^2) and
+`#Delta_t_mom` (`results/moments_x.bin`: with relativistic particles v = u/gamma, u v for the squares
+and the flux of kinetic energy).
 
 ## Noise
 

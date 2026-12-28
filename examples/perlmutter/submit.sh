@@ -5,11 +5,12 @@
 #       spitzer   heat conduction, upic-es-gpu
 #       langdon   flat-topped f(v) (inverse bremsstrahlung), upic-es-gpu
 #       laser     collisional absorption, upic-emma-gpu
+#       spitzer-em  heat conduction with the EM code, upic-emma-gpu
 # On a login node it submits a batch job.  Inside salloc it runs at once, on
 # all nodes of the allocation (NODES is then ignored).
 # Environment:  WALL=minutes (test 30, else 60)   QOS=regular|debug|premium
 #               MAIL=you@example.edu              DRY=1: only write the folder
-[ $# -ge 2 ] || { sed -n '2,11p' "$0"; exit 1; }
+[ $# -ge 2 ] || { sed -n '2,12p' "$0"; exit 1; }
 PROJ=$1; CASE=$2; shift 2
 NODES=1; case ${1:-} in ''|-*) ;; *) NODES=$1; shift;; esac
 [ -n "$SLURM_JOB_ID" ] && NODES=$SLURM_JOB_NUM_NODES
@@ -18,7 +19,7 @@ HERE=$(cd "$(dirname "$0")" && pwd); TOP=$(cd "$HERE/../.." && pwd)
 MK="python3 $TOP/examples/polaris/make_decks.py"
 case $CASE in
    test) [ -n "$SLURM_JOB_ID" ] || NODES=1; NEED="upic-es-gpu upic-emma-gpu test_coll test_heat";;
-   laser) NEED=upic-emma-gpu;; langdon|spitzer) NEED=upic-es-gpu;;
+   laser|spitzer-em) NEED=upic-emma-gpu;; langdon|spitzer) NEED=upic-es-gpu;;
    *) echo "unknown case $CASE"; exit 1;; esac
 for f in $NEED; do [ -x "$TOP/$f" ] || { echo "$TOP/$f is not built"; exit 1; }; done
 if [ "$CASE" = test ]; then WALL=${WALL:-30}; QOS=${QOS:-debug}; else WALL=${WALL:-60}; QOS=${QOS:-regular}; fi

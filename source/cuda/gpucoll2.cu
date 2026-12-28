@@ -423,9 +423,12 @@ __global__ void gpufvhist(const real_t ppart[], const int kpic[],
 /*--------------------------------------------------------------------*/
 __global__ void gpumomx(const real_t ppart[], const int kpic[],
                         double cm[], int idimp, int nppmx, int mx, int mx1,
-                        int mxyp1, real_t dlx) {
+                        int mxyp1, real_t dlx, real_t ci) {
 /* sums over the particles of each column of cells of a tile:            */
 /* cm(1:8,i,k) = 1, vx, vy, vz, vx**2, vy**2, vz**2, vx*v**2              */
+/* ci = 1/c > 0: ppart holds u = momentum/mass.  Then v = u/gamma, the    */
+/* squares are u*v (n T for any T) and v**2 is 2(gamma-1)c**2, so that    */
+/* half of the last sum is the flux of kinetic energy.                   */
 /* shared: 8*mx doubles                                                 */
    int k, j, i, l, noffp;
    SHMEM_DECL(double,s);
@@ -440,7 +443,13 @@ __global__ void gpumomx(const real_t ppart[], const int kpic[],
       v[0] = 1.0;
       v[1] = p[j+2*nppmx]; v[2] = p[j+3*nppmx]; v[3] = p[j+4*nppmx];
       v[4] = v[1]*v[1]; v[5] = v[2]*v[2]; v[6] = v[3]*v[3];
-      v[7] = v[1]*(v[4] + v[5] + v[6]);
+      v[7] = v[4] + v[5] + v[6];
+      if (ci > RL(0.0)) {
+         double g = sqrt(1.0 + v[7]*(double) ci*(double) ci);
+         v[7] *= 2.0/(1.0 + g);
+         for (l = 1; l < 7; l++) v[l] /= g;
+      }
+      v[7] *= v[1];
       i = (int) floor(p[j]/dlx) - noffp;
       i = i < 0 ? 0 : (i > mx-1 ? mx-1 : i);
       for (l = 0; l < 8; l++) atomicAdd(&s[l+8*i],v[l]);
@@ -533,12 +542,12 @@ extern "C" void cgpufvmom(real_t *ppart, int *kpic, double *g_tmom,
 
 extern "C" void cgpumomx(real_t *ppart, int *kpic, double *g_cm, double *xm,
                          int nxm, int idimp, int nppmx, int nx, int mx,
-                         int mx1, int mxyp1, real_t dlx) {
+                         int mx1, int mxyp1, real_t dlx, real_t ci) {
 /* xm(8,nxm) on the host: sums of this rank in nxm bins of nx/nxm cells  */
    size_t n = (size_t) 8*mx*mxyp1;
    GPU_LAUNCH(gpumomx,coll_grid(mxyp1),dim3(nblock_size),
               8*mx*sizeof(double))(ppart,kpic,g_cm,idimp,nppmx,mx,mx1,
-              mxyp1,dlx);
+              mxyp1,dlx,ci);
    GPU_CHECK("gpumomx");
    double *t = (double *) malloc(n*sizeof(double));
    gpu_memcpy_d2h(t,g_cm,n*sizeof(double));
