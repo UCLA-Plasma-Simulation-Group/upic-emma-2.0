@@ -92,6 +92,14 @@ The deck uses `#temperature_x` (temperature profile, Maxwellian in momentum/mass
 `#Delta_t_mom` (`results/moments_x.bin`: with relativistic particles v = u/gamma, u v for the squares
 and the flux of kinetic energy).
 
+## Collisions and the current (upic-emma-gpu)
+
+Collisions act in the middle of the position push, and the current is the mean of those before and
+after them (Vay et al., arXiv:2410.14859, "mid x-push"); this costs one more current deposit per
+collision step. `#coll_avg_current .false.` restores the current after the collisions only, which
+heats the plasma at a rate of order nu (omega_pe dt)^2 / (particles per cell). With the CPU code at
+nu = 0.3, dt = 0.3, 4 per cell: T 14 % above its minimum at t = 1200 without the mean, no heating with it.
+
 ## Noise
 
 Scatter in the results falls as 1/sqrt(all particles), so more GPUs help. Particle noise also acts like

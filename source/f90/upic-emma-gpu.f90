@@ -385,6 +385,9 @@
 ! GPU data
 ! nblock_gpu = threads per block
       integer :: nblock_gpu = 128
+! half of the current was deposited before a collision; share of the rest
+      logical :: jhalf = .false.
+      real :: qjf = 1.
 ! collisions, f(v) and moments along x
       integer :: nfv = 0, nmo = 0
       real :: tcoll = 0.
@@ -986,14 +989,18 @@
       if (plasma) then
 ! deposit current, advance positions by dth: updates g_ppart, g_cue
          call dtimer(dtime,itime,-1)
-         call gpu_zero(g_cue,nbr(ndim*nxe*nypmx))
+! after a collision g_cue, g_cui already hold half of the current, that of
+! the velocities before it (coll_avg_current): the other half is added here
+         qjf = 1.
+         if (jhalf) qjf = 0.5
+         if (.not. jhalf) call gpu_zero(g_cue,nbr(ndim*nxe*nypmx))
          if (.not. adiabatic_electrons)                                  &
-     &call cgpu2ppdeposit2l(g_ppart,g_cue,g_kpic,noff,qme,dth,ci,     &
+     &call cgpu2ppdeposit2l(g_ppart,g_cue,g_kpic,noff,qjf*qme,dth,ci, &
      &nppmx0,idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),   &
      &ipbcg,1+relativity)
          if (movion) then
-            call gpu_zero(g_cui,nbr(ndim*nxe*nypmx))
-            call cgpu2ppdeposit2l(g_pparti,g_cui,g_kpici,noff,qmi,dth,ci,&
+            if (.not. jhalf) call gpu_zero(g_cui,nbr(ndim*nxe*nypmx))
+            call cgpu2ppdeposit2l(g_pparti,g_cui,g_kpici,noff,qjf*qmi,dth,ci,&
      &nppmx0i,idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),  &
      &ipbcg,1+relativity)
          endif
@@ -1259,7 +1266,30 @@
          if (movion) call GPU_PORDER2L(g_pparti,g_kpici,noff,nyp,kstrt, &
      &nvp,idimp,nppmx0i,nx,ny,mx,my,mx1,myp1,npbmxi,ntmaxpi,nbmaxpi,    &
      &delta,tsort,tmov)
-! collisions in the cells of each tile, right after the sort
+! collisions in the cells of each tile, right after the sort: the middle of
+! the position push, x(t+dt/2).  The transverse field must then be driven by
+! the mean velocity (v before + v after)/2 of the two half moves
+! (Vay et al., arXiv:2410.14859).  Half of the current before the collisions
+! is deposited here, at fixed positions, the other half in the next step.
+         jhalf = collisions .and. coll_avg_current .and.                 &
+     &(mod(n,max(1,ncoll)) == 0)
+         if (jhalf) then
+            call dtimer(dtime,itime,-1)
+            call gpu_zero(g_cue,nbr(ndim*nxe*nypmx))
+            if (.not. adiabatic_electrons)                               &
+     &call cgpu2ppdeposit2l(g_ppart,g_cue,g_kpic,noff,0.5*qme,0.0,ci, &
+     &nppmx0,idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),delta(2),   &
+     &ipbcg,1+relativity)
+            if (movion) then
+               call gpu_zero(g_cui,nbr(ndim*nxe*nypmx))
+               call cgpu2ppdeposit2l(g_pparti,g_cui,g_kpici,noff,0.5*qmi,&
+     &0.0,ci,nppmx0i,idimp,nx,ny,mx,my,nxe,nypmx,mx1,mxyp1,delta(1),     &
+     &delta(2),ipbcg,1+relativity)
+            endif
+            call gpu_sync()
+            call dtimer(dtime,itime,1)
+            tdjpost = tdjpost + real(dtime)
+         endif
          if (collisions .and. (mod(n,ncoll) == 0)) call GPU_COLL_STEP(    &
      &g_ppart,g_kpic,g_pparti,g_kpici,dt*ncoll,n,noff,idimp,nppmx0,       &
      &nppmx0i,mx,my,mx1,mxyp1,delta,tcoll)

@@ -182,6 +182,10 @@ module input
         real, public             :: coulomb_log = 0.
         !> \#ncoll: steps between collisions.
         integer, public          :: ncoll = 1
+        !> \#coll_avg_current: upic-emma-gpu deposits the mean of the currents before
+        !> and after the collisions (Vay et al., arXiv:2410.14859, mid x-push),
+        !> which removes numerical heating; .false. = the current after them.
+        logical, public          :: coll_avg_current = .true.
         !> \#Delta_t_fv: interval of the f(|v-<v>|) output (0 = off).
         real, public             :: Delta_t_fv = 0.
         !> \#heat_flux: write the heat flux q1, q2, q3 and the temperature T of
@@ -403,6 +407,8 @@ module input
 				omega_pe_MKS = get_real(str(istr+1:))
 			case ('#coulomb_log')
 				coulomb_log = get_real(str(istr+1:))
+			case ('#coll_avg_current')
+				coll_avg_current = get_logical(str(istr+1:))
 			case ('#ncoll')
 				ncoll = get_integer(str(istr+1:))
 			case ('#temperature_x')
