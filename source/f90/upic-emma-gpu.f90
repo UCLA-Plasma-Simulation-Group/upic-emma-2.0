@@ -1175,7 +1175,6 @@
       endif
 !
 ! Modification of cells volume in case of Non Square Cells
-      we = we * volume
       wf = wf * volume
       wm = wm * volume
 !
@@ -1183,6 +1182,9 @@
       call dtimer(dtime,itime,-1)
       call cgpu_mppois23(g_qt,g_fxyt,-1,g_ffc,ax,ay,affp,we,nx,ny,kstrt, &
      &nye,kxp,nyh,g_kx,g_ky)
+! cell area, as for wf and wm (it used to be applied before the solve, so
+! that the electrostatic energy came out too large by 1/(dx*dy))
+      we = we * volume
 ! quasi-neutral adiabatic electrons: field from the Boltzmann potential
       if (adiabatic_electrons) call GPU_AE_EFIELD(g_fxyt,tfft)
       if (FDTD == 0) then
